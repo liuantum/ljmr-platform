@@ -1,5 +1,12 @@
 # LJMR web (customer, staff and admin portals). Build: docker build -t ljmr-web app
-FROM ghcr.io/cirruslabs/flutter:3.50.0 AS build
+# Flutter is installed from the official repository at the exact version used in development.
+FROM debian:bookworm-slim AS build
+ARG FLUTTER_VERSION=3.50.0
+RUN apt-get update && apt-get install -y --no-install-recommends git curl unzip xz-utils ca-certificates \
+  && rm -rf /var/lib/apt/lists/* \
+  && git clone --depth 1 --branch "$FLUTTER_VERSION" https://github.com/flutter/flutter.git /opt/flutter
+ENV PATH="/opt/flutter/bin:/opt/flutter/bin/cache/dart-sdk/bin:$PATH" FLUTTER_SUPPRESS_ANALYTICS=true CI=true
+RUN git config --global --add safe.directory /opt/flutter && flutter config --no-analytics --enable-web >/dev/null && flutter precache --web
 WORKDIR /src
 # pubspec.lock pins the exact package versions that were tested.
 COPY pubspec.yaml pubspec.lock ./
