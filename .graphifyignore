@@ -1,0 +1,10 @@
+node_modules/
+build/
+dist/
+.dart_tool/
+app/ios/Pods/
+**/.gradle/
+**/ephemeral/
+.env
+.env.*
+!.env.example

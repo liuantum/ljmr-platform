@@ -1,0 +1,18 @@
+# macOS
+.DS_Store
+
+# Secrets and local data (never commit)
+backend/.env
+backend/.local/
+*.key
+
+# Dependencies and builds
+node_modules/
+app/build/
+app/.dart_tool/
+
+# Local Claude settings
+.claude/settings.local.json
+
+# Large demo media (kept locally, not in the repository)
+demo-video/

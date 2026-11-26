@@ -1,0 +1,50 @@
+# Production stack for Coolify (Resource type: Docker Compose).
+# Coolify adds the domain and HTTPS to the "web" service. Set the variables marked "required" in Coolify.
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ljmr
+      POSTGRES_DB: ljmr
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?required}
+    volumes:
+      - ljmr-db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ljmr -d ljmr"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  api:
+    build: ./backend
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      HOST: 0.0.0.0
+      PORT: 4000
+      DATABASE_URL: postgresql://ljmr:${POSTGRES_PASSWORD}@db:5432/ljmr
+      APP_ENCRYPTION_KEY: ${APP_ENCRYPTION_KEY:?required}
+      # Your public web address, for example https://app.ljmr.in (used for QR codes and allowed origins).
+      PUBLIC_SITE_URL: ${PUBLIC_SITE_URL:?required}
+      CLIENT_ORIGIN: ${PUBLIC_SITE_URL}
+      SESSION_COOKIE_NAME: ljmr_session
+      SESSION_TTL_DAYS: 14
+      # Only for the first deploy, to create the first admin (remove afterwards):
+      ADMIN_NAME: ${ADMIN_NAME:-}
+      ADMIN_EMAIL: ${ADMIN_EMAIL:-}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
+
+  web:
+    build: ./app
+    restart: unless-stopped
+    depends_on:
+      - api
+    environment:
+      API_UPSTREAM: api:4000
+
+volumes:
+  ljmr-db:

@@ -1,0 +1,18 @@
+analyzer:
+  exclude:
+    - build/**
+    - android/**
+    - ios/**
+    - web/**
+include: package:flutter_lints/flutter.yaml
+
+linter:
+  rules:
+    - use_build_context_synchronously
+    - prefer_final_fields
+    - curly_braces_in_flow_control_structures
+    - always_declare_return_types
+
+# The code uses long lines; keep `dart format` from wrapping them at 80 characters.
+formatter:
+  page_width: 160

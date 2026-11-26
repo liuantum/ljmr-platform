@@ -1,0 +1,7 @@
+# Local development only (`flutter run -d web-server` / `-d chrome`): forwards /api to the local API, so the web app
+# and the API share one address, like production (where nginx does this). Run with
+#   flutter run -d web-server --web-port 8080 --dart-define=API_BASE_URL=http://localhost:8080
+server:
+  proxy:
+    - target: "http://127.0.0.1:4000/"
+      prefix: "/api/"

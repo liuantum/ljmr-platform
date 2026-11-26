@@ -1,0 +1,2812 @@
+import 'dotenv/config';
+import express, { type NextFunction, type Request, type Response } from 'express';
+import cors from 'cors';
+import bcrypt from 'bcryptjs';
+import nodemailer from 'nodemailer';
+import { createHash, createHmac, randomBytes, randomUUID } from 'node:crypto';
+import { pool } from './db.js';
+import { decryptIntegrationSecret, encryptIntegrationSecret, secretEqualHex } from './integration-secrets.js';
+import { createPaymentLink, fetchPaymentLinkStatus, type GatewayConfig } from './payment-links.js';
+import { EVENT_ALERT_CHANNELS, eventAlertChannels, notifyCustomer } from './notify.js';
+import { defaultBranding, detectLogoMime, loadBranding, sanitizeBranding } from './vehicle-summary.js';
+import { buildCompliancePdf, buildTemplatePdf, FIELD_CATALOGUE, FIXED_NOTICE, loadTemplates, SAMPLE_VEHICLE, sanitizeTemplate, TEMPLATE_FIELDS, TEMPLATE_KEYS, type TemplateKey } from './document-templates.js';
+import { requestOtp, verifyOtp, normalizeMobile as normalizeMobileOtp } from './otp.js';
+import { getAlertSettings, collectPendingAlerts, dispatchAlerts, pruneOldMessageLogs, pickTemplateForThreshold, creditStaffAlert, MONITORED_DOCUMENTS } from './alerts-engine.js';
+import { callPeriOneApi, verifyVehicleWithVahan, runWeeklyReVerification, normalizeDateStr, getPeriOneBaseConfig, mapRcRecord, rcMatchesVehicle } from './perione.js';
+import { fetchReportData, generateReportCsv, generateReportPdf, type ReportType } from './reports.js';
+import { generateReceiptPdf } from './receipt-pdf.js';
+import { asPlacement, cachedMedia, decodeBase64, detectAdMime, forgetMedia, MAX_AD_IMAGE_BYTES, MAX_AD_VIDEO_BYTES, MAX_APP_LOGO_BYTES, readAdFields, sendMedia } from './ads.js';
+
+type Account = { id: string; full_name: string; email: string; role: 'admin' | 'staff' | 'customer'; status: string };
+type AuthRequest = Request & { account?: Account };
+const app = express();
+const port = Number(process.env.PORT || 4000);
+const cookieName = process.env.SESSION_COOKIE_NAME || 'jmr_session';
+const ttlDays = Number(process.env.SESSION_TTL_DAYS || 14);
+const loginAttempts = new Map<string, { count: number; resetAt: number }>();
+const publicSubmissions = new Map<string, { count: number; resetAt: number }>();
+// CLIENT_ORIGIN may list several origins separated by commas (React site, Flutter web build).
+// Outside production any localhost origin is accepted so `flutter run -d chrome` works on its random port.
+const allowedOrigins = (process.env.CLIENT_ORIGIN || 'http://localhost:5173').split(',').map(value => value.trim()).filter(Boolean);
+app.use(cors({ origin: (origin, callback) => callback(null, !origin || allowedOrigins.includes(origin) || (process.env.NODE_ENV !== 'production' && /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin))), credentials: true }));
+// Ad uploads can carry a short video (up to 25 MB, sent as base64), so they get a larger body limit.
+const jsonBody = express.json({ limit: '8mb' }), adUploadBody = express.json({ limit: '36mb' });
+app.use((req, res, next) => (/^\/api\/promotions(\/\d+)?$/.test(req.path) && (req.method === 'POST' || req.method === 'PATCH') ? adUploadBody : jsonBody)(req, res, next));
+app.disable('x-powered-by');
+// In production requests pass through Coolify's proxy (Traefik) and the web container's nginx.
+// Trusting those hops makes req.ip the real visitor address, which the rate limits depend on.
+const trustedProxies = Number(process.env.TRUST_PROXY_HOPS ?? (process.env.NODE_ENV === 'production' ? 2 : 0));
+if (trustedProxies > 0) app.set('trust proxy', trustedProxies);
+app.use((_req, res, next) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  res.setHeader('X-Frame-Options', 'DENY');
+  if (process.env.NODE_ENV === 'production') res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+  next();
+});
+
+const hash = (value: string) => createHash('sha256').update(value).digest('hex');
+function readCookie(req: Request, name: string) {
+  const item = req.headers.cookie?.split(';').map(x => x.trim()).find(x => x.startsWith(`${name}=`));
+  if (!item) return null;
+  try { return decodeURIComponent(item.slice(name.length + 1)); } catch { return null; }
+}
+function allowPublicSubmission(req: Request) {
+  const key=req.ip||'local', now=Date.now(), previous=publicSubmissions.get(key);
+  if(previous&&previous.resetAt>now&&previous.count>=6)return false;
+  if(!previous||previous.resetAt<=now)publicSubmissions.set(key,{count:1,resetAt:now+15*60_000});else previous.count+=1;
+  return true;
+}
+// Web uses the HttpOnly cookie; the Android and iOS apps send `Authorization: Bearer <token>`.
+function sessionToken(req: Request) {
+  const header = req.headers.authorization;
+  if (header && /^Bearer\s+/i.test(header)) { const value = header.replace(/^Bearer\s+/i, '').trim(); if (value.length >= 20 && value.length <= 200) return value; }
+  return readCookie(req, cookieName);
+}
+/** Indian mobile number as its last 10 digits ("+91 98765 43210" -> "9876543210"), or '' when it is not one. */
+function normalizeMobile(value: string): string {
+  const digits = value.replace(/\D/g, '');
+  const local = digits.length === 12 && digits.startsWith('91') ? digits.slice(2) : digits.length === 11 && digits.startsWith('0') ? digits.slice(1) : digits;
+  return /^[6-9]\d{9}$/.test(local) ? local : '';
+}
+/** Minimum password length: customers 8, staff and admins 12. */
+const minPasswordLength = (role: string) => (role === 'customer' ? 8 : 12);
+/** Sends an OTP and turns delivery or rate-limit failures into a clear 429/503 response instead of a generic 500. */
+async function sendOtpOrFail(res: Response, phone: string, purpose: 'login' | 'register' | '2fa' | 'reset', ip: string) {
+  try {
+    return await requestOtp(phone, purpose, ip);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : 'Could not send the verification code.';
+    res.status(/wait|too many/i.test(message) ? 429 : 503).json({ error: message });
+    return null;
+  }
+}
+/** Customer registration is closed until the terms and privacy policy are published. */
+async function registrationOpen() {
+  const { rows } = await pool.query("SELECT key,value FROM settings WHERE key IN ('terms_conditions','privacy_policy')");
+  const v = Object.fromEntries(rows.map(r => [r.key, r.value]));
+  return Boolean(v.terms_conditions && v.privacy_policy);
+}
+/** Checks a newly submitted vehicle against Vahan in the background, when PeriOne is set up. Never throws. */
+function verifyInBackground(vehicleId: string | number) {
+  void (async () => {
+    const { isConfigured } = await getPeriOneBaseConfig();
+    const api = (await pool.query("SELECT enabled FROM perione_api_configs WHERE api_key='vehicledetailsbynumber'")).rows[0];
+    if (isConfigured && api?.enabled) await verifyVehicleWithVahan(vehicleId);
+  })().catch(error => console.warn(`Background Vahan verification failed for vehicle ${vehicleId}:`, error instanceof Error ? error.message : error));
+}
+/** Admins may act on any vehicle; staff only on vehicles assigned to them. Deleted vehicles are out of reach. */
+async function canManageVehicle(req: AuthRequest, vehicleId: unknown) {
+  if (!/^\d+$/.test(String(vehicleId))) return false;
+  const { rows } = await pool.query(
+    "SELECT 1 FROM vehicles WHERE id=$1 AND deleted_at IS NULL AND ($2='admin' OR assigned_staff_id=$3)",
+    [String(vehicleId), req.account!.role, req.account!.id]);
+  return Boolean(rows[0]);
+}
+const isMobileClient = (req: Request) => String(req.headers['x-client-platform'] || '').toLowerCase() === 'mobile';
+function setSessionCookie(res: Response, token: string, maxAge: number) {
+  const secure = process.env.NODE_ENV === 'production' ? '; Secure' : '';
+  res.setHeader('Set-Cookie', `${cookieName}=${encodeURIComponent(token)}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${maxAge}${secure}`);
+}
+async function requireAccount(req: AuthRequest, res: Response, next: NextFunction) {
+  try {
+    const token = sessionToken(req);
+    if (!token) return res.status(401).json({ error: 'Sign in to continue.' });
+    const { rows } = await pool.query<Account>(`SELECT a.id, a.full_name, a.email, a.role, a.status
+      FROM auth_sessions s JOIN accounts a ON a.id = s.account_id
+      WHERE s.token_hash = $1 AND s.expires_at > NOW() AND a.status = 'active'`, [hash(token)]);
+    if (!rows[0]) return res.status(401).json({ error: 'Your session has expired. Sign in again.' });
+    req.account = rows[0];
+    next();
+  } catch (error) { next(error); }
+}
+function requireRole(...roles: Account['role'][]) {
+  return (req: AuthRequest, res: Response, next: NextFunction) => {
+    if (!req.account || !roles.includes(req.account.role)) return res.status(403).json({ error: 'You do not have access to this action.' });
+    next();
+  };
+}
+export async function logActivity(req: Request, accountId: string | number | null, action: string, description: string) {
+  const ip = req.ip || null;
+  const ua = (req.headers['user-agent'] || '').slice(0, 500) || null;
+  try {
+    await pool.query(
+      `INSERT INTO activity_logs (account_id, action, description, ip_address, user_agent)
+       VALUES ($1, $2, $3, $4::inet, $5)`,
+      [accountId, action, description, ip && ip !== '::1' && ip !== '127.0.0.1' ? ip : null, ua]
+    );
+  } catch (err) {
+    console.warn('Failed to log activity:', err);
+  }
+}
+const asyncRoute = (fn: (req: AuthRequest, res: Response) => Promise<unknown>) =>
+  (req: AuthRequest, res: Response, next: NextFunction) => { void fn(req, res).catch(next); };
+
+app.get('/api/health', asyncRoute(async (_req, res) => {
+  await pool.query('SELECT 1');
+  res.json({ status: 'ok', database: 'connected' });
+}));
+app.get('/api/settings/integrations', requireAccount, requireRole('admin'), asyncRoute(async (_req,res)=>{
+  const {rows}=await pool.query(`SELECT service_key,display_name,enabled,base_url,endpoint_path,http_method,param_name,param_location,request_params,response_root,field_map,
+    challan_enabled,challan_endpoint_path,challan_http_method,challan_param_name,challan_param_location,challan_request_params,challan_response_root,challan_field_map,vahan_environment,vahan_service,
+    headers_ciphertext,(headers_ciphertext <> '') AS headers_configured,gateway_provider,gateway_environment,gateway_public_key,gateway_api_version,
+    gateway_secrets_ciphertext,(gateway_secrets_ciphertext <> '') AS gateway_secrets_configured,updated_at FROM integration_configs ORDER BY display_name`);
+  res.json({items:rows.map(row=>{let secrets:Record<string,string>={},providerHeaders:Record<string,string>={};try{if(row.gateway_secrets_ciphertext)secrets=JSON.parse(decryptIntegrationSecret(row.gateway_secrets_ciphertext));}catch{}try{if(row.headers_ciphertext)providerHeaders=JSON.parse(decryptIntegrationSecret(row.headers_ciphertext));}catch{}const {gateway_secrets_ciphertext,headers_ciphertext,...safe}=row;return {...safe,perione_client_id_configured:Boolean(providerHeaders.client_id||providerHeaders['X-Client-Id']),perione_client_secret_configured:Boolean(providerHeaders.client_secret||providerHeaders['X-Client-Secret']),perione_client_email_configured:Boolean(providerHeaders.email||providerHeaders['X-Client-Email']),razorpay_secret_configured:Boolean(secrets.razorpay_key_secret),cashfree_secret_configured:Boolean(secrets.cashfree_app_secret)};})});
+}));
+app.patch('/api/settings/integrations/:serviceKey', requireAccount, requireRole('admin'), asyncRoute(async(req,res)=>{
+  const body=req.body||{}, key=String(req.params.serviceKey);
+  const {rows:existing}=await pool.query('SELECT service_key,headers_ciphertext FROM integration_configs WHERE service_key=$1',[key]);
+  if(!existing[0])return res.status(404).json({error:'Integration service not found.'});
+  if(key==='payment_gateway'){
+    const provider=String(body.gateway_provider||'razorpay'),environment=String(body.gateway_environment||'sandbox');
+    if(!['razorpay','cashfree'].includes(provider)||!['sandbox','live'].includes(environment))return res.status(400).json({error:'Choose Razorpay or Cashfree and a valid environment.'});
+    const publicKey=String(body.gateway_public_key||'').trim();
+    const apiVersion=String(body.gateway_api_version||'2026-01-01').trim();
+    const current=await pool.query('SELECT gateway_secrets_ciphertext FROM integration_configs WHERE service_key=$1',[key]);
+    let secrets:Record<string,string>={};
+    try{if(current.rows[0]?.gateway_secrets_ciphertext)secrets=JSON.parse(decryptIntegrationSecret(current.rows[0].gateway_secrets_ciphertext));}catch{return res.status(503).json({error:'Saved gateway credentials could not be read. Re-enter the provider secret.'});}
+    if(body.clear_gateway_secrets===true)secrets={};
+    const secret=String(body.gateway_secret||'').trim();
+    if(secret)secrets[provider==='razorpay'?'razorpay_key_secret':'cashfree_app_secret']=secret;
+    const secretName=provider==='razorpay'?'razorpay_key_secret':'cashfree_app_secret';
+    const configured=Boolean(secrets[secretName]);
+    if(body.enabled===true&&(!publicKey||!configured))return res.status(400).json({error:`Enter the ${provider==='razorpay'?'Key ID':'App ID'} and save its secret before enabling checkout.`});
+    if(provider==='razorpay'&&!/^rzp_(test|live)_[A-Za-z0-9]+$/.test(publicKey)&&publicKey)return res.status(400).json({error:'Enter a valid Razorpay Key ID.'});
+    const secretCipher=Object.keys(secrets).length?encryptIntegrationSecret(JSON.stringify(secrets)):'';
+    const {rows}=await pool.query(`UPDATE integration_configs SET enabled=$1,gateway_provider=$2,gateway_environment=$3,gateway_public_key=$4,gateway_api_version=$5,gateway_secrets_ciphertext=$6,updated_by=$7,updated_at=NOW()
+      WHERE service_key=$8 RETURNING service_key,display_name,enabled,base_url,endpoint_path,http_method,param_name,param_location,request_params,response_root,field_map,(headers_ciphertext<>'') AS headers_configured,gateway_provider,gateway_environment,gateway_public_key,gateway_api_version,(gateway_secrets_ciphertext<>'') AS gateway_secrets_configured,updated_at`,
+      [body.enabled===true,provider,environment,publicKey,apiVersion,secretCipher,req.account!.id,key]);
+    return res.json({item:{...rows[0],razorpay_secret_configured:Boolean(secrets.razorpay_key_secret),cashfree_secret_configured:Boolean(secrets.cashfree_app_secret)}});
+  }
+  const enabled=body.enabled===true, baseUrl=String(body.base_url||'').trim(), endpoint=String(body.endpoint_path||'').trim();
+  const method=String(body.http_method||'GET').toUpperCase(), paramLocation=String(body.param_location||'query');
+  let parsedUrl:URL|undefined;
+  if(baseUrl){try{parsedUrl=new URL(baseUrl);}catch{return res.status(400).json({error:'Enter a valid base URL.'});}}
+  if(parsedUrl&&parsedUrl.protocol!=='https:'&&!(process.env.NODE_ENV!=='production'&&['localhost','127.0.0.1'].includes(parsedUrl.hostname)))return res.status(400).json({error:'Integration URLs must use HTTPS.'});
+  if(endpoint&&(endpoint.startsWith('/')||endpoint.includes('://')||endpoint.split('/').includes('..')))return res.status(400).json({error:'Endpoint path must be relative to the base URL.'});
+  if(!['GET','POST'].includes(method)||!['query','body'].includes(paramLocation))return res.status(400).json({error:'Choose a supported request method and parameter location.'});
+  if(enabled&&(!parsedUrl||!endpoint))return res.status(400).json({error:'Enter a base URL and endpoint path before enabling this integration.'});
+  if(key==='vehicle_by_number'&&enabled&&!String(body.param_name||'').trim())return res.status(400).json({error:'Enter the vehicle-number field name from your PeriOne API reference before enabling lookup.'});
+  let fieldMap:Record<string,string>={};
+  try{fieldMap=typeof body.field_map==='string'?JSON.parse(body.field_map||'{}'):body.field_map||{};}catch{return res.status(400).json({error:'Field mapping must be valid JSON.'});}
+  if(!fieldMap||typeof fieldMap!=='object'||Array.isArray(fieldMap)||Object.values(fieldMap).some(v=>typeof v!=='string'))return res.status(400).json({error:'Field mapping must be an object of field names and response paths.'});
+  let requestParams:Record<string,unknown>={};try{requestParams=typeof body.request_params==='string'?JSON.parse(body.request_params||'{}'):body.request_params||{};}catch{return res.status(400).json({error:'Additional request parameters must be valid JSON.'});}
+  if(!requestParams||typeof requestParams!=='object'||Array.isArray(requestParams))return res.status(400).json({error:'Additional request parameters must be a JSON object.'});
+  let challanMap:Record<string,string>={};try{challanMap=typeof body.challan_field_map==='string'?JSON.parse(body.challan_field_map||'{}'):body.challan_field_map||{};}catch{return res.status(400).json({error:'Challan field mapping must be valid JSON.'});}
+  if(!challanMap||typeof challanMap!=='object'||Array.isArray(challanMap)||Object.values(challanMap).some(v=>typeof v!=='string'))return res.status(400).json({error:'Challan mapping must be an object of field names and response paths.'});
+  let challanParams:Record<string,unknown>={};try{challanParams=typeof body.challan_request_params==='string'?JSON.parse(body.challan_request_params||'{}'):body.challan_request_params||{};}catch{return res.status(400).json({error:'Challan request fields must be valid JSON.'});}
+  if(!challanParams||typeof challanParams!=='object'||Array.isArray(challanParams))return res.status(400).json({error:'Challan request fields must be a JSON object.'});
+  const challanPath=String(body.challan_endpoint_path||'vahan/echallan').trim(),challanMethod=String(body.challan_http_method||'POST').toUpperCase(),challanLocation=String(body.challan_param_location||'body');
+  if(challanPath.startsWith('/')||challanPath.includes('://')||challanPath.split('/').includes('..'))return res.status(400).json({error:'e-Challan endpoint path must be relative to the PeriOne base URL.'});
+  if(!['GET','POST'].includes(challanMethod)||!['query','body'].includes(challanLocation))return res.status(400).json({error:'Choose a supported e-Challan request method and parameter location.'});
+  if(body.challan_enabled===true&&(!baseUrl||!endpoint||!String(body.challan_param_name||'').trim()))return res.status(400).json({error:'Configure the shared PeriOne URL and e-Challan vehicle-number field before enabling fine lookup.'});
+  let headersCipher=existing[0].headers_ciphertext;
+  let perioneHeaders:Record<string,string>={};try{if(headersCipher)perioneHeaders=JSON.parse(decryptIntegrationSecret(headersCipher));}catch{return res.status(503).json({error:'Saved PeriOne credentials could not be read. Re-enter them.'});}
+  if(body.clear_perione_credentials===true){for(const key of ['X-Client-Id','X-Client-Secret','X-Client-Email','client_id','client_secret','email'])delete perioneHeaders[key];}
+  if(String(body.perione_client_id||'').trim())perioneHeaders.client_id=String(body.perione_client_id).trim();
+  if(String(body.perione_client_secret||'').trim())perioneHeaders.client_secret=String(body.perione_client_secret).trim();
+  if(String(body.perione_client_email||'').trim())perioneHeaders.email=String(body.perione_client_email).trim();
+  if(perioneHeaders['X-Client-Id']&&!perioneHeaders.client_id)perioneHeaders.client_id=perioneHeaders['X-Client-Id'];
+  if(perioneHeaders['X-Client-Secret']&&!perioneHeaders.client_secret)perioneHeaders.client_secret=perioneHeaders['X-Client-Secret'];
+  if(perioneHeaders['X-Client-Email']&&!perioneHeaders.email)perioneHeaders.email=perioneHeaders['X-Client-Email'];
+  for(const key of ['X-Client-Id','X-Client-Secret','X-Client-Email'])delete perioneHeaders[key];
+  if(body.clear_saved_headers===true){headersCipher='';perioneHeaders={};}
+  if(String(body.auth_headers||'').trim()){
+    let headers:unknown;try{headers=JSON.parse(body.auth_headers);}catch{return res.status(400).json({error:'Authentication headers must be valid JSON.'});}
+    if(!headers||typeof headers!=='object'||Array.isArray(headers)||Object.entries(headers).some(([k,v])=>!k||typeof v!=='string'))return res.status(400).json({error:'Authentication headers must be a JSON object with string values.'});
+    headersCipher=encryptIntegrationSecret(JSON.stringify(headers));
+  }
+  if(enabled&&(!perioneHeaders.client_id||!perioneHeaders.client_secret))return res.status(400).json({error:'Enter the PeriOne Client ID and Client Secret before enabling vehicle lookup.'});
+  if(!['production','staging'].includes(String(body.vahan_environment||'production')))return res.status(400).json({error:'Choose production or staging for PeriOne Vahan.'});
+  if(body.clear_perione_credentials===true||String(body.perione_client_id||'').trim()||String(body.perione_client_secret||'').trim()||String(body.perione_client_email||'').trim())headersCipher=Object.keys(perioneHeaders).length?encryptIntegrationSecret(JSON.stringify(perioneHeaders)):'';
+  const {rows}=await pool.query(`UPDATE integration_configs SET enabled=$1,base_url=$2,endpoint_path=$3,http_method=$4,param_name=$5,param_location=$6,request_params=$7::jsonb,response_root=$8,field_map=$9::jsonb,headers_ciphertext=$10,challan_enabled=$11,challan_endpoint_path=$12,challan_http_method=$13,challan_param_name=$14,challan_param_location=$15,challan_request_params=$16::jsonb,challan_response_root=$17,challan_field_map=$18::jsonb,vahan_environment=$19,vahan_service='vahan',updated_by=$20,updated_at=NOW()
+    WHERE service_key=$21 RETURNING service_key,display_name,enabled,base_url,endpoint_path,http_method,param_name,param_location,request_params,response_root,field_map,(headers_ciphertext<>'') AS headers_configured,challan_enabled,challan_endpoint_path,challan_http_method,challan_param_name,challan_param_location,challan_request_params,challan_response_root,challan_field_map,vahan_environment,vahan_service,updated_at`,
+    [enabled,baseUrl,endpoint,method,String(body.param_name||''),paramLocation,JSON.stringify(requestParams),String(body.response_root||''),JSON.stringify(fieldMap),headersCipher,body.challan_enabled===true,challanPath,challanMethod,String(body.challan_param_name||'vehicle_number'),challanLocation,JSON.stringify(challanParams),String(body.challan_response_root||''),JSON.stringify(challanMap),String(body.vahan_environment||'production'),req.account!.id,key]);
+  res.json({item:rows[0]});
+}));
+const lookupAttempts=new Map<string,{count:number;resetAt:number}>();
+app.post('/api/integrations/vehicle-lookup', asyncRoute(async(req,res)=>{
+  const ip=req.ip||'local',now=Date.now(),attempt=lookupAttempts.get(ip);
+  if(attempt&&attempt.resetAt>now&&attempt.count>=10)return res.status(429).json({error:'Too many vehicle lookups. Try again later.'});
+  if(!attempt||attempt.resetAt<=now)lookupAttempts.set(ip,{count:1,resetAt:now+15*60_000});else attempt.count++;
+  const vehicleNumber=String(req.body?.vehicle_number||'').trim().toUpperCase();
+  if(!/^[A-Z0-9 -]{4,20}$/.test(vehicleNumber))return res.status(400).json({error:'Enter a valid vehicle registration number.'});
+  const {rows}=await pool.query('SELECT * FROM integration_configs WHERE service_key=$1 AND enabled=true',['vehicle_by_number']);
+  const config=rows[0];if(!config)return res.status(503).json({error:'Vehicle lookup is not configured. Continue with manual entry or contact an administrator.'});
+  let url:URL;try{url=new URL(config.endpoint_path,config.base_url.endsWith('/')?config.base_url:`${config.base_url}/`);}catch{return res.status(503).json({error:'Vehicle lookup configuration is invalid.'});}
+  if(url.origin!==new URL(config.base_url).origin)return res.status(503).json({error:'Vehicle lookup endpoint must use the configured provider host.'});
+  const headers:Record<string,string>={'Accept':'application/json'};
+  let providerHeaders:Record<string,string>={};
+  try{if(config.headers_ciphertext)providerHeaders=JSON.parse(decryptIntegrationSecret(config.headers_ciphertext));}catch{return res.status(503).json({error:'Stored integration credentials could not be read. Ask an administrator to re-save them.'});}
+  const clientId=providerHeaders.client_id||providerHeaders['X-Client-Id'],clientSecret=providerHeaders.client_secret||providerHeaders['X-Client-Secret'],email=providerHeaders.email||providerHeaders['X-Client-Email'];
+  for(const key of ['X-Client-Id','X-Client-Secret','X-Client-Email'])delete providerHeaders[key];
+  if(clientId)providerHeaders.client_id=clientId;if(clientSecret)providerHeaders.client_secret=clientSecret;
+  Object.assign(headers,providerHeaders);
+  if(email)url.searchParams.set('email',email);
+  let response:globalThis.Response;
+  try{
+    if(config.http_method==='GET'||config.param_location==='query'){
+      for(const [key,value] of Object.entries(config.request_params||{}))url.searchParams.set(key,typeof value==='string'?value:JSON.stringify(value));
+      url.searchParams.set(config.param_name,vehicleNumber);
+    }
+    const bodyParams={...(config.request_params||{}),[config.param_name]:vehicleNumber};
+    response=await fetch(url,{method:config.http_method,headers,signal:AbortSignal.timeout(12000),...(config.http_method==='POST'&&config.param_location==='body'?{body:JSON.stringify(bodyParams),headers:{...headers,'Content-Type':'application/json'}}:{})});
+  }catch{return res.status(502).json({error:'Vehicle lookup provider could not be reached.'});}
+  if(!response.ok)return res.status(502).json({error:'Vehicle lookup provider returned an error.'});
+  let result:any;try{result=await response.json();}catch{return res.status(502).json({error:'Vehicle lookup provider returned an unreadable response.'});}
+  const path=(value:any,dotPath:string)=>dotPath.split('.').filter(Boolean).reduce((item,key)=>item==null?undefined:item[key],value);
+  const configured=config.response_root?path(result,config.response_root):result;
+  const locateRc=(value:any,depth=0):any=>{if(!value||typeof value!=='object'||depth>5)return null;if(!Array.isArray(value)&&(value.rcRegnNo!==undefined||value.vehicle_number!==undefined||value.registration_number!==undefined))return value;const children=Array.isArray(value)?value:[value.data,value.result,value.response,value.vehicle,value.vehicleDetails,value.rcDetails,...Object.values(value)];for(const child of children){const found=locateRc(child,depth+1);if(found)return found;}return null;};
+  const source=locateRc(configured)||configured;
+  const rc:any=source||{};
+  const pick=(...keys:string[])=>{for(const key of keys){const value=path(rc,key);if(value!==undefined&&value!==null&&String(value).trim()!=='')return value;}return undefined;};
+  const mapped:Record<string,any>={};for(const [field,responsePath] of Object.entries(config.field_map||{})){const value=path(source,String(responsePath));if(value!==undefined)mapped[field]=value;}
+  const findQr=(value:any,depth=0):string|undefined=>{if(!value||typeof value!=='object'||depth>7)return;for(const [key,item] of Object.entries(value)){if(/qr|qrcode/i.test(key)&&typeof item==='string'&&item.length>80)return item;const found=findQr(item,depth+1);if(found)return found;}};
+  const qr=findQr(result);
+  const rcFields:Record<string,any>={...mapRcRecord(result),vahan_data:result};
+  for(const [key,value] of Object.entries(rcFields))if(value!==undefined)mapped[key]=value;
+  if(!mapped.owner_name)mapped.owner_name=pick('rcOwnerName','rcOwner','owner_name','ownerName','owner_name_as_per_rc')||'';
+  if(!mapped.owner_phone)mapped.owner_phone=pick('rcOwnerMobileNo','rcMobileNo','owner_phone','ownerMobile','mobile_number')||'';
+  res.json({vehicle:mapped,source:'perione',checked_at:new Date().toISOString()});
+}));
+app.get('/api/public/vehicles/:number', asyncRoute(async(req,res)=>{
+  const number=String(req.params.number||'').trim().toUpperCase();
+  if(!/^[A-Z0-9 -]{4,20}$/.test(number))return res.status(400).json({error:'Enter a valid vehicle registration number.'});
+  const {rows}=await pool.query(`SELECT vehicle_number,registering_authority,vehicle_class,fuel_type,registration_date,vehicle_status,
+    fitness_valid_until,insurance_valid_until,tax_valid_until,permit_valid_until,national_permit_valid_until,pucc_valid_until,lmv_mcmg_valid_until,transport_valid_until
+    FROM vehicles WHERE vehicle_number=$1 AND approval_status='approved' AND deleted_at IS NULL`,[number]);
+  if(!rows[0])return res.status(404).json({error:'Vehicle was not found or is not yet approved.'});
+  res.json({vehicle:rows[0]});
+}));
+app.post('/api/auth/login', asyncRoute(async (req, res) => {
+  // Customers may sign in with their email or their 10-digit mobile number (with or without +91).
+  const identifier = String(req.body?.identifier ?? req.body?.email ?? '').trim().toLowerCase();
+  const password = String(req.body?.password || '');
+  const mobile = identifier.includes('@') ? '' : normalizeMobile(identifier);
+  if (!identifier || !password || password.length > 200 || (!identifier.includes('@') && !mobile)) {
+    return res.status(400).json({ error: 'Enter your email or 10-digit mobile number, and your password.' });
+  }
+  const limitKey = `${req.ip}:${mobile || identifier}`;
+  const now = Date.now();
+  const attempt = loginAttempts.get(limitKey);
+  if (attempt && attempt.resetAt > now && attempt.count >= 10) return res.status(429).json({ error: 'Too many sign-in attempts. Try again in a few minutes.' });
+  if (!attempt || attempt.resetAt <= now) loginAttempts.set(limitKey, { count: 1, resetAt: now + 15 * 60_000 });
+  else attempt.count += 1;
+  const { rows } = mobile
+    ? await pool.query<Account & { password_hash: string }>(
+      `SELECT id, full_name, email, role, status, password_hash, two_factor_enabled FROM accounts WHERE right(regexp_replace(COALESCE(phone,''), '\\D', '', 'g'), 10) = $1 LIMIT 2`, [mobile])
+    : await pool.query<Account & { password_hash: string }>(
+      `SELECT id, full_name, email, role, status, password_hash, two_factor_enabled FROM accounts WHERE lower(email) = $1 LIMIT 1`, [identifier]);
+  if (rows.length > 1) return res.status(409).json({ error: 'More than one account uses this mobile number. Sign in with your email instead.' });
+  const account = rows[0];
+  if (!account) {
+    if (mobile) {
+      return res.status(404).json({
+        error: 'No account found with this mobile number. Redirecting to sign up...',
+        not_registered: true,
+        phone: identifier,
+      });
+    }
+    return res.status(401).json({ error: 'Email or password is incorrect.' });
+  }
+  if (account.status !== 'active' || !(await bcrypt.compare(password, account.password_hash))) {
+    return res.status(401).json({ error: mobile ? 'Mobile number or password is incorrect.' : 'Email or password is incorrect.' });
+  }
+  if (isMobileClient(req) && account.role !== 'customer') return res.status(403).json({ error: 'The mobile app is for customers. Admin and staff accounts sign in on the JMR web portal.' });
+
+  // Optional 2FA for Admin and Staff
+  if (account.role === 'admin' || account.role === 'staff') {
+    const twoFaSetting = await pool.query("SELECT value FROM settings WHERE key='two_factor_admin_staff'");
+    const require2fa = twoFaSetting.rows[0]?.value === true || twoFaSetting.rows[0]?.value === 'true' || (account as any).two_factor_enabled === true;
+    const { rows: fullAcc } = await pool.query("SELECT phone FROM accounts WHERE id=$1", [account.id]);
+    const staffPhone = fullAcc[0]?.phone;
+    if (require2fa) {
+      // Two-step verification is mandatory once switched on: never fall through to a session without it.
+      if (!staffPhone) return res.status(403).json({ error: 'Two-step verification is on, but this account has no mobile number. Ask an administrator to add one.' });
+      const otpRes = await sendOtpOrFail(res, staffPhone, '2fa', req.ip || 'local');
+      if (!otpRes) return;
+      const tempToken = randomBytes(24).toString('base64url');
+      pending2faLogins.set(tempToken, { accountId: account.id, expiresAt: Date.now() + 5 * 60 * 1000 });
+      return res.json({
+        requires_2fa: true,
+        temp_token: tempToken,
+        channel: otpRes.channel,
+        phone_masked: String(staffPhone).replace(/(\+\d{2})(\d{3})\d{4}(\d{3})/, '$1 $2****$3'),
+        message: 'Enter the 6-digit verification code sent to your phone.'
+      });
+    }
+  }
+
+  const token = randomBytes(32).toString('base64url');
+  const expiresAt = new Date(Date.now() + ttlDays * 86400000);
+  await pool.query('INSERT INTO auth_sessions (account_id, token_hash, expires_at) VALUES ($1, $2, $3)', [account.id, hash(token), expiresAt]);
+  await pool.query('UPDATE accounts SET last_login_at = NOW() WHERE id = $1', [account.id]);
+  setSessionCookie(res, token, ttlDays * 86400);
+  loginAttempts.delete(limitKey);
+  await logActivity(req, account.id, 'user_login', `Signed in as ${account.role}`);
+  res.json({ account: { id: account.id, full_name: account.full_name, email: account.email, role: account.role }, ...(isMobileClient(req) ? { token } : {}) });
+}));
+
+const pending2faLogins = new Map<string, { accountId: string; expiresAt: number }>();
+
+app.post('/api/auth/2fa/verify', asyncRoute(async (req, res) => {
+  const tempToken = String(req.body?.temp_token || '');
+  const code = String(req.body?.code || '').trim();
+  const pending = pending2faLogins.get(tempToken);
+  if (!pending || pending.expiresAt < Date.now()) {
+    pending2faLogins.delete(tempToken);
+    return res.status(401).json({ error: 'Verification session expired. Please sign in again.' });
+  }
+
+  const { rows } = await pool.query<Account & { phone: string }>("SELECT id, full_name, email, role, phone, status FROM accounts WHERE id = $1", [pending.accountId]);
+  const account = rows[0];
+  if (!account || account.status !== 'active') return res.status(401).json({ error: 'Account not found or inactive.' });
+
+  const verifyRes = await verifyOtp(account.phone, code, '2fa');
+  if (!verifyRes.valid) return res.status(400).json({ error: verifyRes.error || 'Invalid code.' });
+
+  pending2faLogins.delete(tempToken);
+  const token = randomBytes(32).toString('base64url');
+  const expiresAt = new Date(Date.now() + ttlDays * 86400000);
+  await pool.query('INSERT INTO auth_sessions (account_id, token_hash, expires_at) VALUES ($1, $2, $3)', [account.id, hash(token), expiresAt]);
+  await pool.query('UPDATE accounts SET last_login_at = NOW() WHERE id = $1', [account.id]);
+  setSessionCookie(res, token, ttlDays * 86400);
+  await logActivity(req, account.id, 'user_login_2fa', `Signed in with 2FA`);
+  res.json({ account: { id: account.id, full_name: account.full_name, email: account.email, role: account.role }, ...(isMobileClient(req) ? { token } : {}) });
+}));
+
+// Customer WhatsApp / SMS OTP Request
+app.post('/api/auth/otp/request', asyncRoute(async (req, res) => {
+  const phone = String(req.body?.phone || req.body?.mobile || '').trim();
+  const purpose = (String(req.body?.purpose || 'login')) as 'login' | 'register' | 'reset';
+  if (!['login', 'register', 'reset'].includes(purpose)) {
+    return res.status(400).json({ error: 'Invalid purpose.' });
+  }
+
+  const normalized = normalizeMobile(phone);
+  if (!normalized) return res.status(400).json({ error: 'Enter a valid 10-digit mobile number.' });
+
+  if (purpose === 'login' || purpose === 'reset') {
+    const found = await pool.query("SELECT id FROM accounts WHERE right(regexp_replace(COALESCE(phone,''),'\\D','','g'),10) = $1 AND role = 'customer' AND status = 'active'", [normalized]);
+    if (!found.rows[0]) {
+      return res.status(404).json({ error: 'No active customer account found with this mobile number. Please register.' });
+    }
+  } else {
+    // Registration is only for numbers not used by any account (customer, staff or admin).
+    const taken = await pool.query("SELECT 1 FROM accounts WHERE right(regexp_replace(COALESCE(phone,''),'\\D','','g'),10) = $1 LIMIT 1", [normalized]);
+    if (taken.rows[0]) return res.status(409).json({ error: 'This mobile number is already registered. Sign in instead.' });
+    if (!(await registrationOpen())) return res.status(403).json({ error: 'Customer registration is paused until the terms and privacy policy are configured.' });
+  }
+
+  const result = await sendOtpOrFail(res, `+91${normalized}`, purpose, req.ip || 'local');
+  if (result) res.json(result);
+}));
+
+// Customer WhatsApp / SMS OTP Verify & Sign-in
+app.post('/api/auth/otp/verify', asyncRoute(async (req, res) => {
+  const phone = String(req.body?.phone || req.body?.mobile || '').trim();
+  const code = String(req.body?.code || '').trim();
+  const purpose = (String(req.body?.purpose || 'login')) as 'login' | 'register' | 'reset';
+
+  const normalized = normalizeMobile(phone);
+  if (!normalized) return res.status(400).json({ error: 'Enter a valid 10-digit mobile number.' });
+
+  const result = await verifyOtp(`+91${normalized}`, code, purpose);
+  if (!result.valid) {
+    return res.status(400).json({ error: result.error || 'Invalid verification code.' });
+  }
+
+  if (purpose === 'login') {
+    const { rows } = await pool.query<Account>(
+      "SELECT id, full_name, email, role, status FROM accounts WHERE right(regexp_replace(COALESCE(phone,''),'\\D','','g'),10) = $1 AND role = 'customer'",
+      [normalized]
+    );
+    const account = rows[0];
+    if (!account) return res.status(404).json({ error: 'Account not found.' });
+    if (account.status !== 'active') return res.status(403).json({ error: 'This account has been suspended or blocked.' });
+
+    const token = randomBytes(32).toString('base64url');
+    const expiresAt = new Date(Date.now() + ttlDays * 86400000);
+    await pool.query('INSERT INTO auth_sessions (account_id, token_hash, expires_at) VALUES ($1, $2, $3)', [account.id, hash(token), expiresAt]);
+    await pool.query('UPDATE accounts SET last_login_at = NOW() WHERE id = $1', [account.id]);
+    setSessionCookie(res, token, ttlDays * 86400);
+    await logActivity(req, account.id, 'customer_login_otp', 'Customer signed in via WhatsApp/SMS OTP');
+    return res.json({ account: { id: account.id, full_name: account.full_name, email: account.email, role: account.role }, ...(isMobileClient(req) ? { token } : {}) });
+  }
+
+  if (purpose === 'register') {
+    const fullName = String(req.body?.full_name || '').trim();
+    const rawEmail = String(req.body?.email || '').trim().toLowerCase();
+    if (fullName.length < 2 || fullName.length > 180) return res.status(400).json({ error: 'Enter your full name.' });
+    if (!/^\S+@\S+\.\S+$/.test(rawEmail)) return res.status(400).json({ error: 'Enter a valid email address.' });
+    if (req.body?.accept_terms !== true) return res.status(400).json({ error: 'Accept the terms and privacy notice to continue.' });
+    if (!(await registrationOpen())) return res.status(403).json({ error: 'Customer registration is paused until the terms and privacy policy are configured.' });
+    // The code proves the person owns this phone, not that they own an existing account on it.
+    const taken = await pool.query(
+      "SELECT 1 FROM accounts WHERE right(regexp_replace(COALESCE(phone,''),'\\D','','g'),10) = $1 OR ($2::text IS NOT NULL AND lower(COALESCE(email,'')) = $2) LIMIT 1",
+      [normalized, rawEmail || null]);
+    if (taken.rows[0]) return res.status(409).json({ error: 'An account with this mobile number or email already exists. Sign in instead.' });
+    const unusablePasswordHash = await bcrypt.hash(randomBytes(16).toString('hex'), 12);
+    const { rows } = await pool.query(
+      `INSERT INTO accounts (full_name, email, phone, password_hash, role, status, terms_accepted_at, whatsapp_opt_in, whatsapp_opt_in_updated_at)
+       VALUES ($1, $2, $3, $4, 'customer', 'active', NOW(), $5, NOW())
+       RETURNING id, full_name, email, role`,
+      [fullName, rawEmail || null, `+91${normalized}`, unusablePasswordHash, req.body?.whatsapp_opt_in !== false]
+    );
+    const account = rows[0];
+    await logActivity(req, account.id, 'customer_registered_otp', 'Customer registered via WhatsApp OTP');
+    const token = randomBytes(32).toString('base64url');
+    const expiresAt = new Date(Date.now() + ttlDays * 86400000);
+    await pool.query('INSERT INTO auth_sessions (account_id, token_hash, expires_at) VALUES ($1, $2, $3)', [account.id, hash(token), expiresAt]);
+    await pool.query('UPDATE accounts SET last_login_at = NOW() WHERE id = $1', [account.id]);
+    setSessionCookie(res, token, ttlDays * 86400);
+    return res.status(201).json({ account, ...(isMobileClient(req) ? { token } : {}) });
+  }
+
+  res.json({ ok: true });
+}));
+
+app.post('/api/auth/reset-password-otp', asyncRoute(async (req, res) => {
+  const phone = String(req.body?.phone || req.body?.mobile || '').trim();
+  const code = String(req.body?.code || '').trim();
+  const newPassword = String(req.body?.new_password || req.body?.password || '');
+
+  if (newPassword.length < minPasswordLength('customer') || newPassword.length > 200) return res.status(400).json({ error: `Password must be at least ${minPasswordLength('customer')} characters long.` });
+  const normalized = normalizeMobile(phone);
+  if (!normalized) return res.status(400).json({ error: 'Enter a valid 10-digit mobile number.' });
+
+  const verify = await verifyOtp(`+91${normalized}`, code, 'reset');
+  if (!verify.valid) return res.status(400).json({ error: verify.error || 'Invalid or expired code.' });
+
+  // Phone resets are for customer accounts only; staff and admins reset by email.
+  const { rows: owners } = await pool.query(
+    "SELECT id FROM accounts WHERE right(regexp_replace(COALESCE(phone,''),'\\D','','g'),10) = $1 AND role = 'customer' AND status = 'active' LIMIT 2", [normalized]);
+  if (owners.length !== 1) return res.status(owners.length ? 409 : 404).json({ error: owners.length ? 'More than one account uses this number. Reset by email or contact JMR.' : 'Account not found.' });
+  await pool.query('UPDATE accounts SET password_hash = $1, updated_at = NOW() WHERE id = $2', [await bcrypt.hash(newPassword, 12), owners[0].id]);
+  await pool.query('DELETE FROM auth_sessions WHERE account_id = $1', [owners[0].id]);
+  await logActivity(req, owners[0].id, 'password_reset_otp', 'Password reset with a phone code');
+
+  res.json({ ok: true, message: 'Password reset successfully. Sign in with your new password.' });
+}));
+app.post('/api/auth/register', asyncRoute(async (req, res) => {
+  const fullName = String(req.body?.full_name || '').trim();
+  const rawEmail = String(req.body?.email || '').trim().toLowerCase();
+  const phone = String(req.body?.phone || '').trim();
+  const password = String(req.body?.password || '');
+  const otpCode = String(req.body?.otp_code || '').trim();
+
+  if (fullName.length < 2 || fullName.length > 180) {
+    return res.status(400).json({ error: 'Enter your full name.' });
+  }
+  if (!/^\S+@\S+\.\S+$/.test(rawEmail)) {
+    return res.status(400).json({ error: 'Enter a valid email address.' });
+  }
+  const email = rawEmail ? rawEmail : null;
+  if (password.length < minPasswordLength('customer') || password.length > 200) {
+    return res.status(400).json({ error: `Password must be at least ${minPasswordLength('customer')} characters.` });
+  }
+  const mobileNorm = normalizeMobile(phone);
+  if (!mobileNorm) return res.status(400).json({ error: 'Enter a valid 10-digit mobile number.' });
+
+  // If OTP code is provided, verify it
+  if (otpCode) {
+    const verifyResult = await verifyOtp(phone, otpCode, 'register');
+    if (!verifyResult.valid) {
+      return res.status(400).json({ error: verifyResult.error || 'Invalid or expired WhatsApp verification code.' });
+    }
+  }
+
+  if (req.body?.accept_terms !== true) return res.status(400).json({ error: 'Accept the terms and privacy notice to continue.' });
+
+  const taken = await pool.query(
+    `SELECT 1 FROM accounts WHERE ($1::text IS NOT NULL AND lower(COALESCE(email,'')) = lower($1)) OR right(regexp_replace(COALESCE(phone,''),'\\D','','g'),10) = $2 LIMIT 1`,
+    [email, mobileNorm.slice(-10)]
+  );
+  if (taken.rows[0]) return res.status(409).json({ error: 'An account with this mobile number (or email) already exists. Sign in instead.' });
+
+  const policies = await pool.query("SELECT key,value FROM settings WHERE key IN ('terms_conditions','privacy_policy')");
+  const policyValues = Object.fromEntries(policies.rows.map(row => [row.key, row.value]));
+  if (!policyValues.terms_conditions || !policyValues.privacy_policy) {
+    return res.status(403).json({ error: 'Customer registration is paused until the terms and privacy policy are configured.' });
+  }
+  const passwordHash = await bcrypt.hash(password, 12), initial = req.body?.initial_vehicle || {};
+  const initialPlate = String(initial.vehicle_number || '').trim().toUpperCase();
+  if (initialPlate && !/^[A-Z0-9 -]{4,20}$/.test(initialPlate)) {
+    return res.status(400).json({ error: 'Enter a valid first vehicle registration number.' });
+  }
+  const client = await pool.connect();
+  let account;
+  let initialVehicleId: string | undefined;
+  const token = randomBytes(32).toString('base64url'), expiresAt = new Date(Date.now() + ttlDays * 86400000);
+  try {
+    await client.query('BEGIN');
+    const { rows } = await client.query(
+      `INSERT INTO accounts(full_name, email, phone, password_hash, role, status, terms_accepted_at, whatsapp_opt_in, whatsapp_opt_in_updated_at)
+       VALUES($1, $2, $3, $4, 'customer', 'active', NOW(), $5, CASE WHEN $5 THEN NOW() ELSE NULL END)
+       RETURNING id, full_name, email, role`,
+      [fullName, email, `+91${mobileNorm}`, passwordHash, req.body?.whatsapp_opt_in !== false]
+    );
+    account = rows[0];
+    if (initialPlate) {
+      const fields = ['vehicle_class','fuel_type','vehicle_status','registering_authority','vehicle_type','maker_desc','maker_model','body_type_desc','insurance_policy_no','financer','unladen_weight','manufacturer_month_year','seat_capacity','insurance_company','sale_amount','present_address','permanent_address','purchase_date','tax_valid_until_text','cylinder_count','wheelbase','registration_date','fitness_valid_until','insurance_valid_until','tax_valid_until','permit_valid_until','national_permit_valid_until','pucc_valid_until','vahan_data'];
+      const source = initial.data_source === 'perione' ? 'perione' : 'manual';
+      const cols = ['customer_id','created_by','vehicle_number','owner_name','owner_phone','approval_status',...fields,'data_source','vahan_checked_at'];
+      const vals = [account.id, account.id, initialPlate, String(initial.owner_name || fullName), `+91${mobileNorm}`, 'pending', ...fields.map(key => key === 'vahan_data' ? (typeof initial[key] === 'string' ? (initial[key] || '{}') : JSON.stringify(initial[key] || {})) : (new Set(['insurance_policy_no','financer','manufacturer_month_year','insurance_company','present_address','permanent_address','body_type_desc','tax_valid_until_text','maker_desc','maker_model','vehicle_type','color']).has(key) ? String(initial[key] || '') : initial[key] || null)), source, source === 'perione' ? new Date() : null];
+      const added = await client.query(`INSERT INTO vehicles(${cols.join(',')}) VALUES(${vals.map((_, i) => cols[i] === 'vahan_data' ? `$${i + 1}::jsonb` : `$${i + 1}`).join(',')}) RETURNING id`, vals);
+      initialVehicleId = added.rows[0]?.id;
+    }
+    await client.query('INSERT INTO auth_sessions(account_id, token_hash, expires_at) VALUES($1, $2, $3)', [account.id, hash(token), expiresAt]);
+    await client.query("INSERT INTO activity_logs(account_id, action, description) VALUES($1, 'account_registered', $2)", [account.id, initialPlate ? 'Customer account and first vehicle submitted' : 'Customer account created']);
+    await client.query('COMMIT');
+  } catch (error) {
+    await client.query('ROLLBACK');
+    throw error;
+  } finally {
+    client.release();
+  }
+  if (initialVehicleId) verifyInBackground(initialVehicleId);
+  setSessionCookie(res,token,ttlDays*86400);
+  res.status(201).json({account,...(isMobileClient(req)?{token}:{})});
+}));
+// ---- Password reset: a 6-digit code sent by email (or SMS when email is not set up). Valid 20 minutes, 5 tries.
+app.post('/api/auth/forgot-password', asyncRoute(async (req, res) => {
+  if (!allowPublicSubmission(req)) return res.status(429).json({ error: 'Too many requests. Try again in a few minutes.' });
+  const email = String(req.body?.email || '').trim().toLowerCase();
+  const generic = { ok: true, message: 'If an account exists for that email, a reset code has been sent.' };
+  if (!/^\S+@\S+\.\S+$/.test(email)) return res.status(400).json({ error: 'Enter a valid email address.' });
+  const { rows } = await pool.query("SELECT id,full_name,email,phone FROM accounts WHERE lower(email)=$1 AND status='active'", [email]);
+  const account = rows[0];
+  if (!account) return res.json(generic);
+  const recent = await pool.query("SELECT COUNT(*)::int AS n FROM password_resets WHERE account_id=$1 AND created_at>NOW()-interval '1 hour'", [account.id]);
+  if (recent.rows[0].n >= 5) return res.json(generic);
+  const code = String(randomBytes(4).readUInt32BE(0) % 1_000_000).padStart(6, '0');
+  await pool.query("UPDATE password_resets SET used_at=NOW() WHERE account_id=$1 AND used_at IS NULL", [account.id]);
+  await pool.query("INSERT INTO password_resets(account_id,code_hash,expires_at) VALUES($1,$2,NOW()+interval '20 minutes')", [account.id, hash(`${account.id}:${code}`)]);
+  const text = `Your JMR password reset code is ${code}. It expires in 20 minutes. If you did not ask for this, ignore this message.`;
+  const channels = (await pool.query("SELECT channel FROM notification_channels WHERE enabled=true AND channel IN ('email','sms')")).rows.map((r: any) => r.channel);
+  let sent = false;
+  if (channels.includes('email')) { try { await sendNotification('email', account.email, text); sent = true; } catch (error) { console.error('Reset email failed:', error); } }
+  if (!sent && channels.includes('sms') && account.phone) { try { await sendNotification('sms', account.phone, text); sent = true; } catch (error) { console.error('Reset SMS failed:', error); } }
+  if (!sent) console.error(`Password reset requested for account ${account.id} but no email or SMS channel could deliver it.`);
+  res.json(generic);
+}));
+app.post('/api/auth/reset-password', asyncRoute(async (req, res) => {
+  const email = String(req.body?.email || '').trim().toLowerCase(), code = String(req.body?.code || '').trim(), password = String(req.body?.password || '');
+  if (!/^\d{6}$/.test(code)) return res.status(400).json({ error: 'Enter the 6-digit code from the message.' });
+  if (password.length < 8 || password.length > 200) return res.status(400).json({ error: 'Choose a password with at least 8 characters.' });
+  const { rows } = await pool.query(`SELECT r.id,r.account_id,r.code_hash,r.attempts,a.role FROM password_resets r JOIN accounts a ON a.id=r.account_id
+    WHERE lower(a.email)=$1 AND a.status='active' AND r.used_at IS NULL AND r.expires_at>NOW() ORDER BY r.created_at DESC LIMIT 1`, [email]);
+  const reset = rows[0];
+  const invalid = () => res.status(400).json({ error: 'That code is wrong or has expired. Request a new one.' });
+  if (!reset || reset.attempts >= 5) return invalid();
+  if (password.length < minPasswordLength(reset.role)) return res.status(400).json({ error: `Choose a password with at least ${minPasswordLength(reset.role)} characters.` });
+  if (!secretEqualHex(hash(`${reset.account_id}:${code}`), reset.code_hash)) {
+    await pool.query('UPDATE password_resets SET attempts=attempts+1 WHERE id=$1', [reset.id]);
+    return invalid();
+  }
+  await pool.query('UPDATE accounts SET password_hash=$1,updated_at=NOW() WHERE id=$2', [await bcrypt.hash(password, 12), reset.account_id]);
+  await pool.query('UPDATE password_resets SET used_at=NOW() WHERE account_id=$1 AND used_at IS NULL', [reset.account_id]);
+  await pool.query('DELETE FROM auth_sessions WHERE account_id=$1', [reset.account_id]);
+  res.json({ ok: true });
+}));
+app.patch('/api/accounts/:id/password', requireAccount, requireRole('admin'), asyncRoute(async (req, res) => {
+  const password = String(req.body?.password || '');
+  const target = (await pool.query('SELECT role FROM accounts WHERE id=$1', [req.params.id])).rows[0];
+  if (!target) return res.status(404).json({ error: 'Account not found.' });
+  const min = minPasswordLength(target.role);
+  if (password.length < min || password.length > 200) return res.status(400).json({ error: `Choose a temporary password with at least ${min} characters.` });
+  const { rows } = await pool.query('UPDATE accounts SET password_hash=$1,updated_at=NOW() WHERE id=$2 RETURNING id', [await bcrypt.hash(password, 12), req.params.id]);
+  if (!rows[0]) return res.status(404).json({ error: 'Account not found.' });
+  await pool.query('DELETE FROM auth_sessions WHERE account_id=$1', [req.params.id]);
+  res.json({ ok: true });
+}));
+app.get('/api/auth/me', requireAccount, (req: AuthRequest, res) => res.json({ account: req.account }));
+app.post('/api/auth/logout', asyncRoute(async (req, res) => {
+  const token = sessionToken(req);
+  if (token) await pool.query('DELETE FROM auth_sessions WHERE token_hash = $1', [hash(token)]);
+  setSessionCookie(res, '', 0);
+  res.json({ ok: true });
+}));
+app.get('/api/profile', requireAccount, asyncRoute(async (req,res) => {
+  const {rows}=await pool.query(`SELECT id,full_name,email,phone,address,city,state,postal_code,role,status,whatsapp_opt_in,created_at
+    FROM accounts WHERE id=$1`,[req.account!.id]);
+  res.json({profile:rows[0]});
+}));
+app.patch('/api/profile', requireAccount, asyncRoute(async (req,res) => {
+  const fullName=String(req.body?.full_name||'').trim(), phone=String(req.body?.phone||'').trim();
+  if(fullName.length<2||fullName.length>180) return res.status(400).json({error:'Enter a valid name.'});
+  if(phone){
+    // Mobile numbers are a sign-in name, so each one may belong to one account only.
+    const mobile=normalizeMobile(phone);
+    if(!mobile) return res.status(400).json({error:'Enter a valid 10-digit mobile number.'});
+    const taken=await pool.query(`SELECT 1 FROM accounts WHERE id<>$1 AND right(regexp_replace(COALESCE(phone,''),'\\D','','g'),10)=$2 LIMIT 1`,[req.account!.id,mobile]);
+    if(taken.rows[0]) return res.status(409).json({error:'Another account already uses this mobile number.'});
+  }
+  const fields=['address','city','state','postal_code'] as const;
+  const values:unknown[]=[fullName,phone||null], sets=['full_name=$1','phone=$2'];
+  if(req.account!.role==='customer'&&Object.hasOwn(req.body||{},'whatsapp_opt_in')){values.push(req.body.whatsapp_opt_in===true);sets.push(`whatsapp_opt_in=$${values.length}`,`whatsapp_opt_in_updated_at=NOW()`);}
+  for(const key of fields) if(Object.hasOwn(req.body||{},key)){values.push(String(req.body[key]||'').trim()||null);sets.push(`${key}=$${values.length}`);}
+  values.push(req.account!.id);
+  const {rows}=await pool.query(`UPDATE accounts SET ${sets.join(',')},updated_at=NOW() WHERE id=$${values.length} RETURNING id,full_name,email,phone,address,city,state,postal_code,role,status,whatsapp_opt_in`,values);
+  res.json({profile:rows[0]});
+}));
+app.patch('/api/profile/password', requireAccount, asyncRoute(async(req,res)=>{
+  const current=String(req.body?.current_password||''), next=String(req.body?.new_password||'');
+  const min=minPasswordLength(req.account!.role);
+  if(next.length<min||next.length>200) return res.status(400).json({error:`Choose a new password with at least ${min} characters.`});
+  const {rows}=await pool.query('SELECT password_hash FROM accounts WHERE id=$1',[req.account!.id]);
+  if(!rows[0]||!(await bcrypt.compare(current,rows[0].password_hash))) return res.status(400).json({error:'Current password is incorrect.'});
+  await pool.query('UPDATE accounts SET password_hash=$1,updated_at=NOW() WHERE id=$2',[await bcrypt.hash(next,12),req.account!.id]);
+  await pool.query('DELETE FROM auth_sessions WHERE account_id=$1',[req.account!.id]);
+  setSessionCookie(res,'',0);
+  res.json({ok:true});
+}));
+
+app.get('/api/dashboard/summary', requireAccount, requireRole('admin','staff'), asyncRoute(async (req, res) => {
+  const { rows } = await pool.query(`SELECT
+    (SELECT COUNT(*)::int FROM vehicles v WHERE v.deleted_at IS NULL AND ($1='admin' OR v.assigned_staff_id=$2)) AS vehicles,
+    (SELECT CASE WHEN $1='admin' THEN COUNT(*)::int ELSE 1 END FROM accounts WHERE role = 'staff' AND status = 'active') AS active_staff,
+    (SELECT COUNT(DISTINCT v.id)::int FROM vehicles v WHERE v.deleted_at IS NULL AND ($1='admin' OR v.assigned_staff_id=$2) AND (
+      (v.insurance_valid_until BETWEEN CURRENT_DATE AND CURRENT_DATE + 30) OR
+      (v.fitness_valid_until BETWEEN CURRENT_DATE AND CURRENT_DATE + 30) OR
+      (v.tax_valid_until BETWEEN CURRENT_DATE AND CURRENT_DATE + 30) OR
+      (v.pucc_valid_until BETWEEN CURRENT_DATE AND CURRENT_DATE + 30) OR
+      (v.national_permit_valid_until BETWEEN CURRENT_DATE AND CURRENT_DATE + 30) OR
+      (v.lmv_mcmg_valid_until BETWEEN CURRENT_DATE AND CURRENT_DATE + 30) OR
+      (v.transport_valid_until BETWEEN CURRENT_DATE AND CURRENT_DATE + 30))) AS expiring_soon,
+    (SELECT COUNT(*)::int FROM accounts c WHERE c.role='customer' AND c.created_at>=date_trunc('month',CURRENT_DATE) AND ($1='admin' OR EXISTS(SELECT 1 FROM vehicles cv WHERE cv.customer_id=c.id AND cv.assigned_staff_id=$2))) AS new_customers_month,
+    (SELECT COUNT(*)::int FROM vehicles v CROSS JOIN LATERAL(VALUES(v.insurance_valid_until),(v.fitness_valid_until),(v.tax_valid_until),(v.pucc_valid_until),(v.permit_valid_until),(v.national_permit_valid_until),(v.transport_valid_until)) d(expiry) WHERE v.deleted_at IS NULL AND ($1='admin' OR v.assigned_staff_id=$2) AND d.expiry<CURRENT_DATE) AS expired_documents,
+    (SELECT COUNT(DISTINCT al.account_id)::int FROM activity_logs al JOIN accounts st ON st.id=al.account_id WHERE st.role='staff' AND al.created_at>=date_trunc('month',CURRENT_DATE) AND ($1='admin' OR al.account_id=$2)) AS staff_active_this_month,
+    (SELECT CASE WHEN $1='admin' THEN COUNT(*)::int ELSE 0 END FROM transactions WHERE status = 'pending') AS pending_payments,
+    (SELECT CASE WHEN $1='admin' THEN COALESCE(SUM(amount), 0)::numeric(12,2) ELSE 0 END FROM transactions WHERE status = 'success' AND created_at >= date_trunc('month', CURRENT_DATE)) AS month_revenue`,[req.account!.role,req.account!.id]);
+  res.json(rows[0]);
+}));
+app.get('/api/dashboard/activity', requireAccount, requireRole('admin','staff'), asyncRoute(async (req,res)=>{
+  const {rows}=await pool.query(`WITH months AS (
+    SELECT date_trunc('month',CURRENT_DATE)-make_interval(months=>n) AS month_start
+    FROM generate_series(11,0,-1) AS offsets(n)
+  ) SELECT to_char(months.month_start,'Mon') AS label,COUNT(v.id)::int AS count
+    FROM months LEFT JOIN vehicles v ON v.created_at>=months.month_start AND v.created_at<months.month_start+interval '1 month' AND ($1='admin' OR v.assigned_staff_id=$2)
+    GROUP BY months.month_start ORDER BY months.month_start`,[req.account!.role,req.account!.id]);
+  res.json({items:rows});
+}));
+
+app.get('/api/vehicles', requireAccount, asyncRoute(async (req, res) => {
+  const page = Math.max(1, Number(req.query.page) || 1), limit = Math.min(100, Math.max(1, Number(req.query.limit) || 20));
+  const term = `%${String(req.query.search || '').trim().slice(0, 80)}%`;
+  const status = String(req.query.status || '');
+  const filter = String(req.query.filter || '');
+  const staffId = req.query.staff_id ? String(req.query.staff_id) : '';
+  const isDeleted = req.query.deleted === 'true';
+
+  const values: unknown[] = [term];
+  let where = `(v.vehicle_number ILIKE $1 OR v.owner_name ILIKE $1 OR COALESCE(v.owner_phone,'') ILIKE $1)`;
+
+  if (isDeleted && req.account!.role === 'admin') {
+    where += ` AND v.deleted_at IS NOT NULL`;
+  } else {
+    where += ` AND v.deleted_at IS NULL`;
+  }
+
+  if (req.account!.role === 'customer') { values.push(req.account!.id); where += ` AND v.customer_id = $${values.length}`; }
+  if (req.account!.role === 'staff') { values.push(req.account!.id); where += ` AND v.assigned_staff_id = $${values.length}`; }
+  else if (staffId && req.account!.role === 'admin') { values.push(staffId); where += ` AND v.assigned_staff_id = $${values.length}`; }
+
+  if (['pending', 'approved', 'rejected'].includes(status)) { values.push(status); where += ` AND v.approval_status = $${values.length}`; }
+
+  if (filter === 'expiring') {
+    where += ` AND ((v.insurance_valid_until BETWEEN CURRENT_DATE AND CURRENT_DATE + 30) OR (v.fitness_valid_until BETWEEN CURRENT_DATE AND CURRENT_DATE + 30) OR (v.tax_valid_until BETWEEN CURRENT_DATE AND CURRENT_DATE + 30) OR (v.pucc_valid_until BETWEEN CURRENT_DATE AND CURRENT_DATE + 30) OR (v.permit_valid_until BETWEEN CURRENT_DATE AND CURRENT_DATE + 30) OR (v.national_permit_valid_until BETWEEN CURRENT_DATE AND CURRENT_DATE + 30))`;
+  } else if (filter === 'expired') {
+    where += ` AND (v.insurance_valid_until < CURRENT_DATE OR v.fitness_valid_until < CURRENT_DATE OR v.tax_valid_until < CURRENT_DATE OR v.pucc_valid_until < CURRENT_DATE OR v.permit_valid_until < CURRENT_DATE OR v.national_permit_valid_until < CURRENT_DATE)`;
+  } else if (filter === 'customer_added') {
+    where += ` AND v.customer_id IS NOT NULL`;
+  } else if (filter === 'pending') {
+    where += ` AND v.approval_status = 'pending'`;
+  }
+
+  const count = await pool.query(`SELECT COUNT(*)::int AS total FROM vehicles v WHERE ${where}`, values);
+  values.push(limit, (page - 1) * limit);
+  const { rows } = await pool.query(`SELECT v.id, v.vehicle_number, v.owner_name, v.owner_phone, v.alternate_phone, v.driving_license,
+    v.registering_authority, v.vehicle_class, v.fuel_type, v.emission_norm, v.vehicle_age, v.hypothecated, v.vehicle_status, v.registration_date,
+    v.fitness_valid_until, v.insurance_valid_until, v.tax_valid_until, v.permit_valid_until, v.national_permit_valid_until,
+    v.pucc_valid_until, v.lmv_mcmg_valid_until, v.transport_valid_until, v.insurance_policy_no, v.financer, v.unladen_weight,
+    v.manufacturer_month_year, v.seat_capacity, v.insurance_company, v.sale_amount, v.present_address, v.permanent_address,
+    v.body_type_desc, v.purchase_date, v.tax_valid_until_text, v.maker_desc, v.maker_model, v.vehicle_type, v.color, v.registration_fee_status, v.registration_transaction_id, v.cylinder_count,
+    v.wheelbase, v.approval_status, v.assigned_staff_id, sa.full_name AS assigned_staff_name, v.created_at, v.deleted_at,
+    v.perione_status, v.perione_verified_at, v.perione_diff, v.last_alert_at,
+    (SELECT MAX(sent_at) FROM reminders r WHERE r.vehicle_id = v.id) AS computed_last_alert
+    FROM vehicles v LEFT JOIN accounts sa ON sa.id=v.assigned_staff_id WHERE ${where} ORDER BY v.created_at DESC LIMIT $${values.length - 1} OFFSET $${values.length}`, values);
+  res.json({ items: rows, total: count.rows[0].total, page, limit });
+}));
+app.post('/api/vehicles', requireAccount, requireRole('admin', 'staff'), asyncRoute(async (req, res) => {
+  const body = req.body || {};
+  const plate = String(body.vehicle_number || '').trim().toUpperCase();
+  const owner = String(body.owner_name || '').trim();
+  if (!/^[A-Z0-9 -]{4,20}$/.test(plate) || !owner || owner.length > 180) return res.status(400).json({ error: 'Enter a valid registration number and owner name.' });
+  const fields = ['owner_phone','alternate_phone','driving_license','registering_authority','vehicle_class','fuel_type','emission_norm','vehicle_age','hypothecated','vehicle_status','registration_date','fitness_valid_until','insurance_valid_until','tax_valid_until','permit_valid_until','national_permit_valid_until','pucc_valid_until','lmv_mcmg_valid_until','transport_valid_until','insurance_policy_no','financer','unladen_weight','manufacturer_month_year','seat_capacity','insurance_company','sale_amount','present_address','permanent_address','body_type_desc','purchase_date','tax_valid_until_text','maker_desc','maker_model','vehicle_type','color','cylinder_count','wheelbase','vahan_data'] as const;
+  const values: unknown[] = [plate, owner, req.account!.id];
+  const columns = ['vehicle_number', 'owner_name', 'created_by', 'approval_status'];
+  values.push(req.account!.role === 'admin' ? 'approved' : 'pending');
+  for (const key of fields) { columns.push(key); values.push(key==='vahan_data'?(typeof body[key]==='string'?(body[key]||'{}'):JSON.stringify(body[key]||{})):(new Set(['insurance_policy_no','financer','manufacturer_month_year','insurance_company','present_address','permanent_address','body_type_desc','tax_valid_until_text','maker_desc','maker_model','vehicle_type','emission_norm','color']).has(key)?String(body[key]||''):(body[key]===''||body[key]===undefined?null:body[key]))); }
+  let assignedStaff=req.account!.role==='staff'?req.account!.id:(body.assigned_staff_id?String(body.assigned_staff_id):null);
+  if(assignedStaff){const staff=await pool.query("SELECT id FROM accounts WHERE id=$1 AND role='staff' AND status='active'",[assignedStaff]);if(!staff.rows[0])return res.status(400).json({error:'Choose an active staff member for this vehicle.'});}
+  columns.push('assigned_staff_id');values.push(assignedStaff);
+  const source=body.data_source==='perione'?'perione':'manual';columns.push('data_source','vahan_checked_at');values.push(source,source==='perione'?new Date():null);
+  const placeholders = values.map((_, i) => `$${i + 1}`).join(', ');
+  const { rows } = await pool.query(`INSERT INTO vehicles (${columns.join(', ')}) VALUES (${values.map((_,i)=>columns[i]==='vahan_data'?`$${i+1}::jsonb`:`$${i+1}`).join(', ')}) RETURNING id, vehicle_number, owner_name, approval_status`, values);
+  await logActivity(req, req.account!.id, 'vehicle_created', `Added vehicle ${plate} (${owner})`);
+  verifyInBackground(rows[0].id);
+  res.status(201).json({ vehicle: rows[0] });
+}));
+app.post('/api/customer/vehicles', requireAccount, requireRole('customer'), asyncRoute(async (req,res) => {
+  const plate=String(req.body?.vehicle_number||'').trim().toUpperCase();
+  if(!/^[A-Z0-9 -]{4,20}$/.test(plate)) return res.status(400).json({error:'Enter a valid vehicle registration number.'});
+  const customer=await pool.query('SELECT full_name,phone,id FROM accounts WHERE id=$1',[req.account!.id]);
+  const fields=['alternate_phone','driving_license','registering_authority','vehicle_class','fuel_type','emission_norm','vehicle_age','hypothecated','vehicle_status','registration_date','fitness_valid_until','insurance_valid_until','tax_valid_until','permit_valid_until','national_permit_valid_until','pucc_valid_until','lmv_mcmg_valid_until','transport_valid_until','insurance_policy_no','financer','unladen_weight','manufacturer_month_year','seat_capacity','insurance_company','sale_amount','present_address','permanent_address','body_type_desc','purchase_date','tax_valid_until_text','maker_desc','maker_model','vehicle_type','color','cylinder_count','wheelbase','vahan_data'] as const;
+  const columns=['customer_id','created_by','vehicle_number','owner_name','owner_phone','approval_status','registration_fee_status'];
+  const ownerName=String(req.body?.owner_name||customer.rows[0].full_name).trim(),ownerPhone=String(req.body?.owner_phone||customer.rows[0].phone||'').trim();
+  if(ownerName.length<2||ownerName.length>180)return res.status(400).json({error:'Enter a valid registered owner name.'});
+  const fee=await registrationFee();
+  const values:unknown[]=[customer.rows[0].id,customer.rows[0].id,plate,ownerName,ownerPhone||null,'pending',fee.enabled?'unpaid':'not_required'];
+  for(const key of fields){columns.push(key);values.push(key==='vahan_data'?(typeof req.body?.[key]==='string'?(req.body[key]||'{}'):JSON.stringify(req.body?.[key]||{})):(new Set(['insurance_policy_no','financer','manufacturer_month_year','insurance_company','present_address','permanent_address','body_type_desc','tax_valid_until_text','maker_desc','maker_model','vehicle_type','emission_norm','color']).has(key)?String(req.body?.[key]||''):(req.body?.[key]===''||req.body?.[key]===undefined?null:req.body?.[key])));}
+  const source=req.body?.data_source==='perione'?'perione':'manual';columns.push('data_source','vahan_checked_at');values.push(source,source==='perione'?new Date():null);
+  const {rows}=await pool.query(`INSERT INTO vehicles(${columns.join(',')}) VALUES(${values.map((_,i)=>columns[i]==='vahan_data'?`$${i+1}::jsonb`:`$${i+1}`).join(',')}) RETURNING id,vehicle_number,owner_name,approval_status,registration_fee_status,created_at`,values);
+  await logActivity(req, req.account!.id, 'customer_vehicle_submitted', `Submitted vehicle ${plate} for approval`);
+  verifyInBackground(rows[0].id);
+  res.status(201).json({vehicle:rows[0],registration_fee:fee.enabled?fee.amount:0});
+}));
+app.patch('/api/vehicles/:id', requireAccount, requireRole('admin','staff'), asyncRoute(async (req,res) => {
+  const allowed = ['owner_name','owner_phone','alternate_phone','driving_license','registering_authority','vehicle_class','fuel_type','emission_norm','vehicle_age','hypothecated','vehicle_status','registration_date','fitness_valid_until','insurance_valid_until','tax_valid_until','permit_valid_until','national_permit_valid_until','pucc_valid_until','lmv_mcmg_valid_until','transport_valid_until','insurance_policy_no','financer','unladen_weight','manufacturer_month_year','seat_capacity','insurance_company','sale_amount','present_address','permanent_address','body_type_desc','purchase_date','tax_valid_until_text','maker_desc','maker_model','vehicle_type','color','cylinder_count','wheelbase','vahan_data'];
+  const assignments: string[] = [], values: unknown[] = [];
+  for (const key of allowed) if (Object.hasOwn(req.body || {}, key)) { values.push(key==='vahan_data'?(typeof req.body[key]==='string'?(req.body[key]||'{}'):JSON.stringify(req.body[key]||{})):(new Set(['insurance_policy_no','financer','manufacturer_month_year','insurance_company','present_address','permanent_address','body_type_desc','tax_valid_until_text','maker_desc','maker_model','vehicle_type','emission_norm','color']).has(key)?String(req.body[key]||''):(req.body[key]===''||req.body[key]===undefined?null:req.body[key]))); assignments.push(`${key}=$${values.length}${key==='vahan_data'?'::jsonb':''}`); }
+  if (!assignments.length) return res.status(400).json({error:'No editable vehicle fields were provided.'});
+  assignments.push('updated_at=NOW()'); values.push(req.params.id,req.account!.role,req.account!.id);
+  const {rows} = await pool.query(`UPDATE vehicles SET ${assignments.join(', ')} WHERE id=$${values.length-2} AND ($${values.length-1}='admin' OR assigned_staff_id=$${values.length}) RETURNING id,vehicle_number,owner_name,approval_status`,values);
+  if(!rows[0]) return res.status(404).json({error:'Vehicle not found.'});
+  await logActivity(req, req.account!.id, 'vehicle_updated', `Updated vehicle ${rows[0].vehicle_number}`);
+  res.json({vehicle:rows[0]});
+}));
+app.delete('/api/vehicles/:id', requireAccount, requireRole('admin'), asyncRoute(async (req, res) => {
+  const { rows } = await pool.query(
+    'UPDATE vehicles SET deleted_at = NOW(), updated_at = NOW() WHERE id = $1 AND deleted_at IS NULL RETURNING id, vehicle_number',
+    [req.params.id]
+  );
+  if (!rows[0]) return res.status(404).json({ error: 'Vehicle not found or already deleted.' });
+  await logActivity(req, req.account!.id, 'vehicle_deleted', `Soft-deleted vehicle ${rows[0].vehicle_number}`);
+  res.json({ ok: true, vehicle: rows[0] });
+}));
+app.post('/api/vehicles/:id/restore', requireAccount, requireRole('admin'), asyncRoute(async (req, res) => {
+  const { rows } = await pool.query(
+    'UPDATE vehicles SET deleted_at = NULL, updated_at = NOW() WHERE id = $1 AND deleted_at IS NOT NULL RETURNING id, vehicle_number',
+    [req.params.id]
+  );
+  if (!rows[0]) return res.status(404).json({ error: 'Deleted vehicle not found.' });
+  await logActivity(req, req.account!.id, 'vehicle_restored', `Restored vehicle ${rows[0].vehicle_number}`);
+  res.json({ ok: true, vehicle: rows[0] });
+}));
+app.post('/api/vehicles/bulk-assign', requireAccount, requireRole('admin'), asyncRoute(async (req, res) => {
+  const staffId = req.body?.staff_id ? String(req.body.staff_id) : null;
+  const vehicleIds = Array.isArray(req.body?.vehicle_ids) ? req.body.vehicle_ids.map(Number).filter((n: number) => !isNaN(n)) : [];
+  if (!vehicleIds.length) return res.status(400).json({ error: 'Select at least one vehicle to assign.' });
+  if (staffId) {
+    const staff = await pool.query("SELECT id, full_name FROM accounts WHERE id = $1 AND role = 'staff' AND status = 'active'", [staffId]);
+    if (!staff.rows[0]) return res.status(400).json({ error: 'Choose an active staff member.' });
+  }
+  const { rowCount } = await pool.query(
+    'UPDATE vehicles SET assigned_staff_id = $1, updated_at = NOW() WHERE id = ANY($2::bigint[])',
+    [staffId, vehicleIds]
+  );
+  await logActivity(req, req.account!.id, 'vehicles_bulk_assigned', `Assigned ${rowCount} vehicles to staff ID ${staffId || 'None'}`);
+  res.json({ ok: true, count: rowCount });
+}));
+app.patch('/api/vehicles/:id/approval', requireAccount, requireRole('admin'), asyncRoute(async (req,res) => {
+  const status=String(req.body?.status||'');
+  if(!['approved','rejected'].includes(status)) return res.status(400).json({error:'Choose approved or rejected.'});
+  const {rows}=await pool.query('UPDATE vehicles SET approval_status=$1,updated_at=NOW() WHERE id=$2 RETURNING id,vehicle_number,approval_status,customer_id',[status,req.params.id]);
+  if(!rows[0]) return res.status(404).json({error:'Vehicle not found.'});
+  if(rows[0].customer_id)void notifyCustomer(rows[0].customer_id,status==='approved'?'Vehicle approved':'Vehicle not approved',status==='approved'?`${rows[0].vehicle_number} is approved. Your JMR downloads are ready.`:`${rows[0].vehicle_number} could not be approved. Contact JMR for details.`,{type:'vehicle',vehicle_id:String(rows[0].id)});
+  await logActivity(req, req.account!.id, 'vehicle_approval_updated', `${status.toUpperCase()} vehicle ${rows[0].vehicle_number}`);
+  res.json({vehicle:rows[0]});
+}));
+
+app.get('/api/public/vehicles/status', asyncRoute(async (req, res) => {
+  const plate = String(req.query.vehicle || '').trim().toUpperCase().replace(/\s+/g, '');
+  if (!plate || !/^[A-Z0-9-]{4,20}$/.test(plate)) {
+    return res.status(400).json({ error: 'Enter a valid registration number.' });
+  }
+  const { rows } = await pool.query(
+    `SELECT vehicle_number, registering_authority, vehicle_class, fuel_type, emission_norm, registration_date, vehicle_status,
+            fitness_valid_until, insurance_valid_until, tax_valid_until, permit_valid_until,
+            national_permit_valid_until, pucc_valid_until, lmv_mcmg_valid_until, transport_valid_until
+     FROM vehicles
+     WHERE upper(replace(vehicle_number, ' ', '')) = $1 AND approval_status = 'approved' AND deleted_at IS NULL`,
+    [plate]
+  );
+  if (!rows[0]) return res.status(404).json({ error: 'Vehicle not found or not approved.' });
+
+  const docs = [
+    { name: 'Insurance', date: rows[0].insurance_valid_until },
+    { name: 'Fitness certificate', date: rows[0].fitness_valid_until },
+    { name: 'Road tax', date: rows[0].tax_valid_until },
+    { name: 'PUC certificate', date: rows[0].pucc_valid_until },
+    { name: 'Permit', date: rows[0].permit_valid_until },
+    { name: 'National permit', date: rows[0].national_permit_valid_until },
+    { name: 'Driving licence validity', date: rows[0].lmv_mcmg_valid_until },
+    { name: 'Transport validity', date: rows[0].transport_valid_until },
+  ];
+
+  const now = new Date();
+  now.setHours(0, 0, 0, 0);
+
+  const compliance = docs.map(d => {
+    if (!d.date) return { name: d.name, date: null, status: 'unset', label: 'Not set' };
+    const exp = new Date(d.date);
+    exp.setHours(0, 0, 0, 0);
+    const diff = Math.round((exp.getTime() - now.getTime()) / (1000 * 60 * 60 * 24));
+    let status = 'valid';
+    let label = 'Valid';
+    if (diff < 0) { status = 'expired'; label = 'Expired'; }
+    else if (diff <= 1) { status = 'critical'; label = diff === 0 ? 'Expires today' : 'Expires tomorrow'; }
+    else if (diff <= 7) { status = 'urgent'; label = `Expires in ${diff} days`; }
+    else if (diff <= 30) { status = 'warning'; label = `Expires in ${diff} days`; }
+    return { name: d.name, date: d.date, days_left: diff, status, label };
+  });
+
+  res.json({
+    vehicle: {
+      vehicle_number: rows[0].vehicle_number,
+      vehicle_class: rows[0].vehicle_class,
+      fuel_type: rows[0].fuel_type,
+      emission_norm: rows[0].emission_norm,
+      registering_authority: rows[0].registering_authority,
+      registration_date: rows[0].registration_date,
+      vehicle_status: rows[0].vehicle_status,
+    },
+    compliance,
+  });
+}));
+
+app.post('/api/vehicles/:id/verify-vahan', requireAccount, requireRole('admin', 'staff'), asyncRoute(async (req, res) => {
+  if (!(await canManageVehicle(req, req.params.id))) return res.status(404).json({ error: 'Vehicle not found or not assigned to you.' });
+  const result = await verifyVehicleWithVahan(req.params.id as string, req.account!.id);
+  await logActivity(req, req.account!.id, 'vehicle_vahan_verified', `Ran Vahan verification for vehicle ID ${req.params.id}: ${result.status}`);
+  res.json(result);
+}));
+
+app.post('/api/vehicles/:id/accept-vahan', requireAccount, requireRole('admin', 'staff'), asyncRoute(async (req, res) => {
+  if (!(await canManageVehicle(req, req.params.id))) return res.status(404).json({ error: 'Vehicle not found or not assigned to you.' });
+  const { rows } = await pool.query('SELECT vahan_data, vehicle_number FROM vehicles WHERE id = $1', [req.params.id]);
+  const rc = mapRcRecord(rows[0]?.vahan_data);
+  if (rc.vehicle_number && !rcMatchesVehicle(rc, rows[0].vehicle_number)) {
+    return res.status(409).json({ error: `The stored Vahan record is for ${rc.vehicle_number}, not ${rows[0].vehicle_number}. Run "Verify Vahan" again.` });
+  }
+  delete rc.vehicle_number; // the registration number is the vehicle's identity and is never overwritten
+  const keys = Object.keys(rc);
+  if (!keys.length) return res.status(400).json({ error: 'No Vahan data available to accept for this vehicle. Run "Verify Vahan" first.' });
+  const sets = keys.map((k, n) => `${k} = $${n + 2}`);
+  const updateRes = await pool.query(
+    `UPDATE vehicles SET ${[...sets, "perione_status = 'verified'", 'perione_verified_at = NOW()', 'updated_at = NOW()'].join(', ')}
+     WHERE id = $1 RETURNING id, vehicle_number, owner_name, perione_status`,
+    [req.params.id, ...keys.map(k => rc[k])]);
+  await logActivity(req, req.account!.id, 'vehicle_vahan_accepted', `Accepted Vahan values for ${updateRes.rows[0]?.vehicle_number}: ${keys.length} fields`);
+  res.json({ vehicle: updateRes.rows[0], updated_fields: keys });
+}));
+
+app.get('/api/vehicles/:id/vahan-raw', requireAccount, requireRole('admin'), asyncRoute(async (req, res) => {
+  const { rows } = await pool.query('SELECT id, vehicle_number, vahan_data, vahan_checked_at FROM vehicles WHERE id = $1', [req.params.id]);
+  if (!rows[0]) return res.status(404).json({ error: 'Vehicle not found.' });
+  res.json({ vehicle_number: rows[0].vehicle_number, vahan_checked_at: rows[0].vahan_checked_at, raw_response: rows[0].vahan_data });
+}));
+
+app.get('/api/customers', requireAccount, requireRole('admin', 'staff'), asyncRoute(async (req, res) => {
+  const term = `%${String(req.query.search || '').trim().slice(0, 80)}%`;
+  const { rows } = await pool.query(`SELECT a.id, a.full_name, a.email, a.phone, a.status, a.created_at,
+    COUNT(DISTINCT v.id)::int AS vehicle_count, COUNT(DISTINCT t.id) FILTER (WHERE t.status='success')::int AS successful_payments
+    FROM accounts a LEFT JOIN vehicles v ON v.customer_id=a.id LEFT JOIN transactions t ON t.customer_id=a.id
+    WHERE a.role='customer' AND (a.full_name ILIKE $1 OR a.email ILIKE $1 OR COALESCE(a.phone,'') ILIKE $1)
+      AND ($2='admin' OR EXISTS(SELECT 1 FROM vehicles av WHERE av.customer_id=a.id AND av.assigned_staff_id=$3))
+    GROUP BY a.id ORDER BY a.created_at DESC LIMIT 100`, [term,req.account!.role,req.account!.id]);
+  res.json({ items: rows });
+}));
+app.get('/api/customers/export', requireAccount, requireRole('admin'), asyncRoute(async (_req, res) => {
+  const { rows } = await pool.query(`
+    SELECT a.id, a.full_name, a.email, a.phone, a.status, a.created_at,
+           COUNT(DISTINCT v.id)::int AS vehicle_count,
+           COUNT(DISTINCT t.id) FILTER (WHERE t.status='success')::int AS successful_payments
+    FROM accounts a
+    LEFT JOIN vehicles v ON v.customer_id = a.id
+    LEFT JOIN transactions t ON t.customer_id = a.id
+    WHERE a.role = 'customer'
+    GROUP BY a.id ORDER BY a.created_at DESC
+  `);
+  const headers = ['ID', 'Full Name', 'Email', 'Phone', 'Status', 'Vehicles', 'Payments', 'Registered On'];
+  const lines = [headers.join(',')];
+  for (const r of rows) {
+    lines.push([
+      r.id,
+      `"${(r.full_name || '').replace(/"/g, '""')}"`,
+      `"${(r.email || '').replace(/"/g, '""')}"`,
+      `"${r.phone || ''}"`,
+      r.status,
+      r.vehicle_count,
+      r.successful_payments,
+      `"${new Date(r.created_at).toISOString()}"`
+    ].join(','));
+  }
+  res.setHeader('Content-Type', 'text/csv');
+  res.setHeader('Content-Disposition', 'attachment; filename="customers_export.csv"');
+  res.send(lines.join('\n'));
+}));
+app.get('/api/customers/:id', requireAccount, requireRole('admin', 'staff'), asyncRoute(async (req, res) => {
+  const { rows: acc } = await pool.query(
+    `SELECT id, full_name, email, phone, status, created_at, terms_accepted_at, whatsapp_opt_in FROM accounts a WHERE id = $1 AND role = 'customer'
+       AND ($2 = 'admin' OR EXISTS(SELECT 1 FROM vehicles v WHERE v.customer_id = a.id AND v.assigned_staff_id = $3 AND v.deleted_at IS NULL))`,
+    [req.params.id, req.account!.role, req.account!.id]
+  );
+  if (!acc[0]) return res.status(404).json({ error: 'Customer not found.' });
+
+  const { rows: vehicles } = await pool.query(
+    `SELECT v.*, sa.full_name AS assigned_staff_name
+     FROM vehicles v LEFT JOIN accounts sa ON sa.id = v.assigned_staff_id
+     WHERE v.customer_id = $1 AND v.deleted_at IS NULL AND ($2 = 'admin' OR v.assigned_staff_id = $3) ORDER BY v.created_at DESC`,
+    [req.params.id, req.account!.role, req.account!.id]
+  );
+
+  const { rows: payments } = await pool.query(
+    `SELECT t.id, t.reference, t.amount, t.currency, t.status, t.payment_type, t.method, t.created_at, v.vehicle_number
+     FROM transactions t LEFT JOIN vehicles v ON v.id = t.vehicle_id
+     WHERE t.customer_id = $1 ORDER BY t.created_at DESC LIMIT 50`,
+    [req.params.id]
+  );
+
+  const { rows: activity } = await pool.query(
+    `SELECT action, description, created_at FROM activity_logs WHERE account_id = $1 ORDER BY created_at DESC LIMIT 30`,
+    [req.params.id]
+  );
+
+  res.json({
+    customer: acc[0],
+    vehicles,
+    payments,
+    activity,
+  });
+}));
+app.post('/api/customers/:id/password', requireAccount, requireRole('admin'), asyncRoute(async (req, res) => {
+  const newPassword = String(req.body?.password || '');
+  if (newPassword.length < minPasswordLength('customer') || newPassword.length > 200) return res.status(400).json({ error: `Password must be at least ${minPasswordLength('customer')} characters long.` });
+  const pwHash = await bcrypt.hash(newPassword, 12);
+  const { rowCount } = await pool.query(
+    "UPDATE accounts SET password_hash = $1, updated_at = NOW() WHERE id = $2 AND role = 'customer'",
+    [pwHash, req.params.id]
+  );
+  if (!rowCount) return res.status(404).json({ error: 'Customer not found.' });
+  await pool.query('DELETE FROM auth_sessions WHERE account_id = $1', [req.params.id]);
+  await logActivity(req, req.account!.id, 'customer_password_reset_by_admin', `Reset password for customer ID ${req.params.id}`);
+  res.json({ ok: true, message: 'Password updated successfully.' });
+}));
+app.get('/api/team', requireAccount, requireRole('admin'), asyncRoute(async (_req, res) => {
+  const { rows } = await pool.query(`SELECT a.id, a.full_name, a.email, a.phone, a.role, a.status, a.territory, a.last_login_at, a.created_at,
+    (SELECT COUNT(*) FROM vehicles v WHERE v.assigned_staff_id=a.id AND v.deleted_at IS NULL)::int AS assigned_vehicles
+    FROM accounts a WHERE a.role IN ('admin','staff') ORDER BY a.role, a.full_name`);
+  res.json({ items: rows });
+}));
+app.patch('/api/accounts/:id/status', requireAccount, requireRole('admin'), asyncRoute(async (req,res) => {
+  const status=String(req.body?.status||'');
+  if(!['active','inactive','blocked'].includes(status)) return res.status(400).json({error:'Choose an available account status.'});
+  if(String(req.account!.id)===req.params.id && status!=='active') return res.status(400).json({error:'You cannot deactivate your own account.'});
+  const {rows}=await pool.query(`UPDATE accounts SET status=$1,updated_at=NOW() WHERE id=$2 AND role IN ('admin','staff','customer') RETURNING id,full_name,status`,[status,req.params.id]);
+  if(!rows[0]) return res.status(404).json({error:'Account not found.'});
+  res.json({account:rows[0]});
+}));
+app.post('/api/team', requireAccount, requireRole('admin'), asyncRoute(async (req, res) => {
+  const name = String(req.body?.full_name || '').trim(), email = String(req.body?.email || '').trim().toLowerCase();
+  const password = String(req.body?.password || ''), phone = String(req.body?.phone || '').trim();
+  if (name.length < 2 || name.length > 180 || !/^\S+@\S+\.\S+$/.test(email) || password.length < 12) return res.status(400).json({ error: 'Provide a name, valid email, and password of at least 12 characters.' });
+  const passwordHash = await bcrypt.hash(password, 12);
+  const { rows } = await pool.query(`INSERT INTO accounts (full_name,email,phone,password_hash,role) VALUES ($1,$2,$3,$4,'staff') RETURNING id,full_name,email,phone,role,status`, [name,email,phone || null,passwordHash]);
+  res.status(201).json({ account: rows[0] });
+}));
+/** Admin edits a staff member: name, email, mobile, territory, status and (optionally) a new password. */
+app.patch('/api/team/:id', requireAccount, requireRole('admin'), asyncRoute(async (req, res) => {
+  if (!/^\d+$/.test(String(req.params.id))) return res.status(404).json({ error: 'Staff member not found.' });
+  const current = (await pool.query("SELECT id,full_name,email,phone,territory,status FROM accounts WHERE id=$1 AND role='staff'", [req.params.id])).rows[0];
+  if (!current) return res.status(404).json({ error: 'Staff member not found.' });
+  const name = req.body?.full_name === undefined ? current.full_name : String(req.body.full_name).trim();
+  const email = req.body?.email === undefined ? current.email : String(req.body.email).trim().toLowerCase();
+  const rawPhone = req.body?.phone === undefined ? (current.phone || '') : String(req.body.phone).trim();
+  const territory = req.body?.territory === undefined ? (current.territory || '') : String(req.body.territory).trim();
+  const status = req.body?.status === undefined ? current.status : String(req.body.status);
+  const password = String(req.body?.password || '');
+  if (name.length < 2 || name.length > 180) return res.status(400).json({ error: 'Enter a name of 2 to 180 characters.' });
+  if (!/^\S+@\S+\.\S+$/.test(email) || email.length > 254) return res.status(400).json({ error: 'Enter a valid email address.' });
+  const local = rawPhone ? normalizeMobile(rawPhone) : '';
+  const phone = local ? `+91${local}` : null;
+  if (rawPhone && !local) return res.status(400).json({ error: 'Enter a valid 10-digit mobile number.' });
+  if (territory.length > 180) return res.status(400).json({ error: 'Territory must be 180 characters or fewer.' });
+  if (!['active', 'inactive', 'blocked'].includes(status)) return res.status(400).json({ error: 'Choose an available status.' });
+  if (password && (password.length < 12 || password.length > 200)) return res.status(400).json({ error: 'The new password must be at least 12 characters.' });
+  try {
+    const { rows } = await pool.query(`UPDATE accounts SET full_name=$1,email=$2,phone=$3,territory=$4,status=$5,
+      password_hash=COALESCE($6,password_hash),updated_at=NOW() WHERE id=$7 AND role='staff'
+      RETURNING id,full_name,email,phone,role,status,territory`,
+      [name, email, phone, territory, status, password ? await bcrypt.hash(password, 12) : null, req.params.id]);
+    // A new password or a status other than active ends the staff member's open sessions.
+    if (password || status !== 'active') await pool.query('DELETE FROM auth_sessions WHERE account_id=$1', [req.params.id]);
+    if (status !== 'active') await pool.query("UPDATE renewal_requests SET assigned_staff_id=NULL,status=CASE WHEN status='assigned' THEN 'new' ELSE status END,updated_at=NOW() WHERE assigned_staff_id=$1 AND status IN ('new','assigned','in_progress')", [req.params.id]);
+    await logActivity(req, req.account!.id, 'staff_updated', `Updated staff member ${rows[0].full_name}${password ? ' (password reset)' : ''}`);
+    res.json({ account: rows[0] });
+  } catch (error: any) {
+    if (error?.code === '23505') return res.status(409).json({ error: 'Another account already uses this email address.' });
+    throw error;
+  }
+}));
+
+/** Admin deletes a staff member. Their vehicles and open renewal requests become unassigned; history keeps the records. */
+app.delete('/api/team/:id', requireAccount, requireRole('admin'), asyncRoute(async (req, res) => {
+  if (!/^\d+$/.test(String(req.params.id))) return res.status(404).json({ error: 'Staff member not found.' });
+  if (String(req.account!.id) === req.params.id) return res.status(400).json({ error: 'You cannot delete your own account.' });
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const staff = (await client.query("SELECT id,full_name FROM accounts WHERE id=$1 AND role='staff' FOR UPDATE", [req.params.id])).rows[0];
+    if (!staff) { await client.query('ROLLBACK'); return res.status(404).json({ error: 'Staff member not found.' }); }
+    const vehicles = await client.query('UPDATE vehicles SET assigned_staff_id=NULL,updated_at=NOW() WHERE assigned_staff_id=$1', [staff.id]);
+    await client.query("UPDATE renewal_requests SET assigned_staff_id=NULL,status=CASE WHEN status='assigned' THEN 'new' ELSE status END,updated_at=NOW() WHERE assigned_staff_id=$1", [staff.id]);
+    await client.query('DELETE FROM accounts WHERE id=$1', [staff.id]);
+    await client.query('COMMIT');
+    await logActivity(req, req.account!.id, 'staff_deleted', `Deleted staff member ${staff.full_name}; ${vehicles.rowCount} vehicle(s) unassigned`);
+    res.json({ deleted: true, unassigned_vehicles: vehicles.rowCount });
+  } catch (error) {
+    await client.query('ROLLBACK').catch(() => undefined);
+    throw error;
+  } finally {
+    client.release();
+  }
+}));
+
+/** Admin alert number: gets a WhatsApp (or SMS) when a customer submits a manual payment. */
+app.get('/api/settings/admin-alerts', requireAccount, requireRole('admin'), asyncRoute(async (_req, res) => res.json(await adminAlertSettings())));
+app.patch('/api/settings/admin-alerts', requireAccount, requireRole('admin'), asyncRoute(async (req, res) => {
+  const rawPhone = String(req.body?.phone || '').trim(), template = String(req.body?.template || '').trim();
+  const local = rawPhone ? normalizeMobile(rawPhone) : '';
+  const phone = local ? `+91${local}` : '';
+  if (rawPhone && !local) return res.status(400).json({ error: 'Enter a valid 10-digit mobile number.' });
+  if (template && !/^[A-Za-z0-9_-]{2,100}$/.test(template)) return res.status(400).json({ error: 'Enter a valid approved WhatsApp template name.' });
+  for (const [key, value] of [['admin_alert_phone', phone], ['admin_alert_template', template]] as const) {
+    await pool.query(`INSERT INTO settings(key,value,updated_by) VALUES($1,$2::jsonb,$3) ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value,updated_by=EXCLUDED.updated_by,updated_at=NOW()`, [key, JSON.stringify(value), req.account!.id]);
+  }
+  await logActivity(req, req.account!.id, 'settings_updated', 'Updated the admin payment alert number');
+  res.json(await adminAlertSettings());
+}));
+
+type AlertDocument = { key: string; name: string; expires_on: string; days_left: number; band: string; template: string };
+const alertBand = (days: number) => days <= 0 ? 'expired' : days <= 1 ? 'critical' : days <= 7 ? 'urgent' : 'warning';
+
+/** The vehicle's dated documents, most urgent first, each with the WhatsApp template its urgency picks. */
+async function vehicleAlertOptions(vehicleId: string) {
+  const vehicle = (await pool.query(`SELECT v.*,a.whatsapp_opt_in FROM vehicles v LEFT JOIN accounts a ON a.id=v.customer_id WHERE v.id=$1 AND v.deleted_at IS NULL`, [vehicleId])).rows[0];
+  if (!vehicle) return null;
+  const { templateMap } = await getAlertSettings();
+  const today = istNow().date;
+  const documents: AlertDocument[] = [];
+  for (const [name, key] of MONITORED_DOCUMENTS) {
+    const value = vehicle[key];
+    if (!value) continue;
+    const expires = value instanceof Date ? `${value.getFullYear()}-${String(value.getMonth() + 1).padStart(2, '0')}-${String(value.getDate()).padStart(2, '0')}` : String(value).slice(0, 10);
+    const days = Math.round((Date.parse(`${expires}T00:00:00Z`) - Date.parse(`${today}T00:00:00Z`)) / 86_400_000);
+    documents.push({ key, name, expires_on: expires, days_left: days, band: alertBand(days), template: pickTemplateForThreshold(days, templateMap) });
+  }
+  documents.sort((a, b) => a.days_left - b.days_left);
+  const channels = (await pool.query("SELECT channel FROM notification_channels WHERE enabled=true AND channel IN ('whatsapp','sms') ORDER BY channel DESC")).rows.map(r => String(r.channel));
+  return { vehicle, documents, channels };
+}
+
+app.get('/api/vehicles/:id/alert-options', requireAccount, requireRole('admin', 'staff'), asyncRoute(async (req: AuthRequest, res) => {
+  if (!(await canManageVehicle(req, req.params.id))) return res.status(404).json({ error: 'Vehicle not found.' });
+  const options = await vehicleAlertOptions(String(req.params.id));
+  if (!options) return res.status(404).json({ error: 'Vehicle not found.' });
+  const { vehicle, documents, channels } = options;
+  res.json({
+    vehicle_number: vehicle.vehicle_number, owner_name: vehicle.owner_name || '',
+    phones: { primary: vehicle.owner_phone || '', alternate: vehicle.alternate_phone || '' },
+    whatsapp_opt_in: vehicle.whatsapp_opt_in !== false, channels, documents,
+  });
+}));
+
+/** Sends one expiry alert for a vehicle now. The WhatsApp template follows the document's urgency. */
+app.post('/api/vehicles/:id/send-alert', requireAccount, requireRole('admin', 'staff'), asyncRoute(async (req: AuthRequest, res) => {
+  if (!(await canManageVehicle(req, req.params.id))) return res.status(404).json({ error: 'Vehicle not found.' });
+  const options = await vehicleAlertOptions(String(req.params.id));
+  if (!options) return res.status(404).json({ error: 'Vehicle not found.' });
+  const { vehicle, documents, channels } = options;
+  const channel = String(req.body?.channel || 'whatsapp'), which = String(req.body?.phone || 'primary');
+  if (!['whatsapp', 'sms'].includes(channel)) return res.status(400).json({ error: 'Choose WhatsApp or SMS.' });
+  if (!channels.includes(channel)) return res.status(409).json({ error: `${channel === 'sms' ? 'SMS' : 'WhatsApp'} is not switched on. Set it up under Settings > Messaging.` });
+  if (!['primary', 'alternate'].includes(which)) return res.status(400).json({ error: 'Choose the primary or alternate number.' });
+  const destination = String(which === 'alternate' ? vehicle.alternate_phone || '' : vehicle.owner_phone || '').trim();
+  if (!destination) return res.status(400).json({ error: `This vehicle has no ${which} mobile number.` });
+  const doc = documents.find(d => d.key === String(req.body?.document_key || '')) || (req.body?.document_key ? null : documents[0]);
+  if (!doc) return res.status(400).json({ error: documents.length ? 'Choose one of the vehicle\'s documents.' : 'This vehicle has no document dates to alert about.' });
+  const body = (await pool.query("SELECT body FROM message_templates WHERE enabled=true AND channel=$1 AND template_key LIKE '%expiry%' ORDER BY id LIMIT 1", [channel])).rows[0]?.body
+    || 'Dear {{owner_name}}, {{document}} for {{vehicle_number}} expires on {{expires_on}}. Please renew promptly.';
+  const owner = vehicle.owner_name || 'Vehicle Owner';
+  const message = String(body).replaceAll('{{owner_name}}', owner).replaceAll('{{vehicle_number}}', vehicle.vehicle_number)
+    .replaceAll('{{document}}', doc.name).replaceAll('{{expires_on}}', doc.expires_on);
+  const result = await deliverAndLog(channel as 'whatsapp' | 'sms', destination, message, {
+    template: channel === 'whatsapp' ? doc.template : undefined,
+    params: channel === 'whatsapp' ? [vehicle.vehicle_number, `${doc.name} (expires ${doc.expires_on})`] : [],
+    sentBy: req.account!.id,
+  });
+  if (!result.sent) return res.status(502).json({ error: `The alert could not be sent: ${result.error}` });
+  await pool.query('UPDATE vehicles SET last_alert_at=NOW() WHERE id=$1', [vehicle.id]);
+  if (req.account!.role === 'staff') await creditStaffAlert(req.account!.id, channel);
+  await logActivity(req, req.account!.id, 'alert_sent', `Sent ${doc.name} alert for ${vehicle.vehicle_number} by ${channel} to the ${which} number`);
+  res.json({ sent: true, channel, destination, document: doc.name, template: channel === 'whatsapp' ? doc.template : null, message });
+}));
+
+/** Dashboard: alerts sent in the last 30 days, top staff this month, and the latest alerts. Staff see only their own. */
+app.get('/api/dashboard/alerts', requireAccount, requireRole('admin', 'staff'), asyncRoute(async (req: AuthRequest, res) => {
+  const admin = req.account!.role === 'admin';
+  const scope = admin ? 'TRUE' : 'm.sent_by=$1';
+  const values = admin ? [] : [req.account!.id];
+  const counts = (await pool.query(`SELECT
+      COUNT(*) FILTER(WHERE m.status='sent')::int AS sent,
+      COUNT(*) FILTER(WHERE m.status='failed')::int AS failed,
+      COUNT(*) FILTER(WHERE m.status='sent' AND m.channel='whatsapp')::int AS whatsapp,
+      COUNT(*) FILTER(WHERE m.status='sent' AND m.channel='sms')::int AS sms,
+      COUNT(*) FILTER(WHERE m.status='sent' AND m.channel='email')::int AS email
+    FROM message_logs m WHERE m.created_at>=NOW()-interval '30 days' AND ${scope}`, values)).rows[0];
+  const recent = (await pool.query(`SELECT m.id,m.channel,m.destination,m.message,m.status,COALESCE(m.sent_at,m.created_at) AS at,s.full_name AS sent_by_name
+    FROM message_logs m LEFT JOIN accounts s ON s.id=m.sent_by WHERE ${scope} ORDER BY m.created_at DESC LIMIT 6`, values)).rows;
+  const topStaff = admin ? (await pool.query(`SELECT a.id,a.full_name,
+      (SELECT COUNT(*) FROM vehicles v WHERE v.assigned_staff_id=a.id AND v.deleted_at IS NULL AND v.created_at>=date_trunc('month',CURRENT_DATE))::int AS vehicles_added,
+      ((SELECT COUNT(*) FROM message_logs m WHERE m.sent_by=a.id AND m.status='sent' AND m.created_at>=date_trunc('month',CURRENT_DATE))
+        + COALESCE((SELECT whatsapp_sent+sms_sent FROM staff_monthly_performance p WHERE p.staff_id=a.id AND p.month=EXTRACT(MONTH FROM CURRENT_DATE) AND p.year=EXTRACT(YEAR FROM CURRENT_DATE)),0))::int AS alerts_sent,
+      (SELECT COUNT(*) FROM renewal_requests r WHERE r.assigned_staff_id=a.id AND r.status='completed' AND r.updated_at>=date_trunc('month',CURRENT_DATE))::int AS renewals_completed
+    FROM accounts a WHERE a.role='staff' AND a.status='active'
+    ORDER BY vehicles_added DESC, alerts_sent DESC, a.full_name LIMIT 5`)).rows : [];
+  res.json({ last_30_days: counts, recent, top_staff: topStaff });
+}));
+
+/** Public compliance status PDF for an approved vehicle (no owner or contact details). */
+app.get('/api/public/vehicles/:number/compliance.pdf', asyncRoute(async (req, res) => {
+  const number = String(req.params.number || '').trim().toUpperCase().replace(/\s+/g, '');
+  if (!/^[A-Z0-9-]{4,20}$/.test(number)) return res.status(400).json({ error: 'Enter a valid vehicle registration number.' });
+  const { rows } = await pool.query(`SELECT vehicle_number,registering_authority,vehicle_class,fuel_type,vehicle_status,
+      fitness_valid_until,insurance_valid_until,tax_valid_until,tax_valid_until_text,permit_valid_until,national_permit_valid_until,pucc_valid_until
+    FROM vehicles WHERE upper(replace(vehicle_number,' ',''))=$1 AND approval_status='approved' AND deleted_at IS NULL`, [number]);
+  if (!rows[0]) return res.status(404).json({ error: 'Vehicle was not found or is not yet approved.' });
+  const { branding, logo } = await loadBranding();
+  const pdf = await buildCompliancePdf(rows[0], branding, logo, branding.site_url || fallbackSiteUrl());
+  res.setHeader('Content-Type', 'application/pdf');
+  res.setHeader('Content-Disposition', `attachment; filename="${number}-compliance-status.pdf"`);
+  res.setHeader('Cache-Control', 'no-store');
+  res.send(pdf);
+}));
+app.get('/api/payments', requireAccount, requireRole('admin'), asyncRoute(async (req, res) => {
+  const status = String(req.query.status || ''), values: unknown[] = [];
+  let where = 'TRUE';
+  if (['pending','success','failed','rejected','refunded'].includes(status)) { values.push(status); where = `t.status=$1`; }
+  const { rows } = await pool.query(`SELECT t.id,t.reference,t.payment_type,t.amount,t.currency,t.status,t.method,t.manual_utr,t.manual_proof_url,(t.manual_proof_data IS NOT NULL) AS has_proof,t.created_at,
+    a.full_name AS customer_name,a.email AS customer_email,v.vehicle_number
+    FROM transactions t LEFT JOIN accounts a ON a.id=t.customer_id LEFT JOIN vehicles v ON v.id=t.vehicle_id
+    WHERE ${where} ORDER BY t.created_at DESC LIMIT 100`, values);
+  res.json({ items: rows });
+}));
+app.get('/api/legal', asyncRoute(async (_req,res)=>{
+  const {rows}=await pool.query("SELECT key,value FROM settings WHERE key IN ('terms_conditions','privacy_policy','refund_policy')");
+  res.json(Object.fromEntries(rows.map(row=>[row.key,row.value])));
+}));
+app.get('/api/settings/legal', requireAccount, requireRole('admin'), asyncRoute(async (_req,res)=>{
+  const {rows}=await pool.query("SELECT key,value FROM settings WHERE key IN ('terms_conditions','privacy_policy','refund_policy')");
+  res.json(Object.fromEntries(rows.map(row=>[row.key,row.value])));
+}));
+app.patch('/api/settings/legal', requireAccount, requireRole('admin'), asyncRoute(async(req,res)=>{
+  const keys=['terms_conditions','privacy_policy','refund_policy'] as const;
+  const payload:Record<string,string>={};
+  for(const key of keys){const value=String(req.body?.[key]||'');if(value.length>30000)return res.status(400).json({error:'Policy text is too long.'});payload[key]=value.trim();}
+  for(const key of keys) await pool.query(`INSERT INTO settings(key,value,updated_by) VALUES($1,$2::jsonb,$3)
+    ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value,updated_by=EXCLUDED.updated_by,updated_at=NOW()`,[key,JSON.stringify(payload[key]),req.account!.id]);
+  res.json(payload);
+}));
+app.get('/api/settings/payment-info', asyncRoute(async (_req,res)=>{
+  const {rows}=await pool.query("SELECT key,value FROM settings WHERE key IN ('vehicle_registration_fee','payment_instructions')");
+  const values=Object.fromEntries(rows.map(row=>[row.key,row.value]));
+  const gateway=await pool.query("SELECT enabled,gateway_provider FROM integration_configs WHERE service_key='payment_gateway'");
+  res.json({registration_fee:(await registrationFee()).enabled?(await registrationFee()).amount:0,fee:Number(values.vehicle_registration_fee??50),instructions:values.payment_instructions??{},gateway:{enabled:Boolean(gateway.rows[0]?.enabled),provider:gateway.rows[0]?.gateway_provider}});
+}));
+app.get('/api/settings/payment-info/admin', requireAccount, requireRole('admin'), asyncRoute(async (_req,res)=>{
+  const {rows}=await pool.query("SELECT key,value FROM settings WHERE key IN ('vehicle_registration_fee','payment_instructions')");
+  const values=Object.fromEntries(rows.map(row=>[row.key,row.value]));
+  res.json({fee:Number(values.vehicle_registration_fee??50),instructions:values.payment_instructions??{},registration_fee_enabled:(await pool.query("SELECT value FROM settings WHERE key='registration_fee_enabled'")).rows[0]?.value!==false});
+}));
+app.patch('/api/settings/payment-info', requireAccount, requireRole('admin'), asyncRoute(async(req,res)=>{
+  const fee=Number(req.body?.fee), input=req.body?.instructions||{};
+  if(!Number.isFinite(fee)||fee<0||fee>1000000) return res.status(400).json({error:'Enter a valid registration fee.'});
+  const instructions={payee_name:String(input.payee_name||'').trim().slice(0,120),upi_id:String(input.upi_id||'').trim().slice(0,120),bank_name:String(input.bank_name||'').trim().slice(0,120),account_number:String(input.account_number||'').trim().slice(0,40),ifsc:String(input.ifsc||'').trim().toUpperCase().slice(0,20)};
+  await pool.query(`INSERT INTO settings(key,value,updated_by) VALUES('vehicle_registration_fee',$1::jsonb,$2)
+    ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value,updated_by=EXCLUDED.updated_by,updated_at=NOW()`,[JSON.stringify(fee),req.account!.id]);
+  await pool.query(`INSERT INTO settings(key,value,updated_by) VALUES('payment_instructions',$1::jsonb,$2)
+    ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value,updated_by=EXCLUDED.updated_by,updated_at=NOW()`,[JSON.stringify(instructions),req.account!.id]);
+  if (typeof req.body?.registration_fee_enabled === 'boolean') {
+    await pool.query("INSERT INTO settings(key,value,updated_by) VALUES('registration_fee_enabled',$1::jsonb,$2) ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value,updated_by=EXCLUDED.updated_by,updated_at=NOW()", [JSON.stringify(req.body.registration_fee_enabled), req.account!.id]);
+  }
+  res.json({fee,instructions});
+}));
+// ---- Online payments through hosted payment links (works on web, Android and iOS).
+async function loadGateway(): Promise<GatewayConfig | null> {
+  const config = (await pool.query("SELECT * FROM integration_configs WHERE service_key='payment_gateway' AND enabled=true")).rows[0];
+  if (!config) return null;
+  let secrets: Record<string, string>;
+  try { secrets = JSON.parse(decryptIntegrationSecret(config.gateway_secrets_ciphertext)); } catch { return null; }
+  const provider = config.gateway_provider === 'cashfree' ? 'cashfree' : 'razorpay';
+  const secret = secrets[provider === 'razorpay' ? 'razorpay_key_secret' : 'cashfree_app_secret'];
+  if (!secret || !config.gateway_public_key) return null;
+  return { provider, environment: config.gateway_environment === 'live' ? 'live' : 'sandbox', publicKey: String(config.gateway_public_key), secret, apiVersion: String(config.gateway_api_version || '') };
+}
+async function gatewayForTransaction(tx: any): Promise<GatewayConfig | null> {
+  const current = await loadGateway();
+  if (current && current.provider === tx.gateway) return current;
+  return null;
+}
+/** Asks the provider for the link's state and records it. Returns the transaction status. */
+async function refreshLinkPayment(tx: any): Promise<string> {
+  if (tx.status !== 'pending' || tx.payment_type !== 'online' || !tx.provider_order_id) return tx.status;
+  const gateway = await gatewayForTransaction(tx);
+  if (!gateway) throw new Error('Online payments are not configured, so the payment status cannot be checked.');
+  const result = await fetchPaymentLinkStatus(gateway, tx.provider_order_id);
+  if (result.state === 'pending') return 'pending';
+  const status = result.state === 'paid' ? 'success' : 'failed';
+  const { rows } = await pool.query(`UPDATE transactions SET status=$1,provider_payment_id=COALESCE($2,provider_payment_id),method=COALESCE($3,method),updated_at=NOW()
+    WHERE id=$4 AND status='pending' RETURNING customer_id,reference`, [status, result.paymentId || null, result.method || null, tx.id]);
+  if (rows[0] && status === 'success') await onPaymentConfirmed(tx.id);
+  if (rows[0]?.customer_id && status === 'success') void notifyCustomer(rows[0].customer_id, 'Payment received', `Payment ${rows[0].reference} is confirmed. Thank you.`, { type: 'payment' });
+  return status;
+}
+/** Registration fee for customer-added vehicles: amount and whether it is switched on (Settings > Business). */
+async function registrationFee(): Promise<{ enabled: boolean; amount: number }> {
+  const { rows } = await pool.query("SELECT key, value FROM settings WHERE key IN ('registration_fee_enabled','vehicle_registration_fee')");
+  const v = Object.fromEntries(rows.map(r => [r.key, r.value]));
+  const amount = Number(v.vehicle_registration_fee ?? 50);
+  const enabled = v.registration_fee_enabled !== false && v.registration_fee_enabled !== 'false' && Number.isFinite(amount) && amount > 0;
+  return { enabled, amount };
+}
+
+/**
+ * Runs once when a payment is confirmed (online link, Razorpay/Cashfree checkout, or an admin approving UTR proof):
+ * a registration payment marks the vehicle's fee paid (and auto-approves it if it already matched Vahan and that
+ * setting is on); a renewal payment moves its renewal request to "in progress".
+ */
+async function onPaymentConfirmed(transactionId: string | number) {
+  const tx = (await pool.query('SELECT id, reference, vehicle_id, metadata FROM transactions WHERE id = $1', [transactionId])).rows[0];
+  if (!tx) return;
+  // Claim the confirmation email once, even if two requests confirm the same payment at the same time.
+  const claimed = await pool.query(`UPDATE transactions SET metadata = metadata || '{"confirmation_emailed": true}'::jsonb WHERE id = $1 AND NOT (metadata ? 'confirmation_emailed') RETURNING id`, [tx.id]);
+  if (claimed.rows[0]) void sendPaymentEmail(tx.id, 'success');
+  const meta = tx.metadata || {};
+  if (meta.purpose === 'registration' && tx.vehicle_id) {
+    const { rows } = await pool.query(
+      `UPDATE vehicles SET registration_fee_status = 'paid', registration_transaction_id = $1, updated_at = NOW()
+       WHERE id = $2 AND registration_fee_status = 'unpaid' RETURNING id, vehicle_number, customer_id, perione_status, approval_status`,
+      [tx.id, tx.vehicle_id]);
+    const v = rows[0];
+    if (v && v.approval_status === 'pending' && v.perione_status === 'verified') {
+      const auto = (await pool.query("SELECT value FROM settings WHERE key = 'auto_approve_matching_vahan'")).rows[0]?.value;
+      if (auto === true || auto === 'true') {
+        await pool.query("UPDATE vehicles SET approval_status = 'approved', updated_at = NOW() WHERE id = $1", [v.id]);
+        if (v.customer_id) void notifyCustomer(v.customer_id, 'Vehicle approved', `${v.vehicle_number} matched Vahan and is approved. Your JMR downloads are ready.`, { type: 'vehicle', vehicle_id: String(v.id) });
+      }
+    }
+  }
+  if (meta.renewal_request_id) {
+    await pool.query(
+      "UPDATE renewal_requests SET status = 'in_progress', staff_note = COALESCE(NULLIF(staff_note, '') || ' · ', '') || 'Payment confirmed (' || $1 || ')', updated_at = NOW() WHERE id = $2 AND status IN ('new','assigned')",
+      [tx.reference, meta.renewal_request_id]);
+  }
+}
+
+/** True when a message channel is switched on in Settings > Messaging. */
+async function channelEnabled(channel: 'sms' | 'whatsapp' | 'email') {
+  return Boolean((await pool.query('SELECT 1 FROM notification_channels WHERE channel=$1 AND enabled=true', [channel])).rows[0]);
+}
+
+/** Sends one message and records the outcome in message_logs. Never throws; returns whether it was sent. */
+async function deliverAndLog(channel: 'sms' | 'whatsapp' | 'email', destination: string, message: string, opts: { template?: string; params?: string[]; subject?: string; sentBy?: string | number | null } = {}) {
+  try {
+    const r = await sendNotification(channel, destination, message, opts.template, opts.params || [], opts.subject);
+    await pool.query("INSERT INTO message_logs(channel,destination,message,status,provider_reference,provider_response,sent_at,sent_by) VALUES($1,$2,$3,'sent',$4,$5,NOW(),$6)",
+      [channel, destination, message, r.providerReference, r.responseText, opts.sentBy ?? null]);
+    return { sent: true as const, error: '' };
+  } catch (error) {
+    const text = error instanceof Error ? error.message : String(error);
+    await pool.query("INSERT INTO message_logs(channel,destination,message,status,provider_response,sent_by) VALUES($1,$2,$3,'failed',$4,$5)",
+      [channel, destination, message, text.slice(0, 1000), opts.sentBy ?? null]).catch(() => undefined);
+    return { sent: false as const, error: text };
+  }
+}
+
+const rupees = (value: unknown) => `Rs ${Number(value || 0).toLocaleString('en-IN', { minimumFractionDigits: 0, maximumFractionDigits: 2 })}`;
+
+/**
+ * Emails the customer about a payment: online payment received, manual payment approved, or manual payment rejected.
+ * Skipped quietly when email is not switched on or the customer has no email address.
+ */
+async function sendPaymentEmail(transactionId: string | number, outcome: 'success' | 'rejected', reason = '') {
+  try {
+    if (!(await channelEnabled('email'))) return;
+    const { rows } = await pool.query(`SELECT t.reference,t.amount,t.payment_type,t.manual_utr,t.metadata,t.created_at,a.full_name,a.email,v.vehicle_number
+      FROM transactions t JOIN accounts a ON a.id=t.customer_id LEFT JOIN vehicles v ON v.id=t.vehicle_id WHERE t.id=$1`, [transactionId]);
+    const t = rows[0];
+    if (!t?.email) return;
+    const { branding } = await loadBranding();
+    const business = branding.business_name || 'Lalitha JMR Transport Services';
+    const meta = t.metadata || {};
+    const what = meta.purpose === 'registration' ? `vehicle registration fee${t.vehicle_number ? ` for ${t.vehicle_number}` : ''}`
+      : meta.document ? `${meta.document} renewal${t.vehicle_number ? ` for ${t.vehicle_number}` : ''}`
+      : `JMR service fee${t.vehicle_number ? ` for ${t.vehicle_number}` : ''}`;
+    const lines = [`Payment reference: ${t.reference}`, `Amount: ${rupees(t.amount)}`, ...(t.vehicle_number ? [`Vehicle: ${t.vehicle_number}`] : []), ...(t.manual_utr ? [`UTR / transaction ID: ${t.manual_utr}`] : [])];
+    let subject: string, body: string;
+    if (outcome === 'success') {
+      const manual = t.payment_type === 'manual';
+      subject = manual ? 'Payment approved' : 'Payment successful';
+      body = [`Dear ${t.full_name},`, '',
+        manual ? `We have checked your payment proof and approved your payment for the ${what}.` : `We have received your online payment for the ${what}.`,
+        '', ...lines, '',
+        meta.purpose === 'registration' ? 'Your vehicle will appear in your account once our team approves it. You will get a notification when it is ready.' : 'You can download the receipt from Payments in the JMR app.',
+        '', `Thank you,`, business].join('\n');
+    } else {
+      subject = 'Payment not accepted: action required';
+      body = [`Dear ${t.full_name},`, '', `We could not accept your payment proof for the ${what}.`, '', ...lines, `Reason: ${reason || 'Not given'}`, '',
+        'Please check the details and submit the payment again from Payments in the JMR app, or reply to this email if you need help.',
+        '', 'Thank you,', business].join('\n');
+    }
+    await deliverAndLog('email', t.email, body, { subject });
+  } catch (error) {
+    console.error('Payment email failed:', error);
+  }
+}
+
+/** Admin alert setting: the number that gets a WhatsApp (or SMS) when a customer submits a manual payment. */
+async function adminAlertSettings(): Promise<{ phone: string; template: string }> {
+  const { rows } = await pool.query("SELECT key,value FROM settings WHERE key IN ('admin_alert_phone','admin_alert_template')");
+  const v = Object.fromEntries(rows.map(r => [r.key, r.value]));
+  return { phone: typeof v.admin_alert_phone === 'string' ? v.admin_alert_phone : '', template: typeof v.admin_alert_template === 'string' ? v.admin_alert_template : '' };
+}
+
+/** Tells the admin on WhatsApp (falling back to SMS) that a manual payment is waiting for review. Never throws. */
+async function alertAdminOfManualPayment(transactionId: string | number) {
+  try {
+    const { phone, template } = await adminAlertSettings();
+    if (!phone) return;
+    const { rows } = await pool.query(`SELECT t.reference,t.amount,t.manual_utr,a.full_name,v.vehicle_number,v.owner_name
+      FROM transactions t JOIN accounts a ON a.id=t.customer_id LEFT JOIN vehicles v ON v.id=t.vehicle_id WHERE t.id=$1`, [transactionId]);
+    const t = rows[0];
+    if (!t) return;
+    const name = t.owner_name || t.full_name;
+    const message = `Lalitha JMR: New manual payment of ${rupees(t.amount)} submitted by ${name} for vehicle ${t.vehicle_number || '-'} (UTR: ${t.manual_utr}). Please review it in the admin portal.`;
+    const params = [name, t.vehicle_number || '-', t.manual_utr || '-', rupees(t.amount)];
+    if (await channelEnabled('whatsapp')) {
+      const r = await deliverAndLog('whatsapp', phone, message, { template: template || undefined, params: template ? params : [] });
+      if (r.sent) return;
+    }
+    if (await channelEnabled('sms')) await deliverAndLog('sms', phone, message);
+  } catch (error) {
+    console.error('Admin payment alert failed:', error);
+  }
+}
+
+/** The customer's open renewal request for this vehicle, null when none was given, or false when the id is not theirs. */
+async function customerRenewalFor(rawId: unknown, customerId: string | number, vehicleId: string | number): Promise<{ id: string; document_key: string } | null | false> {
+  if (rawId == null || rawId === '') return null;
+  const id = String(rawId);
+  if (!/^\d+$/.test(id)) return false;
+  const row = (await pool.query(`SELECT id,document_key FROM renewal_requests WHERE id=$1 AND customer_id=$2 AND vehicle_id=$3`, [id, customerId, vehicleId])).rows[0];
+  return row || false;
+}
+app.post('/api/customer/payments/link', requireAccount, requireRole('customer'), asyncRoute(async (req, res) => {
+  const vehicleId = String(req.body?.vehicle_id || '');
+  if (!/^\d+$/.test(vehicleId)) return res.status(400).json({ error: 'Choose a vehicle for this payment.' });
+  const vehicle = (await pool.query('SELECT id,vehicle_number FROM vehicles WHERE id=$1 AND customer_id=$2 AND deleted_at IS NULL', [vehicleId, req.account!.id])).rows[0];
+  if (!vehicle) return res.status(404).json({ error: 'Vehicle not found in your account.' });
+  const renewal = await customerRenewalFor(req.body?.renewal_request_id, req.account!.id, vehicle.id);
+  if (renewal === false) return res.status(404).json({ error: 'Renewal request not found for this vehicle.' });
+  const forRegistration = req.body?.purpose === 'registration';
+  if (forRegistration && !(await pool.query("SELECT 1 FROM vehicles WHERE id=$1 AND registration_fee_status='unpaid'", [vehicle.id])).rows[0]) {
+    return res.status(409).json({ error: 'The registration fee for this vehicle is already paid.' });
+  }
+  const gateway = await loadGateway();
+  if (!gateway) return res.status(503).json({ error: 'Online payments are not available right now. Pay by UPI or bank transfer and upload the screenshot.' });
+  const fee = Number((await pool.query("SELECT value FROM settings WHERE key='vehicle_registration_fee'")).rows[0]?.value ?? 50);
+  if (!Number.isFinite(fee) || fee <= 0) return res.status(400).json({ error: 'The online payment amount is not valid.' });
+  const customer = (await pool.query('SELECT full_name,email,phone FROM accounts WHERE id=$1', [req.account!.id])).rows[0];
+  const reference = `JMR${Date.now().toString(36).toUpperCase()}${randomBytes(3).toString('hex').toUpperCase()}`;
+  const tx = (await pool.query(`INSERT INTO transactions(customer_id,vehicle_id,reference,gateway,payment_type,amount,currency,status,metadata)
+    VALUES($1,$2,$3,$4,'online',$5,'INR','pending',$6::jsonb) RETURNING id`, [req.account!.id, vehicleId, reference, gateway.provider, fee, JSON.stringify({ flow: 'payment_link', gateway_environment: gateway.environment, ...(forRegistration ? { purpose: 'registration' } : {}), ...(renewal ? { renewal_request_id: String(renewal.id), document: renewal.document_key } : {}) })])).rows[0];
+  const apiOrigin = (process.env.PUBLIC_SITE_URL || `${req.protocol}://${req.get('host')}`).replace(/\/+$/, '');
+  try {
+    const link = await createPaymentLink(gateway, {
+      reference, amount: fee, purpose: forRegistration ? `JMR vehicle registration fee for ${vehicle.vehicle_number}` : renewal ? `JMR ${renewal.document_key} renewal service for ${vehicle.vehicle_number}` : `JMR service fee for ${vehicle.vehicle_number}`,
+      customer: { name: String(customer.full_name), email: String(customer.email), phone: String(customer.phone || '') },
+      returnUrl: `${apiOrigin}/api/payments/return?ref=${encodeURIComponent(reference)}`,
+    });
+    await pool.query('UPDATE transactions SET provider_order_id=$1,checkout_url=$2,updated_at=NOW() WHERE id=$3', [link.id, link.url, tx.id]);
+    res.status(201).json({ transaction_id: tx.id, reference, amount: fee, url: link.url, provider: gateway.provider });
+  } catch (error) {
+    await pool.query("UPDATE transactions SET status='failed',updated_at=NOW() WHERE id=$1", [tx.id]);
+    res.status(502).json({ error: error instanceof Error ? error.message : 'The payment could not be started.' });
+  }
+}));
+app.post('/api/customer/payments/:id/refresh', requireAccount, requireRole('customer'), asyncRoute(async (req, res) => {
+  const tx = (await pool.query('SELECT * FROM transactions WHERE id=$1 AND customer_id=$2', [req.params.id, req.account!.id])).rows[0];
+  if (!tx) return res.status(404).json({ error: 'Payment not found.' });
+  try { res.json({ status: await refreshLinkPayment(tx) }); } catch (error) { res.status(502).json({ error: error instanceof Error ? error.message : 'Status check failed.' }); }
+}));
+app.post('/api/payments/:id/refresh', requireAccount, requireRole('admin'), asyncRoute(async (req, res) => {
+  const tx = (await pool.query('SELECT * FROM transactions WHERE id=$1', [req.params.id])).rows[0];
+  if (!tx) return res.status(404).json({ error: 'Payment not found.' });
+  try { res.json({ status: await refreshLinkPayment(tx) }); } catch (error) { res.status(502).json({ error: error instanceof Error ? error.message : 'Status check failed.' }); }
+}));
+// The provider sends the customer here after paying. Check the status, then tell them to return to JMR.
+app.get('/api/payments/return', asyncRoute(async (req, res) => {
+  const ref = String(req.query.ref || '').slice(0, 60);
+  let status = 'pending';
+  const tx = (await pool.query('SELECT * FROM transactions WHERE reference=$1', [ref])).rows[0];
+  if (tx) { try { status = await refreshLinkPayment(tx); } catch { status = tx.status; } }
+  const site = String(process.env.PUBLIC_SITE_URL || '').replace(/\/+$/, '');
+  const [title, message] = status === 'success' ? ['Payment received', 'Thank you. Your payment is confirmed.']
+    : status === 'failed' ? ['Payment not completed', 'The payment did not go through. You can try again from the JMR app.']
+    : ['Payment being confirmed', 'We are waiting for the bank to confirm. This usually takes under a minute.'];
+  res.setHeader('Content-Type', 'text/html; charset=utf-8');
+  res.setHeader('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'");
+  res.send(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${title}</title>
+<style>body{font-family:system-ui,sans-serif;background:#f6f7fb;color:#1f2937;display:grid;place-items:center;min-height:100vh;margin:0}main{background:#fff;border:1px solid #eaecf0;border-radius:16px;padding:32px;max-width:420px;text-align:center}h1{font-size:22px;color:#2a4b8d}a{display:inline-block;margin-top:16px;background:#2a4b8d;color:#fff;padding:12px 20px;border-radius:10px;text-decoration:none}</style></head>
+<body><main><h1>${title}</h1><p>${message}</p><p>Reference: ${ref.replace(/[^A-Za-z0-9]/g, '')}</p><p>Go back to the JMR app to see your payment.</p>${site ? `<a href="${site}">Open JMR</a>` : ''}</main></body></html>`);
+}));
+app.post('/api/customer/payments/online', requireAccount, requireRole('customer'), asyncRoute(async(req,res)=>{
+  const vehicleId=String(req.body?.vehicle_id||'');
+  if(!/^\d+$/.test(vehicleId))return res.status(400).json({error:'Choose a vehicle for this payment.'});
+  const vehicle=await pool.query('SELECT id,vehicle_number FROM vehicles WHERE id=$1 AND customer_id=$2 AND deleted_at IS NULL',[vehicleId,req.account!.id]);
+  if(!vehicle.rows[0])return res.status(404).json({error:'Vehicle not found in your account.'});
+  const configResult=await pool.query("SELECT * FROM integration_configs WHERE service_key='payment_gateway' AND enabled=true");
+  const config=configResult.rows[0];if(!config)return res.status(503).json({error:'Online payments are not configured yet.'});
+  let secrets:Record<string,string>;try{secrets=JSON.parse(decryptIntegrationSecret(config.gateway_secrets_ciphertext));}catch{return res.status(503).json({error:'Gateway credentials could not be read. Contact an administrator.'});}
+  const provider=String(config.gateway_provider), publicKey=String(config.gateway_public_key), environment=String(config.gateway_environment);
+  const secret=secrets[provider==='razorpay'?'razorpay_key_secret':'cashfree_app_secret'];
+  if(!secret||!publicKey)return res.status(503).json({error:'Gateway credentials are incomplete.'});
+  const feeResult=await pool.query("SELECT value FROM settings WHERE key='vehicle_registration_fee'");
+  const fee=Number(feeResult.rows[0]?.value??50);if(!Number.isFinite(fee)||fee<=0)return res.status(400).json({error:'The online payment amount is not valid.'});
+  const reference=`JMR-${randomBytes(12).toString('hex').toUpperCase()}`;
+  const customerResult=await pool.query('SELECT full_name,email,phone FROM accounts WHERE id=$1',[req.account!.id]);
+  const customer=customerResult.rows[0];
+  const cashfreePhone=String(customer.phone||'').replace(/\D/g,'').slice(-10);
+  if(provider==='cashfree'&&cashfreePhone.length!==10)return res.status(400).json({error:'Add a valid 10-digit mobile number to your profile before using Cashfree checkout.'});
+  const meta={gateway_environment:environment,gateway_public_key:publicKey,gateway_api_version:config.gateway_api_version||'2026-01-01'};
+  const inserted=await pool.query(`INSERT INTO transactions(customer_id,vehicle_id,reference,gateway,payment_type,amount,currency,status,metadata)
+    VALUES($1,$2,$3,$4,'online',$5,'INR','pending',$6::jsonb) RETURNING id,reference,amount`,[req.account!.id,vehicleId,reference,provider,fee,JSON.stringify(meta)]);
+  const tx=inserted.rows[0];
+  try{
+    let response:globalThis.Response, result:any;
+    if(provider==='razorpay'){
+      const auth=Buffer.from(`${publicKey}:${secret}`).toString('base64');
+      response=await fetch('https://api.razorpay.com/v1/orders',{method:'POST',headers:{Authorization:`Basic ${auth}`,'Content-Type':'application/json'},body:JSON.stringify({amount:Math.round(fee*100),currency:'INR',receipt:reference}),signal:AbortSignal.timeout(15000)});
+      result=await response.json();if(!response.ok||!result.id)throw new Error('Razorpay could not create an order. Check the gateway configuration.');
+      await pool.query('UPDATE transactions SET provider_order_id=$1,updated_at=NOW() WHERE id=$2',[result.id,tx.id]);
+      return res.status(201).json({provider,environment,transaction_id:tx.id,order_id:result.id,key_id:publicKey,amount:result.amount,currency:'INR'});
+    }
+    const base=environment==='live'?'https://api.cashfree.com/pg':'https://sandbox.cashfree.com/pg';
+    const origin=String(req.headers.origin||process.env.CLIENT_ORIGIN||'http://127.0.0.1:5173');
+    let localOrigin=false;try{const parsedOrigin=new URL(origin);localOrigin=process.env.NODE_ENV!=='production'&&parsedOrigin.protocol==='http:'&&['127.0.0.1','localhost'].includes(parsedOrigin.hostname);}catch{}
+    const allowed=new Set([process.env.CLIENT_ORIGIN||'http://127.0.0.1:5173','http://127.0.0.1:5173','http://localhost:5173']);
+    const returnOrigin=allowed.has(origin)||localOrigin?origin:(process.env.CLIENT_ORIGIN||'http://127.0.0.1:5173');
+    response=await fetch(`${base}/orders`,{method:'POST',headers:{'Content-Type':'application/json','x-api-version':String(config.gateway_api_version||'2026-01-01'),'x-client-id':publicKey,'x-client-secret':secret,'x-idempotency-key':randomUUID()},body:JSON.stringify({order_id:reference,order_amount:fee,order_currency:'INR',customer_details:{customer_id:String(req.account!.id),customer_name:customer.full_name,customer_email:customer.email,customer_phone:cashfreePhone},order_meta:{return_url:`${returnOrigin}/?payment_return=${tx.id}`}}),signal:AbortSignal.timeout(15000)});
+    result=await response.json();if(!response.ok||!result.payment_session_id)throw new Error('Cashfree could not create an order. Check the gateway configuration.');
+    await pool.query('UPDATE transactions SET provider_order_id=$1,updated_at=NOW() WHERE id=$2',[result.order_id||reference,tx.id]);
+    return res.status(201).json({provider,environment,transaction_id:tx.id,payment_session_id:result.payment_session_id,order_id:result.order_id||reference});
+  }catch(error){await pool.query("UPDATE transactions SET status='failed',updated_at=NOW() WHERE id=$1",[tx.id]);throw error;}
+}));
+app.post('/api/customer/payments/:id/verify', requireAccount, requireRole('customer'), asyncRoute(async(req,res)=>{
+  const found=await pool.query(`SELECT id,customer_id,amount,status,gateway,provider_order_id,metadata FROM transactions WHERE id=$1 AND customer_id=$2 AND payment_type='online'`,[req.params.id,req.account!.id]);
+  const tx=found.rows[0];if(!tx)return res.status(404).json({error:'Online payment was not found.'});
+  if(tx.status==='success')return res.json({status:'success'});
+  const configResult=await pool.query("SELECT gateway_secrets_ciphertext,gateway_api_version FROM integration_configs WHERE service_key='payment_gateway'");
+  let secrets:Record<string,string>;try{secrets=JSON.parse(decryptIntegrationSecret(configResult.rows[0]?.gateway_secrets_ciphertext||''));}catch{return res.status(503).json({error:'Gateway verification credentials are unavailable.'});}
+  const metadata=tx.metadata||{}, secret=secrets[tx.gateway==='razorpay'?'razorpay_key_secret':'cashfree_app_secret'];if(!secret)return res.status(503).json({error:'Gateway verification credentials are unavailable.'});
+  if(tx.gateway==='razorpay'){
+    const paymentId=String(req.body?.razorpay_payment_id||''), orderId=String(req.body?.razorpay_order_id||''), signature=String(req.body?.razorpay_signature||'');
+    if(!paymentId||orderId!==tx.provider_order_id)return res.status(400).json({error:'Payment response does not match this order.'});
+    const expected=createHmac('sha256',secret).update(`${tx.provider_order_id}|${paymentId}`).digest('hex');
+    if(!secretEqualHex(expected,signature))return res.status(400).json({error:'Payment signature could not be verified.'});
+    const publicKey=String(metadata.gateway_public_key||'');
+    const paymentResponse=await fetch(`https://api.razorpay.com/v1/payments/${encodeURIComponent(paymentId)}`,{headers:{Authorization:`Basic ${Buffer.from(`${publicKey}:${secret}`).toString('base64')}`},signal:AbortSignal.timeout(15000)});
+    const payment:any=await paymentResponse.json();
+    if(!paymentResponse.ok)return res.status(502).json({error:'Razorpay payment status could not be checked.'});
+    if(payment.order_id!==tx.provider_order_id||Number(payment.amount)!==Math.round(Number(tx.amount)*100)||payment.currency!=='INR')return res.status(400).json({error:'Verified payment details do not match this registration fee.'});
+    if(payment.status!=='captured')return res.json({status:'pending'});
+    await pool.query("UPDATE transactions SET status='success',provider_payment_id=$1,method='razorpay',updated_at=NOW() WHERE id=$2 AND status='pending'",[paymentId,tx.id]);
+    await onPaymentConfirmed(tx.id);
+    return res.json({status:'success'});
+  }
+  const environment=metadata.gateway_environment==='live'?'live':'sandbox', base=environment==='live'?'https://api.cashfree.com/pg':'https://sandbox.cashfree.com/pg';
+  const statusResponse=await fetch(`${base}/orders/${encodeURIComponent(tx.provider_order_id)}`,{headers:{'x-api-version':String(metadata.gateway_api_version||configResult.rows[0]?.gateway_api_version||'2026-01-01'),'x-client-id':String(metadata.gateway_public_key||''),'x-client-secret':secret},signal:AbortSignal.timeout(15000)});
+  const statusData:any=await statusResponse.json();if(!statusResponse.ok)return res.status(502).json({error:'Cashfree payment status could not be checked.'});
+  if(statusData.order_status==='PAID'&&Number(statusData.order_amount)===Number(tx.amount)&&statusData.order_currency==='INR'){
+    const paymentsResponse=await fetch(`${base}/orders/${encodeURIComponent(tx.provider_order_id)}/payments`,{headers:{'x-api-version':String(metadata.gateway_api_version||configResult.rows[0]?.gateway_api_version||'2026-01-01'),'x-client-id':String(metadata.gateway_public_key||''),'x-client-secret':secret},signal:AbortSignal.timeout(15000)});
+    const paymentsData:any=await paymentsResponse.json();if(!paymentsResponse.ok)return res.status(502).json({error:'Cashfree payment details could not be checked.'});
+    const paidPayment=(Array.isArray(paymentsData)?paymentsData:[]).find(payment=>payment.payment_status==='SUCCESS'&&Number(payment.payment_amount)===Number(tx.amount)&&payment.payment_currency==='INR');
+    if(!paidPayment)return res.json({status:'pending'});
+    await pool.query("UPDATE transactions SET status='success',provider_payment_id=$1,method='cashfree',updated_at=NOW() WHERE id=$2 AND status='pending'",[paidPayment.cf_payment_id,tx.id]);
+    await onPaymentConfirmed(tx.id);return res.json({status:'success'});
+  }
+  return res.json({status:statusData.order_status==='ACTIVE'?'pending':'failed'});
+}));
+app.post('/api/customer/payments/manual', requireAccount, requireRole('customer'), asyncRoute(async(req,res)=>{
+  const vehicleId=String(req.body?.vehicle_id||''), utr=String(req.body?.utr||'').trim(), paidOn=String(req.body?.paid_on||'');
+  const dataUrl=String(req.body?.proof_data_url||'');
+  if(!/^\d+$/.test(vehicleId)||utr.length<5||utr.length>50||!/^[A-Za-z0-9 -]+$/.test(utr)||!/^\d{4}-\d{2}-\d{2}$/.test(paidOn)) return res.status(400).json({error:'Enter a vehicle, payment reference, and valid payment date.'});
+  const paidDate=new Date(`${paidOn}T00:00:00Z`);
+  if(Number.isNaN(paidDate.getTime())||paidDate.toISOString().slice(0,10)!==paidOn) return res.status(400).json({error:'Enter a real payment date.'});
+  const vehicle=await pool.query('SELECT id,vehicle_number FROM vehicles WHERE id=$1 AND customer_id=$2 AND deleted_at IS NULL',[vehicleId,req.account!.id]);
+  if(!vehicle.rows[0]) return res.status(404).json({error:'Vehicle not found in your account.'});
+  const renewal=await customerRenewalFor(req.body?.renewal_request_id,req.account!.id,vehicleId);
+  if(renewal===false) return res.status(404).json({error:'Renewal request not found for this vehicle.'});
+  const forRegistration=req.body?.purpose==='registration';
+  if(forRegistration&&!(await pool.query("SELECT 1 FROM vehicles WHERE id=$1 AND registration_fee_status='unpaid'",[vehicleId])).rows[0]) return res.status(409).json({error:'The registration fee for this vehicle is already paid.'});
+  const instructionsResult=await pool.query("SELECT value FROM settings WHERE key='payment_instructions'");
+  const instructions=instructionsResult.rows[0]?.value||{};
+  if(!instructions.upi_id&&!instructions.account_number) return res.status(403).json({error:'Manual payment details have not been configured yet.'});
+  const match=dataUrl.match(/^data:(image\/(?:png|jpeg|webp));base64,([A-Za-z0-9+/=]+)$/);
+  if(!match||dataUrl.length>5_600_000) return res.status(400).json({error:'Upload a PNG, JPG, or WebP payment screenshot smaller than 4 MB.'});
+  const proof=Buffer.from(match[2],'base64'), type=match[1];
+  const valid=type==='image/png'?proof.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10])):type==='image/jpeg'?proof[0]===255&&proof[1]===216&&proof[2]===255:proof.subarray(0,4).toString()==='RIFF'&&proof.subarray(8,12).toString()==='WEBP';
+  if(!valid||proof.length>4*1024*1024) return res.status(400).json({error:'The payment screenshot is invalid or too large.'});
+  const feeResult=await pool.query("SELECT value FROM settings WHERE key='vehicle_registration_fee'");
+  const fee=Number(feeResult.rows[0]?.value??50);
+  const reference=`JMR-${Date.now()}-${randomBytes(3).toString('hex').toUpperCase()}`;
+  const metadata={vehicle_number:vehicle.rows[0].vehicle_number,...(forRegistration?{purpose:'registration'}:{}),...(renewal?{renewal_request_id:String(renewal.id),document:renewal.document_key}:{})};
+  const {rows}=await pool.query(`INSERT INTO transactions(customer_id,vehicle_id,reference,payment_type,amount,currency,status,method,manual_utr,manual_paid_on,manual_proof_data,manual_proof_type,metadata)
+    VALUES($1,$2,$3,'manual',$4,'INR','pending','bank_transfer',$5,$6,$7,$8,$9::jsonb) RETURNING id,reference,amount,status,created_at`,[req.account!.id,vehicleId,reference,fee,utr,paidOn,proof,type,JSON.stringify(metadata)]);
+  void alertAdminOfManualPayment(rows[0].id);
+  res.status(201).json({transaction:rows[0]});
+}));
+app.get('/api/payments/:id/proof', requireAccount, requireRole('admin'), asyncRoute(async(req,res)=>{
+  const {rows}=await pool.query('SELECT manual_proof_data,manual_proof_type FROM transactions WHERE id=$1',[req.params.id]);
+  if(!rows[0]?.manual_proof_data) return res.status(404).json({error:'Payment proof not found.'});
+  res.setHeader('Content-Type',rows[0].manual_proof_type);
+  res.setHeader('Content-Disposition','inline; filename="payment-proof"');
+  res.setHeader('X-Content-Type-Options','nosniff');
+  res.setHeader('Cache-Control','no-store');
+  res.send(rows[0].manual_proof_data);
+}));
+app.patch('/api/payments/:id/review', requireAccount, requireRole('admin'), asyncRoute(async (req, res) => {
+  const action = String(req.body?.action || ''), reason = String(req.body?.reason || '').trim();
+  if (!['approve','reject'].includes(action) || (action === 'reject' && !reason)) return res.status(400).json({ error: 'Choose approve or provide a rejection reason.' });
+  const { rows } = await pool.query(`UPDATE transactions SET status=$1, reviewed_by=$2, reviewed_at=NOW(), rejection_reason=$3, updated_at=NOW()
+    WHERE id=$4 AND payment_type='manual' AND status='pending' RETURNING id,status,customer_id,reference,metadata,vehicle_id`, [action === 'approve' ? 'success' : 'rejected', req.account!.id, action === 'reject' ? reason : null, req.params.id]);
+  if (!rows[0]) return res.status(404).json({ error: 'Pending manual payment not found.' });
+
+  if (action === 'approve') await onPaymentConfirmed(rows[0].id);
+  else void sendPaymentEmail(rows[0].id, 'rejected', reason);
+
+  if (rows[0].customer_id) void notifyCustomer(rows[0].customer_id, action === 'approve' ? 'Payment received' : 'Payment not accepted', action === 'approve' ? `Payment ${rows[0].reference} is confirmed. Thank you.` : `Payment ${rows[0].reference} was not accepted: ${reason}`, { type: 'payment' });
+  await logActivity(req, req.account!.id, 'payment_reviewed', `${action.toUpperCase()} manual payment ${rows[0].reference}`);
+  res.json({ transaction: rows[0] });
+}));
+
+app.get('/api/transactions/export', requireAccount, requireRole('admin'), asyncRoute(async (_req, res) => {
+  const { rows } = await pool.query(`
+    SELECT t.id, t.reference, t.payment_type, t.amount, t.currency, t.status, t.method, t.manual_utr,
+           t.created_at, a.full_name AS customer_name, a.email AS customer_email, a.phone AS customer_phone,
+           v.vehicle_number, t.metadata->>'document' AS document
+    FROM transactions t
+    LEFT JOIN accounts a ON a.id = t.customer_id
+    LEFT JOIN vehicles v ON v.id = t.vehicle_id
+    ORDER BY t.created_at DESC
+  `);
+  const headers = ['ID', 'Reference', 'Type', 'Amount', 'Currency', 'Status', 'Method', 'UTR', 'Customer', 'Phone', 'Email', 'Vehicle', 'Document', 'Date'];
+  const lines = [headers.join(',')];
+  for (const r of rows) {
+    lines.push([
+      r.id,
+      `"${r.reference}"`,
+      r.payment_type,
+      r.amount,
+      r.currency,
+      r.status,
+      `"${r.method || ''}"`,
+      `"${r.manual_utr || ''}"`,
+      `"${(r.customer_name || '').replace(/"/g, '""')}"`,
+      `"${r.customer_phone || ''}"`,
+      `"${r.customer_email || ''}"`,
+      `"${r.vehicle_number || ''}"`,
+      `"${r.document || ''}"`,
+      `"${new Date(r.created_at).toISOString()}"`
+    ].join(','));
+  }
+  res.setHeader('Content-Type', 'text/csv');
+  res.setHeader('Content-Disposition', 'attachment; filename="transactions_export.csv"');
+  res.send(lines.join('\n'));
+}));
+
+app.get('/api/transactions/:id', requireAccount, asyncRoute(async (req, res) => {
+  const { rows } = await pool.query(`
+    SELECT t.*, a.full_name AS customer_name, a.email AS customer_email, a.phone AS customer_phone,
+           v.vehicle_number, v.owner_name, rr.document_key AS renewal_document
+    FROM transactions t
+    LEFT JOIN accounts a ON a.id = t.customer_id
+    LEFT JOIN vehicles v ON v.id = t.vehicle_id
+    LEFT JOIN renewal_requests rr ON rr.id = (t.metadata->>'renewal_request_id')::bigint
+    WHERE t.id = $1 AND ($2 = 'admin' OR ($2 = 'staff' AND v.assigned_staff_id = $3) OR ($2 = 'customer' AND t.customer_id = $3))
+  `, [req.params.id, req.account!.role, req.account!.id]);
+  if (!rows[0]) return res.status(404).json({ error: 'Transaction not found.' });
+  res.json({ transaction: rows[0] });
+}));
+
+/** Builds the JMR receipt PDF for a transaction the account may see, or null. */
+async function buildReceipt(transactionId: string, role: Account['role'], accountId: string): Promise<{ pdf: Buffer; name: string } | null> {
+  const { rows } = await pool.query(`
+    SELECT t.*, a.full_name AS customer_name, a.email AS customer_email, a.phone AS customer_phone,
+           v.vehicle_number, v.owner_name, rr.document_key AS renewal_document
+    FROM transactions t
+    LEFT JOIN accounts a ON a.id = t.customer_id
+    LEFT JOIN vehicles v ON v.id = t.vehicle_id
+    LEFT JOIN renewal_requests rr ON rr.id = (t.metadata->>'renewal_request_id')::bigint
+    WHERE t.id = $1 AND ($2 = 'admin' OR ($2 = 'staff' AND v.assigned_staff_id = $3) OR ($2 = 'customer' AND t.customer_id = $3))
+  `, [transactionId, role, accountId]);
+  if (!rows[0]) return null;
+  const tx = rows[0];
+  const pdfBuffer = await generateReceiptPdf({
+    transactionId: tx.reference || `TX-${tx.id}`,
+    amount: tx.amount,
+    currency: tx.currency || 'INR',
+    status: tx.status,
+    paymentMethod: tx.method || (tx.payment_type === 'manual' ? 'UPI / Bank Transfer' : 'Online Gateway'),
+    paymentType: tx.payment_type,
+    createdAt: tx.created_at,
+    customerName: tx.customer_name,
+    customerPhone: tx.customer_phone,
+    customerEmail: tx.customer_email,
+    vehicleNumber: tx.vehicle_number,
+    documentKey: tx.renewal_document || tx.metadata?.document || (tx.metadata?.purpose === 'registration' ? 'Vehicle registration fee' : undefined),
+    utr: tx.manual_utr,
+  });
+  return { pdf: pdfBuffer, name: `Receipt_${tx.reference || tx.id}.pdf` };
+}
+app.get('/api/transactions/:id/receipt.pdf', requireAccount, asyncRoute(async (req, res) => {
+  const receipt = await buildReceipt(String(req.params.id), req.account!.role, String(req.account!.id));
+  if (!receipt) return res.status(404).json({ error: 'Transaction not found.' });
+  res.setHeader('Content-Type', 'application/pdf');
+  res.setHeader('Content-Disposition', `attachment; filename="${receipt.name}"`);
+  res.send(receipt.pdf);
+}));
+
+app.get('/api/activity-logs', requireAccount, requireRole('admin'), asyncRoute(async (req, res) => {
+  const page = Math.max(1, Number(req.query.page) || 1), limit = Math.min(100, Math.max(1, Number(req.query.limit) || 30));
+  const offset = (page - 1) * limit;
+  const action = String(req.query.action || '').trim();
+  const values: any[] = [];
+  let where = 'TRUE';
+  if (action) {
+    values.push(action);
+    where += ` AND al.action = $${values.length}`;
+  }
+  const count = await pool.query(`SELECT COUNT(*)::int AS total FROM activity_logs al WHERE ${where}`, values);
+  values.push(limit, offset);
+  const { rows } = await pool.query(`
+    SELECT al.id, al.action, al.description, al.ip_address::text, al.user_agent, al.created_at,
+           a.full_name AS user_name, a.role AS user_role, a.email AS user_email
+    FROM activity_logs al
+    LEFT JOIN accounts a ON a.id = al.account_id
+    WHERE ${where}
+    ORDER BY al.created_at DESC
+    LIMIT $${values.length - 1} OFFSET $${values.length}
+  `, values);
+  res.json({ items: rows, total: count.rows[0].total, page, limit });
+}));
+app.get('/api/reminders', requireAccount, requireRole('admin','staff'), asyncRoute(async (req, res) => {
+  const { rows } = await pool.query(`SELECT v.id AS vehicle_id,v.vehicle_number,v.owner_name,v.owner_phone,d.document_key,d.expires_on,
+    (d.expires_on-CURRENT_DATE)::int AS days_left
+    FROM vehicles v CROSS JOIN LATERAL (VALUES
+      ('Insurance',v.insurance_valid_until),('Fitness certificate',v.fitness_valid_until),('Road tax',v.tax_valid_until),
+      ('PUC certificate',v.pucc_valid_until),('Permit',v.permit_valid_until),('National permit',v.national_permit_valid_until),
+      ('Transport certificate',v.transport_valid_until)) d(document_key,expires_on)
+    WHERE v.deleted_at IS NULL AND d.expires_on BETWEEN CURRENT_DATE-30 AND CURRENT_DATE+60 AND ($1='admin' OR v.assigned_staff_id=$2) ORDER BY d.expires_on ASC LIMIT 250`,[req.account!.role,req.account!.id]);
+  res.json({ items: rows });
+}));
+/** Adds expiry reminders (30 days ahead, or already expired within 30 days) and live promotions to a customer's inbox, once each. */
+async function syncCustomerInbox(accountId:string|number){
+  await pool.query(`INSERT INTO customer_notifications(account_id,kind,title,body,data,dedupe_key)
+    SELECT $1,'reminder',
+      CASE WHEN d.expires_on<CURRENT_DATE THEN d.label||' expired' ELSE d.label||' renewal reminder' END,
+      CASE WHEN d.expires_on<CURRENT_DATE THEN d.label||' for '||v.vehicle_number||' expired on '||to_char(d.expires_on,'DD Mon YYYY')||'. Renew it now.'
+           ELSE 'Your '||d.label||' for '||v.vehicle_number||' expires in '||(d.expires_on-CURRENT_DATE)||' day'||CASE WHEN d.expires_on-CURRENT_DATE=1 THEN '' ELSE 's' END||' ('||to_char(d.expires_on,'DD Mon YYYY')||').' END,
+      jsonb_build_object('type','reminder','vehicle_id',v.id::text,'document',d.label),
+      'expiry:'||v.id||':'||d.label||':'||d.expires_on||':'||CASE WHEN d.expires_on<CURRENT_DATE THEN 'expired' ELSE 'due' END
+    FROM vehicles v CROSS JOIN LATERAL (VALUES
+      ('Insurance',v.insurance_valid_until),('Fitness certificate',v.fitness_valid_until),('Road tax',v.tax_valid_until),
+      ('PUC certificate',v.pucc_valid_until),('Permit',v.permit_valid_until),('National permit',v.national_permit_valid_until)) d(label,expires_on)
+    WHERE v.customer_id=$1 AND v.deleted_at IS NULL AND d.expires_on BETWEEN CURRENT_DATE-30 AND CURRENT_DATE+30
+    ON CONFLICT (account_id,dedupe_key) WHERE dedupe_key IS NOT NULL DO NOTHING`,[accountId]);
+  await pool.query(`INSERT INTO customer_notifications(account_id,kind,title,body,data,dedupe_key)
+    SELECT $1,'promotion',p.title,'Tap to see the offer.',jsonb_build_object('type','promotion','promotion_id',p.id::text,'url',p.target_url),'promotion:'||p.id
+    FROM promotions p WHERE p.status IN ('active','scheduled') AND (p.starts_at IS NULL OR p.starts_at<=NOW()) AND (p.ends_at IS NULL OR p.ends_at>NOW())
+    ON CONFLICT (account_id,dedupe_key) WHERE dedupe_key IS NOT NULL DO NOTHING`,[accountId]);
+}
+app.get('/api/customer/notifications', requireAccount, requireRole('customer'), asyncRoute(async(req,res)=>{
+  await syncCustomerInbox(req.account!.id);
+  const {rows}=await pool.query(`SELECT id,kind,title,body,data,read_at,created_at FROM customer_notifications WHERE account_id=$1 ORDER BY created_at DESC,id DESC LIMIT 100`,[req.account!.id]);
+  res.json({items:rows,unread:rows.filter(r=>!r.read_at).length});
+}));
+app.post('/api/customer/notifications/read', requireAccount, requireRole('customer'), asyncRoute(async(req,res)=>{
+  const id=req.body?.id==null?null:String(req.body.id);
+  if(id!==null&&!/^\d+$/.test(id)) return res.status(400).json({error:'Invalid notification.'});
+  await pool.query(`UPDATE customer_notifications SET read_at=NOW() WHERE account_id=$1 AND read_at IS NULL AND ($2::bigint IS NULL OR id=$2)`,[req.account!.id,id]);
+  res.json({ok:true});
+}));
+app.get('/api/customer/overview', requireAccount, requireRole('customer'), asyncRoute(async(req,res)=>{
+  await syncCustomerInbox(req.account!.id);
+  const {rows}=await pool.query(`SELECT
+    (SELECT COUNT(*)::int FROM vehicles WHERE customer_id=$1 AND deleted_at IS NULL) AS vehicles,
+    (SELECT COUNT(*)::int FROM vehicles v WHERE v.customer_id=$1 AND v.deleted_at IS NULL AND
+      ((v.insurance_valid_until BETWEEN CURRENT_DATE AND CURRENT_DATE+30) OR (v.fitness_valid_until BETWEEN CURRENT_DATE AND CURRENT_DATE+30) OR
+       (v.tax_valid_until BETWEEN CURRENT_DATE AND CURRENT_DATE+30) OR (v.pucc_valid_until BETWEEN CURRENT_DATE AND CURRENT_DATE+30))) AS expiring_soon,
+    (SELECT COUNT(*)::int FROM vehicles v WHERE v.customer_id=$1 AND v.deleted_at IS NULL AND
+      (v.insurance_valid_until<CURRENT_DATE OR v.fitness_valid_until<CURRENT_DATE OR v.tax_valid_until<CURRENT_DATE OR v.pucc_valid_until<CURRENT_DATE
+       OR v.permit_valid_until<CURRENT_DATE OR v.national_permit_valid_until<CURRENT_DATE)) AS expired,
+    (SELECT COUNT(*)::int FROM transactions WHERE customer_id=$1 AND status='pending') AS pending_payments,
+    (SELECT COALESCE(SUM(amount),0)::numeric(12,2) FROM transactions WHERE customer_id=$1 AND status='pending') AS pending_amount,
+    (SELECT COALESCE(SUM(amount),0)::numeric(12,2) FROM transactions WHERE customer_id=$1 AND status='success') AS total_paid,
+    (SELECT COUNT(*)::int FROM challans c JOIN vehicles v ON v.id=c.vehicle_id WHERE v.customer_id=$1 AND v.deleted_at IS NULL AND c.status='open' AND c.data_source='perione') AS open_challans,
+    (SELECT COALESCE(SUM(c.amount),0)::numeric(12,2) FROM challans c JOIN vehicles v ON v.id=c.vehicle_id WHERE v.customer_id=$1 AND v.deleted_at IS NULL AND c.status='open' AND c.data_source='perione') AS challan_amount,
+    (SELECT COUNT(*)::int FROM customer_notifications WHERE account_id=$1 AND read_at IS NULL) AS unread_notifications`,[req.account!.id]);
+  res.json(rows[0]);
+}));
+app.get('/api/customer/payments', requireAccount, requireRole('customer'), asyncRoute(async(req,res)=>{
+  const {rows}=await pool.query(`SELECT t.id,t.reference,t.payment_type,t.amount,t.currency,t.status,t.method,t.rejection_reason,t.created_at,
+    v.vehicle_number,t.vehicle_id,t.metadata->>'document' AS document,t.metadata->>'purpose' AS purpose
+    FROM transactions t LEFT JOIN vehicles v ON v.id=t.vehicle_id WHERE t.customer_id=$1 ORDER BY t.created_at DESC LIMIT 100`,[req.account!.id]);
+  res.json({items:rows});
+}));
+app.get('/api/messages', requireAccount, requireRole('admin','staff'), asyncRoute(async (req, res) => {
+  const channel = String(req.query.channel || '');
+  const values: unknown[] = [];
+  let where = 'TRUE';
+  if (['sms','whatsapp','email'].includes(channel)) { values.push(channel); where = `channel=$1`; }
+  const { rows } = await pool.query(`SELECT id,channel,destination,message,status,provider_reference,provider_response,sent_at,created_at
+    FROM message_logs WHERE ${where} ORDER BY created_at DESC LIMIT 100`, values);
+  res.json({ items: rows });
+}));
+
+// Scope modules: staff operations, compliance records, campaigns and notifications.
+app.get('/api/team/performance', requireAccount, requireRole('admin','staff'), asyncRoute(async(req,res)=>{
+  const staffId=req.account!.role==='staff'?req.account!.id:String(req.query.staff_id||'');
+  const values:unknown[]=[];let filter="a.role='staff'";if(staffId){values.push(staffId);filter+=` AND a.id=$${values.length}`;}
+  const {rows}=await pool.query(`SELECT a.id,a.full_name,a.email,a.territory,
+    COUNT(DISTINCT v.id)::int AS assigned_vehicles,
+    COUNT(DISTINCT v.id) FILTER(WHERE v.created_at>=date_trunc('month',CURRENT_DATE))::int AS vehicles_added,
+    COUNT(DISTINCT m.id) FILTER(WHERE m.created_at>=date_trunc('month',CURRENT_DATE))::int AS messages_sent,
+    (COUNT(DISTINCT r.id) FILTER(WHERE r.status='queued')+COUNT(DISTINCT rr.id) FILTER(WHERE rr.status IN ('new','assigned','in_progress')))::int AS pending_followups,
+    (COUNT(DISTINCT r.id) FILTER(WHERE r.status='sent' AND r.sent_at>=date_trunc('month',CURRENT_DATE))+COUNT(DISTINCT rr.id) FILTER(WHERE rr.status='completed' AND rr.updated_at>=date_trunc('month',CURRENT_DATE)))::int AS completed_renewals
+    FROM accounts a LEFT JOIN vehicles v ON v.assigned_staff_id=a.id LEFT JOIN message_logs m ON m.sent_by=a.id
+    LEFT JOIN reminders r ON r.vehicle_id=v.id LEFT JOIN renewal_requests rr ON rr.assigned_staff_id=a.id WHERE ${filter} GROUP BY a.id ORDER BY vehicles_added DESC,a.full_name`,values);
+  res.json({items:rows});
+}));
+app.patch('/api/accounts/:id/territory',requireAccount,requireRole('admin'),asyncRoute(async(req,res)=>{
+  const territory=String(req.body?.territory||'').trim();if(territory.length>180)return res.status(400).json({error:'Territory must be 180 characters or fewer.'});
+  const {rows}=await pool.query("UPDATE accounts SET territory=$1,updated_at=NOW() WHERE id=$2 AND role='staff' RETURNING id,territory",[territory,req.params.id]);
+  if(!rows[0])return res.status(404).json({error:'Staff account not found.'});res.json({account:rows[0]});
+}));
+app.patch('/api/vehicles/:id/assignment',requireAccount,requireRole('admin'),asyncRoute(async(req,res)=>{
+  const staffId=req.body?.staff_id?String(req.body.staff_id):null;
+  if(staffId){const staff=await pool.query("SELECT id FROM accounts WHERE id=$1 AND role='staff' AND status='active'",[staffId]);if(!staff.rows[0])return res.status(400).json({error:'Choose an active staff member.'});}
+  const {rows}=await pool.query('UPDATE vehicles SET assigned_staff_id=$1,updated_at=NOW() WHERE id=$2 RETURNING id,vehicle_number,assigned_staff_id',[staffId,req.params.id]);if(!rows[0])return res.status(404).json({error:'Vehicle not found.'});res.json({vehicle:rows[0]});
+}));
+app.get('/api/vehicles/:id/documents',requireAccount,asyncRoute(async(req,res)=>{
+  const owns=await pool.query(`SELECT id FROM vehicles WHERE id=$1 AND ($2='admin' OR ($2='staff' AND assigned_staff_id=$3) OR ($2='customer' AND customer_id=$3))`,[req.params.id,req.account!.role,req.account!.id]);if(!owns.rows[0])return res.status(404).json({error:'Vehicle not found.'});
+  const {rows}=await pool.query('SELECT d.id,d.document_type,d.file_name,d.mime_type,d.uploaded_by,d.created_at,(d.uploaded_by=$2) AS mine,a.role AS uploader_role FROM vehicle_documents d LEFT JOIN accounts a ON a.id=d.uploaded_by WHERE d.vehicle_id=$1 ORDER BY d.created_at DESC',[req.params.id,req.account!.id]);res.json({items:rows,types:kDocumentTypes});
+}));
+const kDocumentTypes = ['RC copy', 'Insurance policy', 'Fitness certificate', 'PUC certificate', 'Road tax receipt', 'Permit', 'National permit', 'Driving licence', 'Payment receipt', 'Other'];
+/** Upload a scanned copy (PDF or photo, up to 5 MB) to a vehicle: admins any vehicle, staff assigned ones, customers their own. */
+app.post('/api/vehicles/:id/documents', requireAccount, asyncRoute(async (req, res) => {
+  const owns = await pool.query(`SELECT id, vehicle_number, customer_id FROM vehicles WHERE id=$1 AND deleted_at IS NULL AND ($2='admin' OR ($2='staff' AND assigned_staff_id=$3) OR ($2='customer' AND customer_id=$3))`, [req.params.id, req.account!.role, req.account!.id]);
+  const vehicle = owns.rows[0];
+  if (!vehicle) return res.status(404).json({ error: 'Vehicle not found.' });
+  const type = String(req.body?.document_type || '');
+  if (!kDocumentTypes.includes(type)) return res.status(400).json({ error: 'Choose what kind of document this is.' });
+  const dataUrl = String(req.body?.data_url || '');
+  const match = dataUrl.match(/^data:(application\/pdf|image\/png|image\/jpeg|image\/webp);base64,([A-Za-z0-9+/=]+)$/);
+  if (!match || dataUrl.length > 7_000_000) return res.status(400).json({ error: 'Upload a PDF, JPG, PNG or WebP file smaller than 5 MB.' });
+  const data = Buffer.from(match[2], 'base64'), mime = match[1];
+  // Check the file really is what it says it is.
+  const ok = mime === 'application/pdf' ? data.subarray(0, 5).toString('latin1') === '%PDF-'
+    : mime === 'image/png' ? data.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))
+    : mime === 'image/jpeg' ? data[0] === 0xff && data[1] === 0xd8 && data[2] === 0xff
+    : data.subarray(0, 4).toString('latin1') === 'RIFF' && data.subarray(8, 12).toString('latin1') === 'WEBP';
+  if (!ok || data.length > 5 * 1024 * 1024) return res.status(400).json({ error: 'That file is not a valid PDF or image, or it is larger than 5 MB.' });
+  const ext = { 'application/pdf': 'pdf', 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp' }[mime];
+  const given = String(req.body?.file_name || '').replace(/[^A-Za-z0-9 ._-]/g, '').trim().slice(0, 80);
+  const fileName = given || `${vehicle.vehicle_number}-${type.replace(/\s+/g, '-').toLowerCase()}.${ext}`;
+  const { rows } = await pool.query(
+    'INSERT INTO vehicle_documents(vehicle_id, document_type, file_name, mime_type, file_data, uploaded_by) VALUES($1,$2,$3,$4,$5,$6) RETURNING id, document_type, file_name, mime_type, created_at',
+    [vehicle.id, type, fileName, mime, data, req.account!.id]);
+  await logActivity(req, req.account!.id, 'vehicle_document_uploaded', `${type} uploaded for ${vehicle.vehicle_number}`);
+  // Let the owner know when the JMR team adds a document to their vehicle.
+  if (req.account!.role !== 'customer' && vehicle.customer_id) {
+    void notifyCustomer(vehicle.customer_id, 'New document added', `${type} for ${vehicle.vehicle_number} is now in your Documents.`, { type: 'vehicle', vehicle_id: String(vehicle.id) });
+  }
+  res.status(201).json({ item: rows[0] });
+}));
+app.delete('/api/vehicle-documents/:id', requireAccount, asyncRoute(async (req, res) => {
+  const { rows } = await pool.query(
+    `DELETE FROM vehicle_documents d USING vehicles v WHERE d.id=$1 AND v.id=d.vehicle_id
+       AND ($2='admin' OR ($2='staff' AND v.assigned_staff_id=$3) OR ($2='customer' AND v.customer_id=$3 AND d.uploaded_by=$3))
+     RETURNING d.id, d.document_type, v.vehicle_number`, [req.params.id, req.account!.role, req.account!.id]);
+  if (!rows[0]) return res.status(404).json({ error: 'Document not found, or you can only delete documents you uploaded.' });
+  await logActivity(req, req.account!.id, 'vehicle_document_deleted', `${rows[0].document_type} deleted for ${rows[0].vehicle_number}`);
+  res.json({ ok: true });
+}));
+app.get('/api/vehicle-documents/:id/download',requireAccount,asyncRoute(async(req,res)=>{
+  const {rows}=await pool.query(`SELECT d.file_name,d.mime_type,d.file_data FROM vehicle_documents d JOIN vehicles v ON v.id=d.vehicle_id WHERE d.id=$1 AND ($2='admin' OR ($2='staff' AND v.assigned_staff_id=$3) OR ($2='customer' AND v.customer_id=$3))`,[req.params.id,req.account!.role,req.account!.id]);if(!rows[0])return res.status(404).json({error:'Document not found.'});
+  res.setHeader('Content-Type',rows[0].mime_type);res.setHeader('Content-Disposition',`inline; filename="${String(rows[0].file_name).replace(/["\\\r\n]/g,'_')}"`);res.send(rows[0].file_data);
+}));
+// JMR-branded vehicle summary (see vehicle-summary.ts). It is a customer download, not an official RC/DL.
+const fallbackSiteUrl=()=>{const origin=String(process.env.PUBLIC_SITE_URL||process.env.CLIENT_ORIGIN||'');return /localhost|127\.0\.0\.1/.test(origin)?'':origin;};
+/** Download names map to the JMR templates: card = RC Card, licence = Licence Card. */
+const kindTemplate: Record<'card' | 'licence', TemplateKey> = { card: 'rc', licence: 'dl' };
+async function sendVehicleSummary(res: Response, vehicle: any, kind: 'card' | 'licence' = 'card', role: Account['role'] = 'admin') {
+  const key = kindTemplate[kind];
+  const { templates, images } = await loadTemplates();
+  const t = templates[key];
+  if (role === 'customer' && !t.enabled) return res.status(404).json({ error: `${t.name} is not available right now.` });
+  if (key === 'dl' && !String(vehicle.driving_license || '').trim()) return res.status(404).json({ error: 'No driving licence number is saved for this vehicle.' });
+  const { branding, logo } = await loadBranding();
+  const pdf = await buildTemplatePdf(key, vehicle, branding, t, images[key], logo, branding.site_url || fallbackSiteUrl());
+  const file = `${String(key === 'dl' ? vehicle.driving_license : vehicle.vehicle_number).replace(/[^A-Z0-9-]/gi, '_')}-${t.name.replace(/[^A-Za-z0-9]+/g, '-')}.pdf`;
+  res.setHeader('Content-Type', 'application/pdf');
+  res.setHeader('Content-Disposition', `attachment; filename="${file}"`);
+  res.send(pdf);
+}
+
+const summaryKinds={'card.pdf':'card','licence.pdf':'licence'} as const;
+// Short-lived, single-use download links. The Flutter apps open these in the device browser,
+// which does not carry the app's session cookie.
+const downloadLinks=new Map<string,{accountId:string;role:Account['role'];vehicleId:string;kind:'card'|'licence'|'file'|'receipt';documentId?:string;transactionId?:string;expires:number}>();
+const vehicleForAccount=(vehicleId:string,accountId:string,role:Account['role'])=>pool.query(`SELECT v.* FROM vehicles v WHERE v.id=$1 AND ($2='admin' OR ($2='staff' AND v.assigned_staff_id=$3) OR ($2='customer' AND v.customer_id=$3 AND v.approval_status='approved'))`,[vehicleId,role,accountId]);
+app.post('/api/download-links',requireAccount,asyncRoute(async(req,res)=>{
+  const kind=String(req.body?.kind||''),vehicleId=String(req.body?.vehicle_id||'');
+  if(kind==='file'||kind==='receipt'){
+    const id=String(req.body?.[kind==='file'?'document_id':'transaction_id']||'');
+    if(!/^\d+$/.test(id))return res.status(400).json({error:'Choose a document to download.'});
+    const allowed=kind==='file'
+      ?(await pool.query(`SELECT d.id FROM vehicle_documents d JOIN vehicles v ON v.id=d.vehicle_id WHERE d.id=$1 AND ($2='admin' OR ($2='staff' AND v.assigned_staff_id=$3) OR ($2='customer' AND v.customer_id=$3))`,[id,req.account!.role,req.account!.id])).rows[0]
+      :await buildReceipt(id,req.account!.role,String(req.account!.id));
+    if(!allowed)return res.status(404).json({error:'Document not found.'});
+    const token=randomBytes(24).toString('base64url');
+    downloadLinks.set(token,{accountId:String(req.account!.id),role:req.account!.role,vehicleId:'',kind,...(kind==='file'?{documentId:id}:{transactionId:id}),expires:Date.now()+120_000});
+    return res.status(201).json({path:`/api/downloads/${token}`,expires_in:120});
+  }
+  if(!['card','licence'].includes(kind)||!/^\d+$/.test(vehicleId))return res.status(400).json({error:'Choose a vehicle and a document to download.'});
+  const {rows}=await vehicleForAccount(vehicleId,String(req.account!.id),req.account!.role);if(!rows[0])return res.status(404).json({error:'Approved vehicle not found.'});
+  if(kind==='licence'&&!String(rows[0].driving_license||'').trim())return res.status(404).json({error:'No driving licence number is saved for this vehicle record.'});
+  const now=Date.now();for(const [key,link] of downloadLinks)if(link.expires<now)downloadLinks.delete(key);
+  const token=randomBytes(24).toString('base64url');downloadLinks.set(token,{accountId:String(req.account!.id),role:req.account!.role,vehicleId,kind:kind as 'card'|'licence',expires:now+120_000});
+  res.status(201).json({path:`/api/downloads/${token}`,expires_in:120});
+}));
+app.get('/api/downloads/:token',asyncRoute(async(req,res)=>{
+  const token=String(req.params.token),link=downloadLinks.get(token);downloadLinks.delete(token);
+  if(!link||link.expires<Date.now())return res.status(410).send('This download link has expired. Go back to the app and try again.');
+  if(link.kind==='file'){
+    const {rows}=await pool.query(`SELECT d.file_name,d.mime_type,d.file_data FROM vehicle_documents d JOIN vehicles v ON v.id=d.vehicle_id WHERE d.id=$1 AND ($2='admin' OR ($2='staff' AND v.assigned_staff_id=$3) OR ($2='customer' AND v.customer_id=$3))`,[link.documentId,link.role,link.accountId]);
+    if(!rows[0])return res.status(404).send('Document not found.');
+    res.setHeader('Content-Type',rows[0].mime_type);res.setHeader('Content-Disposition',`inline; filename="${String(rows[0].file_name).replace(/["\\\r\n]/g,'_')}"`);return res.send(rows[0].file_data);
+  }
+  if(link.kind==='receipt'){
+    const receipt=await buildReceipt(String(link.transactionId),link.role,link.accountId);
+    if(!receipt)return res.status(404).send('Receipt not found.');
+    res.setHeader('Content-Type','application/pdf');res.setHeader('Content-Disposition',`inline; filename="${receipt.name}"`);return res.send(receipt.pdf);
+  }
+  const {rows}=await vehicleForAccount(link.vehicleId,link.accountId,link.role);if(!rows[0])return res.status(404).send('Vehicle not found.');
+  await sendVehicleSummary(res,rows[0],link.kind as 'card'|'licence',link.role);
+}));
+app.get(Object.keys(summaryKinds).map(file=>`/api/customer/vehicles/:id/documents/${file}`),requireAccount,requireRole('customer'),asyncRoute(async(req,res)=>{
+  const kind=summaryKinds[req.path.split('/').pop() as keyof typeof summaryKinds];if(!kind)return res.status(404).json({error:'Document not found.'});
+  const {rows}=await pool.query(`SELECT v.* FROM vehicles v WHERE v.id=$1 AND v.customer_id=$2 AND v.approval_status='approved'`,[req.params.id,req.account!.id]);if(!rows[0])return res.status(404).json({error:'Approved vehicle not found.'});await sendVehicleSummary(res,rows[0],kind,'customer');
+}));
+app.get(Object.keys(summaryKinds).map(file=>`/api/vehicles/:id/${file}`),requireAccount,requireRole('admin','staff'),asyncRoute(async(req,res)=>{
+  const kind=summaryKinds[req.path.split('/').pop() as keyof typeof summaryKinds];if(!kind)return res.status(404).json({error:'Document not found.'});
+  const {rows}=await pool.query(`SELECT v.* FROM vehicles v WHERE v.id=$1 AND ($2='admin' OR v.assigned_staff_id=$3)`,[req.params.id,req.account!.role,req.account!.id]);if(!rows[0])return res.status(404).json({error:'Vehicle not found.'});await sendVehicleSummary(res,rows[0],kind);
+}));
+// ---- JMR document templates (Vehicle Certificate, RC Card, Licence Card)
+/** Which templates a signed-in user can download, for the app's download buttons. */
+app.get('/api/document-templates', requireAccount, asyncRoute(async (req, res) => {
+  const { templates } = await loadTemplates();
+  res.json({ items: TEMPLATE_KEYS.map(key => ({ key, kind: { rc: 'card', dl: 'licence' }[key], name: templates[key].name, enabled: templates[key].enabled || req.account!.role !== 'customer' })) });
+}));
+app.get('/api/settings/document-templates', requireAccount, requireRole('admin'), asyncRoute(async (_req, res) => {
+  const { templates, images } = await loadTemplates();
+  res.json({
+    notice: FIXED_NOTICE,
+    items: TEMPLATE_KEYS.map(key => ({
+      key, ...templates[key], has_logo: Boolean(images[key].logo), has_signature: Boolean(images[key].signature),
+      field_options: TEMPLATE_FIELDS[key].map(f => ({ key: f, label: FIELD_CATALOGUE[f] })),
+    })),
+  });
+}));
+app.patch('/api/settings/document-templates/:key', requireAccount, requireRole('admin'), asyncRoute(async (req, res) => {
+  const key = String(req.params.key) as TemplateKey;
+  if (!TEMPLATE_KEYS.includes(key)) return res.status(404).json({ error: 'Template not found.' });
+  const body = req.body || {};
+  const { templates } = await loadTemplates();
+  const next = sanitizeTemplate(key, { ...templates[key], ...body });
+  const all = Object.fromEntries(TEMPLATE_KEYS.map(k => [k, k === key ? next : templates[k]]));
+  const upsert = (k: string, value: unknown) => pool.query(`INSERT INTO settings(key,value,updated_by) VALUES($1,$2::jsonb,$3)
+    ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value,updated_by=EXCLUDED.updated_by,updated_at=NOW()`, [k, JSON.stringify(value), req.account!.id]);
+  // Images: a template's own logo (else the shared branding logo) and, for the certificate, a signature.
+  for (const [field, name, allowed] of [['logo', `${key}_logo`, true], ['signature', 'certificate_signature', false]] as [string, string, boolean][]) {
+    if (!allowed) continue;
+    if (body[`remove_${field}`] === true) await pool.query('DELETE FROM settings WHERE key=$1', [`template_image_${name}`]);
+    else if (body[`${field}_data`]) {
+      const encoded = String(body[`${field}_data`]);
+      if (!/^[A-Za-z0-9+/]+={0,2}$/.test(encoded)) return res.status(400).json({ error: `The ${field} file could not be read. Upload a PNG or JPEG image.` });
+      const data = Buffer.from(encoded, 'base64');
+      if (!detectLogoMime(data) || data.length > 2 * 1024 * 1024) return res.status(400).json({ error: `Upload a PNG or JPEG ${field} up to 2 MB.` });
+      await upsert(`template_image_${name}`, { data: encoded });
+    }
+  }
+  await upsert('document_templates', all);
+  await logActivity(req, req.account!.id, 'document_template_updated', `Updated ${next.name}`);
+  const fresh = await loadTemplates();
+  res.json({ item: { key, ...fresh.templates[key], has_logo: Boolean(fresh.images[key].logo), has_signature: Boolean(fresh.images[key].signature) } });
+}));
+/** Preview a template as PDF: the sample vehicle, or ?vehicle_id= for a real one. */
+app.get('/api/settings/document-templates/:key/preview.pdf', requireAccount, requireRole('admin'), asyncRoute(async (req, res) => {
+  const key = String(req.params.key) as TemplateKey;
+  if (!TEMPLATE_KEYS.includes(key)) return res.status(404).json({ error: 'Template not found.' });
+  let vehicle: any = SAMPLE_VEHICLE;
+  if (req.query.vehicle_id && /^\d+$/.test(String(req.query.vehicle_id))) {
+    vehicle = (await pool.query('SELECT * FROM vehicles WHERE id=$1', [String(req.query.vehicle_id)])).rows[0] || SAMPLE_VEHICLE;
+  }
+  const { templates, images } = await loadTemplates();
+  const { branding, logo } = await loadBranding();
+  const pdf = await buildTemplatePdf(key, vehicle, branding, templates[key], images[key], logo, branding.site_url || fallbackSiteUrl());
+  res.setHeader('Content-Type', 'application/pdf');
+  res.setHeader('Content-Disposition', `inline; filename="${key}-preview.pdf"`);
+  res.send(pdf);
+}));
+// Summary branding: the business's own name, colour, contact line and logo for the downloadable summary.
+app.get('/api/settings/branding',requireAccount,requireRole('admin'),asyncRoute(async(_req,res)=>{
+  const {branding,customLogo}=await loadBranding();res.json({branding,custom_logo:customLogo});
+}));
+app.get('/api/settings/branding/logo',requireAccount,requireRole('admin'),asyncRoute(async(_req,res)=>{
+  const {logo}=await loadBranding();if(!logo)return res.sendStatus(404);res.setHeader('Content-Type',logo.mime);res.setHeader('Cache-Control','no-store');res.send(logo.data);
+}));
+app.get('/api/settings/branding/preview.pdf',requireAccount,requireRole('admin'),asyncRoute(async(_req,res)=>{
+  const {templates,images}=await loadTemplates();const {branding,logo}=await loadBranding();
+  res.setHeader('Content-Type','application/pdf');res.setHeader('Content-Disposition','inline; filename="rc-card-preview.pdf"');
+  res.send(await buildTemplatePdf('rc',SAMPLE_VEHICLE,branding,templates.rc,images.rc,logo,branding.site_url||fallbackSiteUrl()));
+}));
+app.patch('/api/settings/branding',requireAccount,requireRole('admin'),asyncRoute(async(req,res)=>{
+  const body=req.body||{},branding=sanitizeBranding({...defaultBranding,...body});
+  if(String(body.site_url||'').trim()&&!branding.site_url)return res.status(400).json({error:'Enter the website address as a full URL, for example https://example.com.'});
+  if(String(body.accent_color||'').trim()&&branding.accent_color!==String(body.accent_color).trim().toUpperCase())return res.status(400).json({error:'Choose the accent colour as a six-digit hex value such as #2A4B8D.'});
+  const upsert=(key:string,value:unknown)=>pool.query(`INSERT INTO settings(key,value,updated_by) VALUES($1,$2::jsonb,$3)
+    ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value,updated_by=EXCLUDED.updated_by,updated_at=NOW()`,[key,JSON.stringify(value),req.account!.id]);
+  if(body.remove_logo===true)await pool.query("DELETE FROM settings WHERE key='summary_logo'");
+  else if(body.logo_data){
+    const encoded=String(body.logo_data);if(!/^[A-Za-z0-9+/]+={0,2}$/.test(encoded))return res.status(400).json({error:'The logo file could not be read. Upload a PNG or JPEG image.'});
+    const data=Buffer.from(encoded,'base64'),mime=detectLogoMime(data);
+    if(!mime||data.length>2*1024*1024)return res.status(400).json({error:'Upload a PNG or JPEG logo up to 2 MB.'});
+    await upsert('summary_logo',{mime,data:encoded});
+  }
+  await upsert('summary_branding',branding);
+  const current=await loadBranding();res.json({branding:current.branding,custom_logo:current.customLogo});
+}));
+
+app.get('/api/customer/vehicles/:id/documents/vahan-qr',requireAccount,requireRole('customer'),asyncRoute(async(req,res)=>{
+  const {rows}=await pool.query(`SELECT v.vahan_data FROM vehicles v WHERE v.id=$1 AND v.customer_id=$2 AND v.approval_status='approved'`,[req.params.id,req.account!.id]);if(!rows[0])return res.status(404).json({error:'Approved vehicle not found.'});const findQr=(value:any,depth=0):string|undefined=>{if(!value||typeof value!=='object'||depth>8)return;for(const [key,item] of Object.entries(value)){if(/qr|qrcode/i.test(key)&&typeof item==='string'&&item.length>80)return item;const found=findQr(item,depth+1);if(found)return found;}};const raw=findQr(rows[0].vahan_data);if(!raw)return res.status(404).json({error:'PeriOne did not return a QR image for this vehicle.'});if(/^https:\/\//i.test(raw)){const cfg=(await pool.query("SELECT base_url,headers_ciphertext FROM integration_configs WHERE service_key='vehicle_by_number'")).rows[0];let target:URL,base:URL;try{target=new URL(raw);base=new URL(cfg?.base_url||'');}catch{return res.status(404).json({error:'PeriOne QR link is invalid.'});}if(target.protocol!=='https:'||target.hostname!==base.hostname)return res.status(404).json({error:'The QR link is outside the configured PeriOne host.'});let headers:Record<string,string>={Accept:'image/png,image/jpeg,image/webp'};try{Object.assign(headers,JSON.parse(decryptIntegrationSecret(cfg.headers_ciphertext||'')));}catch{return res.status(503).json({error:'PeriOne credentials could not be read.'});}const fetched=await fetch(target,{headers,redirect:'manual',signal:AbortSignal.timeout(10000)});const type=fetched.headers.get('content-type')?.split(';')[0]||'';if(!fetched.ok||!['image/png','image/jpeg','image/webp'].includes(type)||Number(fetched.headers.get('content-length')||0)>5*1024*1024)return res.status(404).json({error:'PeriOne QR link did not return a supported image.'});const data=Buffer.from(await fetched.arrayBuffer());if(data.length>5*1024*1024)return res.status(404).json({error:'PeriOne QR image is too large.'});res.setHeader('Content-Type',type);res.setHeader('Content-Disposition',`attachment; filename="vahan-qr.${type.split('/')[1]}"`);return res.send(data);}const match=raw.match(/^data:image\/(png|jpeg|webp);base64,([A-Za-z0-9+/=]+)$/i);const payload=match?match[2]:raw.replace(/^data:[^,]+,/, '');if(!/^[A-Za-z0-9+/]+={0,2}$/.test(payload))return res.status(404).json({error:'No downloadable QR image was present in the PeriOne response.'});const data=Buffer.from(payload,'base64');let mime='';if(data.subarray(0,8).toString('hex')==='89504e470d0a1a0a')mime='image/png';else if(data.subarray(0,3).toString('hex')==='ffd8ff')mime='image/jpeg';else if(data.toString('ascii',0,4)==='RIFF'&&data.toString('ascii',8,12)==='WEBP')mime='image/webp';if(!mime)return res.status(404).json({error:'The PeriOne QR field is not an image file.'});res.setHeader('Content-Type',mime);res.setHeader('Content-Disposition','attachment; filename="vahan-qr.'+mime.split('/')[1]+'"');res.send(data);
+}));
+app.get('/api/renewal-requests',requireAccount,requireRole('admin','staff'),asyncRoute(async(req,res)=>{const {rows}=await pool.query(`SELECT r.*,v.vehicle_number,v.owner_name,c.full_name AS customer_name,c.phone AS customer_phone,s.full_name AS staff_name FROM renewal_requests r JOIN vehicles v ON v.id=r.vehicle_id JOIN accounts c ON c.id=r.customer_id LEFT JOIN accounts s ON s.id=r.assigned_staff_id WHERE ($1='admin' OR r.assigned_staff_id=$2) ORDER BY CASE WHEN r.status IN ('new','assigned','in_progress') THEN 0 ELSE 1 END,r.created_at DESC LIMIT 300`,[req.account!.role,req.account!.id]);res.json({items:rows});}));
+app.post('/api/customer/renewal-requests',requireAccount,requireRole('customer'),asyncRoute(async(req,res)=>{
+  const vehicleId=String(req.body?.vehicle_id||''),document=String(req.body?.document_key||''),allowed=['Insurance','Fitness certificate','Road tax','PUC certificate','Permit','National permit','Transport certificate','LMV / MC / MG'];
+  if(!allowed.includes(document))return res.status(400).json({error:'Choose a valid document type.'});
+  if(!/^\d+$/.test(vehicleId))return res.status(400).json({error:'Choose a vehicle.'});
+  const vehicle=(await pool.query('SELECT id,assigned_staff_id FROM vehicles WHERE id=$1 AND customer_id=$2 AND deleted_at IS NULL',[vehicleId,req.account!.id])).rows[0];
+  if(!vehicle)return res.status(404).json({error:'Vehicle not found in your account.'});
+  // One open request per vehicle and document: asking again returns the request already in progress.
+  const {rows}=await pool.query(`INSERT INTO renewal_requests(vehicle_id,customer_id,document_key,assigned_staff_id,customer_note) VALUES($1,$2,$3,$4,$5)
+    ON CONFLICT (vehicle_id,document_key) WHERE status IN ('new','assigned','in_progress') DO NOTHING RETURNING id,status,assigned_staff_id,created_at`,[vehicle.id,req.account!.id,document,vehicle.assigned_staff_id,String(req.body?.customer_note||'').slice(0,1000)]);
+  if(rows[0])return res.status(201).json({item:rows[0],existing:false});
+  const open=(await pool.query(`SELECT id,status,assigned_staff_id,created_at FROM renewal_requests WHERE vehicle_id=$1 AND document_key=$2 AND status IN ('new','assigned','in_progress')`,[vehicle.id,document])).rows[0];
+  res.json({item:open,existing:true});
+}));
+app.get('/api/customer/renewal-requests',requireAccount,requireRole('customer'),asyncRoute(async(req,res)=>{
+  const {rows}=await pool.query(`SELECT r.id,r.vehicle_id,r.document_key,r.status,r.staff_note,r.created_at,r.updated_at,v.vehicle_number FROM renewal_requests r JOIN vehicles v ON v.id=r.vehicle_id WHERE r.customer_id=$1 ORDER BY r.created_at DESC LIMIT 100`,[req.account!.id]);
+  res.json({items:rows});
+}));
+app.patch('/api/renewal-requests/:id',requireAccount,requireRole('admin','staff'),asyncRoute(async(req,res)=>{const status=String(req.body?.status||'');if(!['new','assigned','in_progress','completed','declined'].includes(status))return res.status(400).json({error:'Choose a valid renewal-request status.'});const staffId=req.body?.assigned_staff_id?String(req.body.assigned_staff_id):null;if(req.account!.role==='admin'&&staffId){const valid=await pool.query("SELECT id FROM accounts WHERE id=$1 AND role='staff' AND status='active'",[staffId]);if(!valid.rows[0])return res.status(400).json({error:'Choose an active staff member.'});}if(req.account!.role==='staff'&&req.body?.assigned_staff_id)return res.status(403).json({error:'Only an administrator can assign a renewal request.'});const {rows}=await pool.query(`UPDATE renewal_requests r SET status=$1,assigned_staff_id=CASE WHEN $2='admin' AND $3::bigint IS NOT NULL THEN $3 ELSE r.assigned_staff_id END,staff_note=COALESCE($4,r.staff_note),updated_at=NOW() FROM vehicles v WHERE r.id=$5 AND v.id=r.vehicle_id AND ($2='admin' OR r.assigned_staff_id=$6) RETURNING r.id,r.status,r.assigned_staff_id,r.staff_note,r.customer_id,r.document_key,v.vehicle_number`,[status,req.account!.role,staffId,String(req.body?.staff_note||'').slice(0,1000)||null,req.params.id,req.account!.id]);if(!rows[0])return res.status(404).json({error:'Renewal request not found or not assigned to your account.'});if(['in_progress','completed','declined'].includes(status)&&rows[0].customer_id)void notifyCustomer(rows[0].customer_id,'Renewal update',`${rows[0].document_key} for ${rows[0].vehicle_number}: ${status==='in_progress'?'our team is working on it':status}.`,{type:'renewal'});const {customer_id:_c,document_key:_d,vehicle_number:_v,...item}=rows[0];res.json({item});}));
+app.get('/api/challans',requireAccount,requireRole('admin','staff','customer'),asyncRoute(async(req,res)=>{
+  const params:unknown[]=[];let where='v.deleted_at IS NULL';if(req.account!.role==='customer'){params.push(req.account!.id);where+=` AND v.customer_id=$${params.length}`;}if(req.account!.role==='staff'){params.push(req.account!.id);where+=` AND v.assigned_staff_id=$${params.length}`;}const {rows}=await pool.query(`SELECT c.*,v.vehicle_number,v.owner_name,a.full_name AS customer_name FROM challans c JOIN vehicles v ON v.id=c.vehicle_id LEFT JOIN accounts a ON a.id=v.customer_id WHERE ${where} AND c.data_source='perione' ORDER BY c.last_synced_at DESC NULLS LAST,c.created_at DESC LIMIT 300`,params);res.json({items:rows});
+}));
+/** Fetches a vehicle's e-Challans from PeriOne Vahan and stores them. Returns the HTTP status and body to send. */
+async function syncChallansFromPerione(vehicle:{id:string|number;vehicle_number:string}):Promise<{status:number;body:any}>{
+  const number=String(vehicle.vehicle_number).trim().toUpperCase();
+  const {rows:configs}=await pool.query("SELECT * FROM integration_configs WHERE service_key='vehicle_by_number' AND challan_enabled=true");const config=configs[0];if(!config)return {status:503,body:{error:'PeriOne e-Challan lookup is not configured. Ask an administrator to set it up in Integrations.'}};
+  let url:URL;try{url=new URL(config.challan_endpoint_path,config.base_url.endsWith('/')?config.base_url:`${config.base_url}/`);}catch{return {status:503,body:{error:'PeriOne e-Challan configuration is invalid.'}};}if(url.origin!==new URL(config.base_url).origin)return {status:503,body:{error:'e-Challan endpoint must use the configured PeriOne host.'}};
+  const headers:Record<string,string>={Accept:'application/json'};try{if(config.headers_ciphertext)Object.assign(headers,JSON.parse(decryptIntegrationSecret(config.headers_ciphertext)));}catch{return {status:503,body:{error:'Saved PeriOne credentials could not be read. Ask an administrator to re-save them.'}};}
+  const params={...(config.challan_request_params||{}),[config.challan_param_name||'vehicle_number']:number};if(config.challan_http_method==='GET'||config.challan_param_location==='query')for(const [k,v] of Object.entries(params))url.searchParams.set(k,typeof v==='string'?v:JSON.stringify(v));
+  let response:globalThis.Response;try{response=await fetch(url,{method:config.challan_http_method||'POST',headers:{...headers,...(config.challan_http_method==='POST'&&config.challan_param_location==='body'?{'Content-Type':'application/json'}:{})},signal:AbortSignal.timeout(15000),...(config.challan_http_method==='POST'&&config.challan_param_location==='body'?{body:JSON.stringify(params)}:{})});}catch{return {status:502,body:{error:'PeriOne e-Challan service could not be reached.'}};}if(!response.ok)return {status:502,body:{error:'PeriOne e-Challan service returned an error.'}};let result:any;try{result=await response.json();}catch{return {status:502,body:{error:'PeriOne returned an unreadable e-Challan response.'}};}
+  const path=(value:any,p:string)=>p.split('.').filter(Boolean).reduce((x,k)=>x==null?undefined:x[k],value);let root=config.challan_response_root?path(result,config.challan_response_root):result;const aliases=['challans','challan_details','challanDetails','data','result','results','records','response'];let records=Array.isArray(root)?root:aliases.map(k=>root?.[k]).find(Array.isArray);if(!records&&root&&typeof root==='object')records=[root];if(!records)records=[];
+  const map=config.challan_field_map||{},pick=(row:any,key:string,alts:string[])=>{const mapped=map[key]?path(row,String(map[key])):undefined;if(mapped!==undefined&&mapped!==null)return mapped;for(const a of alts){const v=path(row,a);if(v!==undefined&&v!==null)return v;}return '';},syncedAt=new Date();
+  const saved=[];for(const raw of records){const challanNumber=String(pick(raw,'challan_number',['challan_number','challanNo','challan_no','number','id'])||'').trim();const amount=Number(String(pick(raw,'amount',['amount','challan_amount','fine_amount'])||'0').replace(/[^0-9.-]/g,''));if(!challanNumber||!Number.isFinite(amount))continue;const rawStatus=String(pick(raw,'status',['status','payment_status','challan_status'])||'open').toLowerCase();const status=/paid|settled|closed/.test(rawStatus)?'paid':/disput|cancel/.test(rawStatus)?(rawStatus.includes('cancel')?'cancelled':'disputed'):'open';const issued=pick(raw,'issued_on',['issued_on','challan_date','date','created_at']),due=pick(raw,'due_on',['due_on','due_date','payment_due_date']);
+    const {rows}=await pool.query(`INSERT INTO challans(vehicle_id,challan_number,issuing_authority,offence,issued_on,due_on,amount,status,data_source,provider_data,last_synced_at) VALUES($1,$2,$3,$4,$5::date,$6::date,$7,$8,'perione',$9::jsonb,$10) ON CONFLICT(vehicle_id,challan_number) DO UPDATE SET issuing_authority=EXCLUDED.issuing_authority,offence=EXCLUDED.offence,issued_on=EXCLUDED.issued_on,due_on=EXCLUDED.due_on,amount=EXCLUDED.amount,status=EXCLUDED.status,data_source='perione',provider_data=EXCLUDED.provider_data,last_synced_at=EXCLUDED.last_synced_at,updated_at=NOW() RETURNING *`,[vehicle.id,challanNumber,String(pick(raw,'issuing_authority',['issuing_authority','authority','department'])||''),String(pick(raw,'offence',['offence','violation','challan_description','description'])||''),issued||null,due||null,amount,status,JSON.stringify(raw),syncedAt]);saved.push(rows[0]);}
+  return {status:200,body:{items:saved,vehicle_number:vehicle.vehicle_number,checked_at:syncedAt.toISOString(),provider_count:records.length}};
+}
+app.post('/api/integrations/perione/challans',requireAccount,requireRole('admin','staff'),asyncRoute(async(req,res)=>{
+  const number=String(req.body?.vehicle_number||'').trim().toUpperCase();if(!/^[A-Z0-9 -]{4,20}$/.test(number))return res.status(400).json({error:'Enter a valid vehicle registration number.'});
+  const {rows:vehicles}=await pool.query("SELECT id,vehicle_number FROM vehicles WHERE upper(vehicle_number)=upper($1) AND ($2='admin' OR assigned_staff_id=$3) ORDER BY created_at DESC LIMIT 1",[number,req.account!.role,req.account!.id]);const vehicle=vehicles[0];if(!vehicle)return res.status(404).json({error:'Vehicle not found or not assigned to this staff account.'});
+  const result=await syncChallansFromPerione(vehicle);res.status(result.status).json(result.body);
+}));
+// Customers check fines for vehicles in their own account. Each check is a paid PeriOne call, so it is rate-limited.
+const customerChallanChecks=new Map<string,{count:number;resetAt:number}>();
+app.post('/api/customer/challans/check',requireAccount,requireRole('customer'),asyncRoute(async(req,res)=>{
+  const number=String(req.body?.vehicle_number||'').trim().toUpperCase().replace(/\s+/g,'');if(!/^[A-Z0-9-]{4,20}$/.test(number))return res.status(400).json({error:'Enter a valid vehicle registration number.'});
+  const {rows:vehicles}=await pool.query("SELECT id,vehicle_number FROM vehicles WHERE upper(replace(vehicle_number,' ',''))=$1 AND customer_id=$2 AND deleted_at IS NULL ORDER BY created_at DESC LIMIT 1",[number,req.account!.id]);const vehicle=vehicles[0];
+  if(!vehicle)return res.status(404).json({error:'Add this vehicle to your account first. You can check fines for your own vehicles.'});
+  const key=String(req.account!.id),now=Date.now(),limit=customerChallanChecks.get(key);
+  if(limit&&limit.resetAt>now&&limit.count>=10)return res.status(429).json({error:'You have checked fines many times in the last hour. Try again later.'});
+  if(!limit||limit.resetAt<=now)customerChallanChecks.set(key,{count:1,resetAt:now+3600_000});else limit.count+=1;
+  const result=await syncChallansFromPerione(vehicle);
+  if(result.status===503)return res.status(503).json({error:'Fine checks are not available right now. Please try again later or contact JMR.'});
+  res.status(result.status).json(result.body);
+}));
+app.post('/api/challans',requireAccount,requireRole('admin','staff'),(_req,res)=>res.status(410).json({error:'Fine records must be retrieved from PeriOne Vahan using the vehicle registration number.'}));
+app.patch('/api/challans/:id/status',requireAccount,requireRole('admin','staff'),(_req,res)=>res.status(410).json({error:'Challan payment status is supplied by PeriOne Vahan and cannot be edited here.'}));
+// ------------------------------------------------------------------ Ads (promotions)
+// placement: banner (home slider), floating (closable card over the app), fullscreen (image or video over the app).
+const LIVE_AD = "status IN ('active','scheduled') AND (starts_at IS NULL OR starts_at<=NOW()) AND (ends_at IS NULL OR ends_at>NOW())";
+const adColumns = `p.id,p.title,p.target_url,p.starts_at,p.ends_at,p.status,p.created_at,p.updated_at,p.placement,p.media_type,p.image_mime AS media_mime,p.frequency,p.close_delay_seconds,
+  octet_length(p.image_data)::int AS media_bytes`;
+app.get('/api/promotions',requireAccount,requireRole('admin'),asyncRoute(async(_req,res)=>{
+  const {rows}=await pool.query(`SELECT ${adColumns},'/api/promotions/'||p.id||'/media?v='||extract(epoch FROM p.updated_at)::bigint AS media_url,
+    COALESCE(e.impressions,0)::int impressions,COALESCE(e.clicks,0)::int clicks,COALESCE(e.closes,0)::int closes
+    FROM promotions p LEFT JOIN LATERAL(SELECT COUNT(*) FILTER(WHERE event_type='impression') impressions,COUNT(*) FILTER(WHERE event_type='click') clicks,
+      COUNT(*) FILTER(WHERE event_type='close') closes FROM promotion_events WHERE promotion_id=p.id)e ON TRUE ORDER BY p.created_at DESC`);
+  res.json({items:rows});
+}));
+/** Reads the uploaded image or video from the request body and checks its real type and size for the placement. */
+function readAdMedia(body:any,placement:string):{error:string}|{data:Buffer;mime:string;mediaType:'image'|'video'}{
+  const data=decodeBase64(body?.media_data??body?.image_data);
+  if(!data)return {error:'Choose an image or video for the ad.'};
+  const detected=detectAdMime(data);
+  if(!detected)return {error:'Upload a PNG, JPEG or WebP image, or an MP4 or WebM video.'};
+  if(detected.mediaType==='video'&&placement!=='fullscreen')return {error:'Videos can only be used for full-screen ads. Use an image for banners and floating ads.'};
+  if(detected.mediaType==='image'&&data.length>MAX_AD_IMAGE_BYTES)return {error:'Ad images must be under 5 MB.'};
+  if(detected.mediaType==='video'&&data.length>MAX_AD_VIDEO_BYTES)return {error:'Ad videos must be under 25 MB. Shorten or compress the video.'};
+  return {data,...detected};
+}
+app.post('/api/promotions',requireAccount,requireRole('admin'),asyncRoute(async(req,res)=>{
+  const fields=readAdFields(req.body);if('error' in fields)return res.status(400).json({error:fields.error});
+  const media=readAdMedia(req.body,fields.placement);if('error' in media)return res.status(400).json({error:media.error});
+  const status=fields.starts_at&&new Date(fields.starts_at)>new Date()?'scheduled':'active';
+  const {rows}=await pool.query(`INSERT INTO promotions(title,image_data,image_mime,media_type,target_url,starts_at,ends_at,status,placement,frequency,close_delay_seconds,created_by)
+    VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING id,title,status,placement`,
+    [fields.title,media.data,media.mime,media.mediaType,fields.target_url,fields.starts_at,fields.ends_at,status,fields.placement,fields.frequency,fields.close_delay_seconds,req.account!.id]);
+  res.status(201).json({item:rows[0]});
+}));
+// Edit an ad's details; a new image/video is optional.
+app.patch('/api/promotions/:id',requireAccount,requireRole('admin'),asyncRoute(async(req,res)=>{
+  const fields=readAdFields(req.body);if('error' in fields)return res.status(400).json({error:fields.error});
+  const current=await pool.query('SELECT media_type FROM promotions WHERE id=$1',[req.params.id]);
+  if(!current.rows[0])return res.status(404).json({error:'Ad not found.'});
+  let media:{data:Buffer;mime:string;mediaType:'image'|'video'}|null=null;
+  if(req.body?.media_data){const read=readAdMedia(req.body,fields.placement);if('error' in read)return res.status(400).json({error:read.error});media=read;}
+  else if(current.rows[0].media_type==='video'&&fields.placement!=='fullscreen')return res.status(400).json({error:'This ad is a video. Videos can only be full-screen ads, so upload an image to move it.'});
+  const {rows}=await pool.query(`UPDATE promotions SET title=$1,target_url=$2,starts_at=$3,ends_at=$4,placement=$5,frequency=$6,close_delay_seconds=$7,
+      image_data=COALESCE($8,image_data),image_mime=COALESCE($9,image_mime),media_type=COALESCE($10,media_type),updated_at=NOW()
+    WHERE id=$11 RETURNING id,title,status,placement`,
+    [fields.title,fields.target_url,fields.starts_at,fields.ends_at,fields.placement,fields.frequency,fields.close_delay_seconds,media?.data??null,media?.mime??null,media?.mediaType??null,req.params.id]);
+  forgetMedia(`ad:${req.params.id}:`);
+  res.json({item:rows[0]});
+}));
+app.patch('/api/promotions/:id/status',requireAccount,requireRole('admin'),asyncRoute(async(req,res)=>{const status=String(req.body?.status||'');if(!['draft','scheduled','active','paused','ended'].includes(status))return res.status(400).json({error:'Choose a valid promotion status.'});const {rows}=await pool.query('UPDATE promotions SET status=$1,updated_at=NOW() WHERE id=$2 RETURNING id,status',[status,req.params.id]);if(!rows[0])return res.status(404).json({error:'Promotion not found.'});forgetMedia(`ad:${req.params.id}:`);res.json({item:rows[0]});}));
+app.delete('/api/promotions/:id',requireAccount,requireRole('admin'),asyncRoute(async(req,res)=>{
+  const {rowCount}=await pool.query('DELETE FROM promotions WHERE id=$1',[req.params.id]);
+  if(!rowCount)return res.status(404).json({error:'Ad not found.'});
+  forgetMedia(`ad:${req.params.id}:`);res.json({ok:true});
+}));
+// Admin preview of any ad's media, live or not.
+app.get('/api/promotions/:id/media',requireAccount,requireRole('admin'),asyncRoute(async(req,res)=>{
+  const {rows}=await pool.query('SELECT image_data,image_mime FROM promotions WHERE id=$1',[req.params.id]);
+  if(!rows[0])return res.sendStatus(404);
+  sendMedia(req,res,rows[0].image_data,rows[0].image_mime,'private,no-store');
+}));
+// Live ads for visitors and customers. ?placement=banner|floating|fullscreen (default banner, which is what older app builds expect).
+app.get('/api/public/promotions',asyncRoute(async(req,res)=>{
+  const placement=asPlacement(req.query.placement??'banner');
+  const {rows}=await pool.query(`SELECT id,title,target_url,placement,media_type,image_mime AS media_mime,frequency,close_delay_seconds,
+      '/api/public/promotions/'||id||'/image?v='||extract(epoch FROM updated_at)::bigint AS image_url,
+      '/api/public/promotions/'||id||'/image?v='||extract(epoch FROM updated_at)::bigint AS media_url
+    FROM promotions WHERE placement=$1 AND ${LIVE_AD} ORDER BY created_at DESC LIMIT $2`,[placement,placement==='banner'?10:1]);
+  res.json({items:rows});
+}));
+// Admin preview of an ad that is not live yet (paused, scheduled, draft): a signed link that works for 15 minutes.
+// Video players and images load it without the session cookie, so it also works across origins in development.
+const adPreviewSecret = randomBytes(32);
+const signAdPreview = (id: string, expires: number) => createHmac('sha256', adPreviewSecret).update(`${id}:${expires}`).digest('hex');
+function validAdPreview(id: string, token: unknown) {
+  const [exp, sig] = String(token ?? '').split('.');
+  const expires = Number(exp);
+  if (!Number.isInteger(expires) || expires < Date.now() / 1000 || !sig) return false;
+  return secretEqualHex(sig, signAdPreview(id, expires));
+}
+app.get('/api/promotions/:id/preview-url',requireAccount,requireRole('admin'),asyncRoute(async(req,res)=>{
+  const id=String(req.params.id);if(!/^\d+$/.test(id))return res.sendStatus(404);
+  const {rows}=await pool.query('SELECT extract(epoch FROM updated_at)::bigint AS v FROM promotions WHERE id=$1',[id]);
+  if(!rows[0])return res.status(404).json({error:'Ad not found.'});
+  const expires=Math.floor(Date.now()/1000)+15*60;
+  res.json({url:`/api/public/promotions/${id}/image?v=${rows[0].v}&preview=${expires}.${signAdPreview(id,expires)}`});
+}));
+app.get('/api/public/promotions/:id/image',asyncRoute(async(req,res)=>{
+  const id=String(req.params.id);if(!/^\d+$/.test(id))return res.sendStatus(404);
+  const preview=validAdPreview(id,req.query.preview);
+  const live=await pool.query(`SELECT extract(epoch FROM updated_at)::bigint AS v FROM promotions WHERE id=$1${preview?'':` AND ${LIVE_AD}`}`,[id]);
+  if(!live.rows[0])return res.sendStatus(404);
+  const item=await cachedMedia(`ad:${id}:${live.rows[0].v}`,async()=>{const {rows}=await pool.query('SELECT image_data,image_mime FROM promotions WHERE id=$1',[id]);return rows[0]?{data:rows[0].image_data as Buffer,mime:String(rows[0].image_mime)}:null;});
+  if(!item)return res.sendStatus(404);
+  sendMedia(req,res,item.data,item.mime,preview?'private,no-store':'public,max-age=300');
+}));
+app.post('/api/public/promotions/:id/event',asyncRoute(async(req,res)=>{const event=String(req.body?.event||''),token=String(req.body?.visitor_token||'').slice(0,100);if(!['impression','click','close'].includes(event)||!token)return res.status(400).json({error:'Invalid event.'});await pool.query("INSERT INTO promotion_events(promotion_id,event_type,visitor_token) SELECT id,$2,$3 FROM promotions WHERE id=$1 AND status='active' ON CONFLICT DO NOTHING",[req.params.id,event,token]);res.json({ok:true});}));
+
+// ------------------------------------------------------------------ App logo
+// Shown in the app header, sign-in screens and portals. Falls back to the document logo, then the built-in JMR logo.
+async function loadAppLogo():Promise<{data:Buffer;mime:string;version:string;source:'app'|'document'|'builtin'}|null>{
+  const {rows}=await pool.query("SELECT value,extract(epoch FROM updated_at)::bigint AS v FROM settings WHERE key='app_logo'");
+  if(rows[0]?.value?.data){const data=Buffer.from(String(rows[0].value.data),'base64'),d=detectAdMime(data);if(d&&d.mediaType==='image')return {data,mime:d.mime,version:`a${rows[0].v}`,source:'app'};}
+  const {logo,customLogo}=await loadBranding();
+  if(!logo)return null;
+  // A fingerprint of the image itself, so replacing the built-in logo file (or the document logo) changes the URL
+  // and browsers fetch the new one instead of a cached copy.
+  const version=`${customLogo?'d':'b'}${createHash('sha256').update(logo.data).digest('hex').slice(0,12)}`;
+  return {data:logo.data,mime:logo.mime,version,source:customLogo?'document':'builtin'};
+}
+app.get('/api/public/branding',asyncRoute(async(_req,res)=>{
+  const logo=await loadAppLogo();
+  res.json({logo_url:logo?`/api/public/app-logo?v=${logo.version}`:null,logo_source:logo?.source??null});
+}));
+app.get('/api/public/app-logo',asyncRoute(async(req,res)=>{
+  const logo=await loadAppLogo();if(!logo)return res.sendStatus(404);
+  // The URL carries the version, so a new upload is picked up straight away and old URLs can be cached.
+  sendMedia(req,res,logo.data,logo.mime,req.query.v?'public,max-age=86400':'no-cache');
+}));
+app.get('/api/settings/app-logo',requireAccount,requireRole('admin'),asyncRoute(async(_req,res)=>{
+  const logo=await loadAppLogo();
+  res.json({logo_url:logo?`/api/public/app-logo?v=${logo.version}`:null,source:logo?.source??null});
+}));
+app.patch('/api/settings/app-logo',requireAccount,requireRole('admin'),asyncRoute(async(req,res)=>{
+  if(req.body?.remove===true){await pool.query("DELETE FROM settings WHERE key='app_logo'");}
+  else{
+    const data=decodeBase64(req.body?.logo_data);const d=data?detectAdMime(data):null;
+    if(!data||!d||d.mediaType!=='image')return res.status(400).json({error:'Upload the logo as a PNG, JPEG or WebP image.'});
+    if(data.length>MAX_APP_LOGO_BYTES)return res.status(400).json({error:'The logo must be under 2 MB.'});
+    await pool.query(`INSERT INTO settings(key,value,updated_by) VALUES('app_logo',$1::jsonb,$2)
+      ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value,updated_by=EXCLUDED.updated_by,updated_at=NOW()`,[JSON.stringify({mime:d.mime,data:data.toString('base64')}),req.account!.id]);
+  }
+  const logo=await loadAppLogo();
+  res.json({logo_url:logo?`/api/public/app-logo?v=${logo.version}`:null,source:logo?.source??null});
+}));
+app.get('/api/settings/notifications',requireAccount,requireRole('admin'),asyncRoute(async(_req,res)=>{const {rows}=await pool.query('SELECT channel,enabled,provider,public_config,secrets_ciphertext,updated_at FROM notification_channels ORDER BY channel');res.json({items:rows.map(row=>{let s={};try{s=JSON.parse(decryptIntegrationSecret(row.secrets_ciphertext||''));}catch{}return {...row,secrets_ciphertext:undefined,secret_configured:Object.values(s).some(Boolean),secret_keys:Object.keys(s)};})});}));
+app.patch('/api/settings/notifications/:channel',requireAccount,requireRole('admin'),asyncRoute(async(req,res)=>{const channel=String(req.params.channel);if(!['sms','whatsapp','email'].includes(channel))return res.status(404).json({error:'Unknown channel.'});const {rows:found}=await pool.query('SELECT secrets_ciphertext FROM notification_channels WHERE channel=$1',[channel]);if(!found[0])return res.status(404).json({error:'Channel not found.'});let secrets:Record<string,string>={};try{secrets=found[0].secrets_ciphertext?JSON.parse(decryptIntegrationSecret(found[0].secrets_ciphertext)):{};}catch{return res.status(503).json({error:'Saved credentials cannot be read. Re-enter them.'});}if(req.body?.clear_secret===true)secrets={};if(String(req.body?.secret||''))secrets.password=String(req.body.secret);const provider=String(req.body?.provider||'');const config=req.body?.public_config||{};if(!config||typeof config!=='object'||Array.isArray(config))return res.status(400).json({error:'Channel settings must be a JSON object.'});const allowed=channel==='sms'?['bhashsms']:channel==='whatsapp'?['bhashsms','http_api','meta','meta_cloud']:['smtp'];if(!allowed.includes(provider))return res.status(400).json({error:'Choose a supported channel provider.'});if(req.body?.enabled&&channel==='email'&&(!config.host||!config.username||!config.from_email||!secrets.password))return res.status(400).json({error:'Complete SMTP host, username, from address, and password first.'});if(req.body?.enabled&&channel==='sms'&&(!config.endpoint||!config.username||!secrets.password||!config.sender_id))return res.status(400).json({error:'Complete BhashSMS endpoint, username, password, and approved sender ID first.'});if(req.body?.enabled&&channel==='whatsapp'&&provider==='http_api'&&(!config.endpoint||!secrets.password))return res.status(400).json({error:'Complete WhatsApp API endpoint and bearer token first.'});if(req.body?.enabled&&channel==='whatsapp'&&(provider==='meta'||provider==='meta_cloud')&&(!config.phone_number_id||!secrets.password))return res.status(400).json({error:'Complete Meta WhatsApp Phone Number ID and Access Token first.'});if(req.body?.enabled&&channel==='whatsapp'&&provider==='bhashsms'&&(!config.endpoint||!config.username||!config.sender_id||!secrets.password))return res.status(400).json({error:'Complete BhashSMS endpoint, username, password, and sender ID first.'});if(req.body?.enabled&&channel==='whatsapp'&&provider==='bhashsms'&&['template_expired','template_critical','template_urgent','template_warning'].some(key=>!String(config[key]||'').trim()))return res.status(400).json({error:'Enter all four approved BhashSMS expiry template IDs.'});const cipher=Object.keys(secrets).length?encryptIntegrationSecret(JSON.stringify(secrets)):'';const result=await pool.query('UPDATE notification_channels SET enabled=$1,provider=$2,public_config=$3::jsonb,secrets_ciphertext=$4,updated_by=$5,updated_at=NOW() WHERE channel=$6 RETURNING channel,enabled,provider,public_config,updated_at',( [req.body?.enabled===true,provider,JSON.stringify(config),cipher,req.account!.id,channel]));res.json({item:{...result.rows[0],secret_configured:Boolean(cipher)}});}));
+app.get('/api/settings/message-templates',requireAccount,requireRole('admin'),asyncRoute(async(_req,res)=>{const {rows}=await pool.query('SELECT id,template_key,channel,title,body,enabled,updated_at FROM message_templates ORDER BY channel,title');res.json({items:rows});}));
+app.patch('/api/settings/message-templates/:id',requireAccount,requireRole('admin'),asyncRoute(async(req,res)=>{const title=String(req.body?.title||'').trim(),body=String(req.body?.body||'').trim();if(title.length<2||body.length<5||body.length>4000)return res.status(400).json({error:'Template title and message are required.'});const {rows}=await pool.query('UPDATE message_templates SET title=$1,body=$2,enabled=$3,updated_by=$4,updated_at=NOW() WHERE id=$5 RETURNING *',[title,body,req.body?.enabled!==false,req.account!.id,req.params.id]);if(!rows[0])return res.status(404).json({error:'Template not found.'});res.json({item:rows[0]});}));
+export async function sendNotification(channel:string,destination:string,message:string,waTemplate?:string,waParams:string[]=[],subject?:string){
+  const {rows}=await pool.query('SELECT * FROM notification_channels WHERE channel=$1 AND enabled=true',[channel]);const config=rows[0];if(!config)throw Error(`${channel} is not configured or enabled.`);let providerReference='';let responseText='';
+  const secret=JSON.parse(decryptIntegrationSecret(config.secrets_ciphertext||''));const opts=config.public_config||{};
+  if(channel==='email'){const transporter=nodemailer.createTransport({host:opts.host,port:Number(opts.port||587),secure:opts.secure===true,auth:{user:opts.username,pass:secret.password},tls:{rejectUnauthorized:opts.reject_unauthorized!==false}});const info=await transporter.sendMail({from:opts.from_email,to:destination,subject:subject?`${opts.subject_prefix||'JMR Transport Services'}: ${subject}`:(opts.subject_prefix||'JMR Transport Services'),text:message});providerReference=String(info.messageId||'');responseText='Accepted by SMTP server';}
+  else if(channel==='sms'){const url=new URL(opts.endpoint||'https://bhashsms.com/api/sendmsg.php');url.searchParams.set('user',opts.username);url.searchParams.set('pass',secret.password);url.searchParams.set('sender',opts.sender_id);url.searchParams.set('phone',destination.replace(/^\+?91/,''));url.searchParams.set('text',message);url.searchParams.set('priority',opts.priority||'ndnd');url.searchParams.set('stype',opts.stype||'normal');const r=await fetch(url,{signal:AbortSignal.timeout(12000)});responseText=(await r.text()).slice(0,1000);if(!r.ok)throw Error(`SMS provider returned ${r.status}.`);providerReference=responseText;}
+  else if(config.provider==='bhashsms'){const url=new URL(opts.endpoint||'https://bhashsms.com/api/sendmsg.php');const phone=destination.replace(/[^0-9]/g,'').replace(/^91(?=\d{10}$)/,'');url.searchParams.set('user',opts.username);url.searchParams.set('pass',secret.password);url.searchParams.set('sender',opts.sender_id);url.searchParams.set('phone',phone);url.searchParams.set('text',waTemplate||opts.template_id||message);url.searchParams.set('priority','wa');url.searchParams.set('stype',opts.stype||'normal');if(waParams.length)url.searchParams.set('Params',waParams.join(','));const r=await fetch(url,{signal:AbortSignal.timeout(12000)});responseText=(await r.text()).slice(0,1000);if(!r.ok)throw Error(`BhashSMS WhatsApp returned ${r.status}.`);providerReference=responseText;}
+  else if(config.provider==='meta'||config.provider==='meta_cloud'){
+    const phone = destination.replace(/\D/g, '');
+    const phoneId = opts.phone_number_id || opts.phoneNumberId || '';
+    const token = secret.password || secret.token || '';
+    const metaUrl = `https://graph.facebook.com/v20.0/${phoneId}/messages`;
+    const payload = waTemplate ? {
+      messaging_product: 'whatsapp',
+      recipient_type: 'individual',
+      to: phone,
+      type: 'template',
+      template: {
+        name: waTemplate,
+        language: { code: opts.language_code || 'en' },
+        components: waParams.length ? [{
+          type: 'body',
+          parameters: waParams.map(p => ({ type: 'text', text: p }))
+        }] : undefined
+      }
+    } : {
+      messaging_product: 'whatsapp',
+      recipient_type: 'individual',
+      to: phone,
+      type: 'text',
+      text: { body: message }
+    };
+    const r = await fetch(metaUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
+      body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(12000)
+    });
+    responseText = (await r.text()).slice(0, 1000);
+    if (!r.ok) throw Error(`Meta Cloud API WhatsApp returned ${r.status}: ${responseText}`);
+    try { const parsed = JSON.parse(responseText); providerReference = parsed.messages?.[0]?.id || ''; } catch { providerReference = responseText; }
+  } else {const r=await fetch(opts.endpoint,{method:'POST',headers:{'Content-Type':'application/json','Authorization':`Bearer ${secret.password}`},body:JSON.stringify({phone:destination,message,template_id:opts.template_id||undefined}),signal:AbortSignal.timeout(12000)});responseText=(await r.text()).slice(0,1000);if(!r.ok)throw Error(`WhatsApp provider returned ${r.status}.`);providerReference=responseText;}
+  return {providerReference,responseText};
+}
+app.post('/api/notifications/send',requireAccount,requireRole('admin','staff'),asyncRoute(async(req,res)=>{const channel=String(req.body?.channel||''),destination=String(req.body?.destination||'').trim(),message=String(req.body?.message||'').trim();if(!['sms','whatsapp','email'].includes(channel)||!destination||message.length<1||message.length>4000)return res.status(400).json({error:'Choose a channel and enter a recipient and message.'});if(req.account!.role==='staff'){const allowed=await pool.query(`SELECT EXISTS(SELECT 1 FROM vehicles v LEFT JOIN accounts a ON a.id=v.customer_id WHERE v.assigned_staff_id=$1 AND (($2='email' AND a.email=$3) OR ($2<>'email' AND (v.owner_phone=$3 OR a.phone=$3)))) AS allowed`,[req.account!.id,channel,destination]);if(!allowed.rows[0].allowed)return res.status(403).json({error:'Staff can only message customers connected to their assigned vehicles.'});}const templateName=String(req.body?.template_name||'').trim(),templateParams=Array.isArray(req.body?.template_params)?req.body.template_params.map(String):String(req.body?.template_params||'').split(',').map(x=>x.trim()).filter(Boolean);if(channel==='whatsapp'&&templateName&&!/^[A-Za-z0-9_-]{2,100}$/.test(templateName))return res.status(400).json({error:'Enter a valid approved WhatsApp template ID.'});let result;try{result=await sendNotification(channel,destination,message,templateName||undefined,templateParams);const {rows}=await pool.query("INSERT INTO message_logs(channel,destination,message,status,provider_reference,provider_response,sent_at,sent_by) VALUES($1,$2,$3,'sent',$4,$5,NOW(),$6) RETURNING id,status",[channel,destination,message,result.providerReference,result.responseText,req.account!.id]);res.status(201).json({message:rows[0]});}catch(error){await pool.query("INSERT INTO message_logs(channel,destination,message,status,provider_response,sent_by) VALUES($1,$2,$3,'failed',$4,$5)",[channel,destination,message,String(error).slice(0,1000),req.account!.id]);return res.status(502).json({error:error instanceof Error?error.message:'Message delivery failed.'});}}));
+app.post('/api/notifications/broadcast',requireAccount,requireRole('admin'),asyncRoute(async(req,res)=>{const channel=String(req.body?.channel||''),message=String(req.body?.message||'').trim();if(!['sms','whatsapp','email'].includes(channel)||message.length<1||message.length>4000)return res.status(400).json({error:'Choose a channel and enter a message.'});const templateName=String(req.body?.template_name||'').trim(),templateParams=Array.isArray(req.body?.template_params)?req.body.template_params.map(String):String(req.body?.template_params||'').split(',').map(x=>x.trim()).filter(Boolean);const waConfig=channel==='whatsapp'?(await pool.query('SELECT provider FROM notification_channels WHERE channel=$1',['whatsapp'])).rows[0]:null;if(channel==='whatsapp'&&waConfig?.provider==='bhashsms'&&!/^[A-Za-z0-9_-]{2,100}$/.test(templateName))return res.status(400).json({error:'Add an approved BhashSMS template ID for this WhatsApp broadcast.'});const field=channel==='email'?'email':'phone';const {rows}=await pool.query(`SELECT id,full_name,${field} AS destination FROM accounts WHERE role='customer' AND status='active' AND ${field} IS NOT NULL AND ${field}<>'' ${channel==='whatsapp'?"AND whatsapp_opt_in=true":''} ORDER BY created_at LIMIT 500`);let sent=0,failed=0;for(const recipient of rows){const text=message.replaceAll('{{customer_name}}',recipient.full_name);try{const provider=await sendNotification(channel,recipient.destination,text,templateName||undefined,templateParams);await pool.query("INSERT INTO message_logs(channel,destination,message,status,provider_reference,provider_response,sent_at) VALUES($1,$2,$3,'sent',$4,$5,NOW())",[channel,recipient.destination,text,provider.providerReference,provider.responseText]);sent++;}catch(error){await pool.query("INSERT INTO message_logs(channel,destination,message,status,provider_response) VALUES($1,$2,$3,'failed',$4)",[channel,recipient.destination,text,String(error).slice(0,1000)]);failed++;}}res.json({total:rows.length,sent,failed});}));
+// Alert Engine Settings & Dispatches
+/** Alert engine settings plus the related on/off switches shown on the same admin screen. */
+async function alertSettingsResponse() {
+  const settings = await getAlertSettings();
+  const { rows } = await pool.query("SELECT key, value FROM settings WHERE key IN ('auto_approve_matching_vahan','two_factor_admin_staff','otp_whatsapp_template')");
+  const v = Object.fromEntries(rows.map(r => [r.key, r.value]));
+  return {
+    ...settings,
+    auto_approve_matching_vahan: v.auto_approve_matching_vahan === true || v.auto_approve_matching_vahan === 'true',
+    two_factor_admin_staff: v.two_factor_admin_staff === true || v.two_factor_admin_staff === 'true',
+    otp_whatsapp_template: typeof v.otp_whatsapp_template === 'string' ? v.otp_whatsapp_template : '',
+    event_alert_channels: await eventAlertChannels(),
+  };
+}
+// The customer app schedules expiry reminders on the phone from the same days and time as the server's alerts.
+app.get('/api/reminder-schedule', requireAccount, asyncRoute(async (_req, res) => {
+  const { thresholds, sendTime } = await getAlertSettings();
+  res.json({ days: [...new Set(thresholds)].filter(d => d >= 0 && d <= 365).sort((a, b) => b - a), send_time: sendTime });
+}));
+app.get('/api/settings/alerts', requireAccount, requireRole('admin'), asyncRoute(async (_req, res) => {
+  res.json(await alertSettingsResponse());
+}));
+
+app.patch('/api/settings/alerts', requireAccount, requireRole('admin'), asyncRoute(async (req, res) => {
+  const { thresholds, channels, template_map, send_time, retention_days, auto_approve_matching_vahan, two_factor_admin_staff, otp_whatsapp_template, event_alert_channels } = req.body || {};
+  if (Array.isArray(event_alert_channels)) {
+    const valid = [...new Set(event_alert_channels.map(String).filter(c => (EVENT_ALERT_CHANNELS as readonly string[]).includes(c)))];
+    await pool.query("INSERT INTO settings(key, value, updated_by) VALUES('event_alert_channels', $1::jsonb, $2) ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value, updated_by=EXCLUDED.updated_by, updated_at=NOW()", [JSON.stringify(valid), req.account!.id]);
+  }
+  if (Array.isArray(thresholds)) {
+    const validThresholds = [...new Set(thresholds.map(Number).filter(n => Number.isInteger(n) && n >= 0 && n <= 365))].sort((a, b) => b - a);
+    if (!validThresholds.length) return res.status(400).json({ error: 'Keep at least one reminder day (0–365).' });
+    await pool.query("INSERT INTO settings(key, value, updated_by) VALUES('alert_thresholds', $1::jsonb, $2) ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value, updated_by=EXCLUDED.updated_by, updated_at=NOW()", [JSON.stringify(validThresholds), req.account!.id]);
+  }
+  if (Array.isArray(channels)) {
+    const validChannels = channels.filter(c => ['whatsapp', 'sms', 'email'].includes(c));
+    await pool.query("INSERT INTO settings(key, value, updated_by) VALUES('alert_channels', $1::jsonb, $2) ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value, updated_by=EXCLUDED.updated_by, updated_at=NOW()", [JSON.stringify(validChannels), req.account!.id]);
+  }
+  if (template_map && typeof template_map === 'object') {
+    const clean = Object.fromEntries(['expired', 'critical', 'urgent', 'warning', 'test']
+      .filter(k => typeof template_map[k] === 'string' && /^[A-Za-z0-9_.-]{1,100}$/.test(template_map[k].trim()))
+      .map(k => [k, template_map[k].trim()]));
+    await pool.query("INSERT INTO settings(key, value, updated_by) VALUES('alert_templates', $1::jsonb, $2) ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value, updated_by=EXCLUDED.updated_by, updated_at=NOW()", [JSON.stringify(clean), req.account!.id]);
+  }
+  if (two_factor_admin_staff !== undefined) {
+    await pool.query("INSERT INTO settings(key, value, updated_by) VALUES('two_factor_admin_staff', $1::jsonb, $2) ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value, updated_by=EXCLUDED.updated_by, updated_at=NOW()", [JSON.stringify(Boolean(two_factor_admin_staff)), req.account!.id]);
+  }
+  if (typeof otp_whatsapp_template === 'string') {
+    const name = otp_whatsapp_template.trim();
+    if (name && !/^[A-Za-z0-9_.-]{1,100}$/.test(name)) return res.status(400).json({ error: 'Template names use letters, numbers, dots, dashes and underscores.' });
+    await pool.query("INSERT INTO settings(key, value, updated_by) VALUES('otp_whatsapp_template', $1::jsonb, $2) ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value, updated_by=EXCLUDED.updated_by, updated_at=NOW()", [JSON.stringify(name), req.account!.id]);
+  }
+  if (typeof send_time === 'string' && /^\d{2}:\d{2}$/.test(send_time)) {
+    await pool.query("INSERT INTO settings(key, value, updated_by) VALUES('alert_send_time', $1::jsonb, $2) ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value, updated_by=EXCLUDED.updated_by, updated_at=NOW()", [JSON.stringify(send_time), req.account!.id]);
+  }
+  if (retention_days && Number.isInteger(Number(retention_days)) && Number(retention_days) >= 7 && Number(retention_days) <= 3650) {
+    await pool.query("INSERT INTO settings(key, value, updated_by) VALUES('logs_retention_days', $1::jsonb, $2) ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value, updated_by=EXCLUDED.updated_by, updated_at=NOW()", [JSON.stringify(Number(retention_days)), req.account!.id]);
+  }
+  if (auto_approve_matching_vahan !== undefined) {
+    await pool.query("INSERT INTO settings(key, value, updated_by) VALUES('auto_approve_matching_vahan', $1::jsonb, $2) ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value, updated_by=EXCLUDED.updated_by, updated_at=NOW()", [JSON.stringify(Boolean(auto_approve_matching_vahan)), req.account!.id]);
+  }
+  await logActivity(req, req.account!.id, 'alert_settings_updated', 'Updated alert engine thresholds and settings');
+  res.json(await alertSettingsResponse());
+}));
+
+app.post('/api/alerts/preview', requireAccount, requireRole('admin'), asyncRoute(async (_req, res) => {
+  const pending = await collectPendingAlerts();
+  res.json({
+    total_individual: pending.individualAlerts.length,
+    total_fleet_grouped: pending.fleetTaxAlerts.length,
+    individual_alerts: pending.individualAlerts,
+    fleet_tax_alerts: pending.fleetTaxAlerts,
+    thresholds: pending.thresholds,
+    channels: pending.channels,
+  });
+}));
+
+app.post('/api/alerts/dispatch', requireAccount, requireRole('admin'), asyncRoute(async (req, res) => {
+  // Same lock as the daily scheduler, so a manual run and the scheduled run never send twice.
+  const client = await pool.connect();
+  let stats;
+  try {
+    if (!(await client.query('SELECT pg_try_advisory_lock(7310421) AS ok')).rows[0]?.ok) {
+      return res.status(409).json({ error: 'Alerts are already being sent. Try again in a few minutes.' });
+    }
+    try { stats = await dispatchAlerts(); } finally { await client.query('SELECT pg_advisory_unlock(7310421)'); }
+  } finally {
+    client.release();
+  }
+  await logActivity(req, req.account!.id, 'alerts_dispatched', `Dispatched ${stats.sentReminders} alerts (${stats.fleetGroupedAlerts} fleet grouped)`);
+  res.json({ ok: true, stats });
+}));
+
+app.post('/api/alerts/bulk-send', requireAccount, requireRole('admin', 'staff'), asyncRoute(async (req, res) => {
+  const { channel = 'whatsapp', template_name, custom_message, target = 'expiring', vehicle_ids = [] } = req.body || {};
+  let vehiclesToMessage: any[] = [];
+
+  if (target === 'selected' && Array.isArray(vehicle_ids) && vehicle_ids.length > 0) {
+    const { rows } = await pool.query(
+      `SELECT v.id, v.vehicle_number, v.owner_name, COALESCE(NULLIF(v.owner_phone, ''), a.phone) AS owner_phone, v.alternate_phone, v.assigned_staff_id, a.whatsapp_opt_in
+       FROM vehicles v LEFT JOIN accounts a ON a.id = v.customer_id
+       WHERE v.id = ANY($1::bigint[]) AND ($2 = 'admin' OR v.assigned_staff_id = $3) AND v.deleted_at IS NULL`,
+      [vehicle_ids, req.account!.role, req.account!.id]
+    );
+    vehiclesToMessage = rows;
+  } else if (target === 'expiring') {
+    const { rows } = await pool.query(
+      `SELECT v.id, v.vehicle_number, v.owner_name, COALESCE(NULLIF(v.owner_phone, ''), a.phone) AS owner_phone, v.alternate_phone, v.assigned_staff_id, a.whatsapp_opt_in
+       FROM vehicles v LEFT JOIN accounts a ON a.id = v.customer_id
+       WHERE v.approval_status = 'approved' AND v.deleted_at IS NULL AND ($1 = 'admin' OR v.assigned_staff_id = $2)
+         AND ((v.insurance_valid_until BETWEEN CURRENT_DATE AND CURRENT_DATE + 30) OR
+              (v.fitness_valid_until BETWEEN CURRENT_DATE AND CURRENT_DATE + 30) OR
+              (v.tax_valid_until BETWEEN CURRENT_DATE AND CURRENT_DATE + 30) OR
+              (v.pucc_valid_until BETWEEN CURRENT_DATE AND CURRENT_DATE + 30))`,
+      [req.account!.role, req.account!.id]
+    );
+    vehiclesToMessage = rows;
+  } else if (target === 'expired') {
+    const { rows } = await pool.query(
+      `SELECT v.id, v.vehicle_number, v.owner_name, COALESCE(NULLIF(v.owner_phone, ''), a.phone) AS owner_phone, v.alternate_phone, v.assigned_staff_id, a.whatsapp_opt_in
+       FROM vehicles v LEFT JOIN accounts a ON a.id = v.customer_id
+       WHERE v.approval_status = 'approved' AND v.deleted_at IS NULL AND ($1 = 'admin' OR v.assigned_staff_id = $2)
+         AND (v.insurance_valid_until < CURRENT_DATE OR v.fitness_valid_until < CURRENT_DATE OR v.tax_valid_until < CURRENT_DATE)`,
+      [req.account!.role, req.account!.id]
+    );
+    vehiclesToMessage = rows;
+  } else if (target === 'all' && req.account!.role === 'admin') {
+    const { rows } = await pool.query(
+      `SELECT v.id, v.vehicle_number, v.owner_name, COALESCE(NULLIF(v.owner_phone, ''), a.phone) AS owner_phone, v.alternate_phone, v.assigned_staff_id, a.whatsapp_opt_in
+       FROM vehicles v LEFT JOIN accounts a ON a.id = v.customer_id
+       WHERE v.approval_status = 'approved' AND v.deleted_at IS NULL LIMIT 500`
+    );
+    vehiclesToMessage = rows;
+  }
+
+  let sentCount = 0;
+  let failedCount = 0;
+  const results: any[] = [];
+
+  for (const v of vehiclesToMessage) {
+    const destination = v.owner_phone;
+    // Report skipped vehicles instead of dropping them silently.
+    if (!destination) { results.push({ vehicle_number: v.vehicle_number, destination: '', status: 'skipped', error: 'No mobile number on the vehicle or customer account.' }); continue; }
+    if (channel === 'whatsapp' && v.whatsapp_opt_in === false) { results.push({ vehicle_number: v.vehicle_number, destination, status: 'skipped', error: 'Owner turned off WhatsApp reminders.' }); continue; }
+    const msg = (custom_message || 'Vehicle compliance reminder from Lalitha JMR Transport Services.')
+      .replaceAll('{{vehicle_number}}', v.vehicle_number)
+      .replaceAll('{{owner_name}}', v.owner_name || 'Customer');
+
+    try {
+      const res = await sendNotification(channel, destination, msg, template_name || 'veh_notif2109', [v.vehicle_number, 'Renewal Notice']);
+      sentCount++;
+      await pool.query(
+        "INSERT INTO message_logs (channel, destination, message, status, provider_reference, provider_response, sent_at, sent_by) VALUES ($1, $2, $3, 'sent', $4, $5, NOW(), $6)",
+        [channel, destination, msg, res.providerReference, res.responseText, req.account!.id]
+      );
+      await pool.query("UPDATE vehicles SET last_alert_at = NOW() WHERE id = $1", [v.id]);
+      results.push({ vehicle_number: v.vehicle_number, destination, status: 'sent' });
+    } catch (err: any) {
+      failedCount++;
+      results.push({ vehicle_number: v.vehicle_number, destination, status: 'failed', error: err.message });
+      await pool.query(
+        "INSERT INTO message_logs (channel, destination, message, status, provider_response, sent_by) VALUES ($1, $2, $3, 'failed', $4, $5)",
+        [channel, destination, msg, String(err?.message || err).slice(0, 1000), req.account!.id]);
+    }
+  }
+
+  await logActivity(req, req.account!.id, 'bulk_alerts_sent', `Bulk sent ${sentCount} messages via ${channel}`);
+  res.json({ total: vehiclesToMessage.length, sent: sentCount, failed: failedCount, results });
+}));
+
+// Reports Endpoints (all panels)
+app.get('/api/reports/data', requireAccount, requireRole('admin', 'staff'), asyncRoute(async (req, res) => {
+  const type = (String(req.query.type || 'expiring')) as ReportType;
+  const filter = {
+    staffId: req.query.staff_id ? String(req.query.staff_id) : undefined,
+    fromDate: req.query.from ? String(req.query.from) : undefined,
+    toDate: req.query.to ? String(req.query.to) : undefined,
+  };
+  const data = await fetchReportData(type, filter, req.account!.role as 'staff' | 'admin', req.account!.id);
+  res.json(data);
+}));
+
+app.get('/api/reports/download', requireAccount, requireRole('admin', 'staff'), asyncRoute(async (req, res) => {
+  const type = (String(req.query.type || 'expiring')) as ReportType;
+  const format = String(req.query.format || 'pdf').toLowerCase();
+  const filter = {
+    staffId: req.query.staff_id ? String(req.query.staff_id) : undefined,
+    fromDate: req.query.from ? String(req.query.from) : undefined,
+    toDate: req.query.to ? String(req.query.to) : undefined,
+  };
+
+  const data = await fetchReportData(type, filter, req.account!.role as 'staff' | 'admin', req.account!.id);
+  const fileDate = new Date().toISOString().slice(0, 10);
+
+  if (format === 'csv') {
+    const csvContent = generateReportCsv(type, data);
+    res.setHeader('Content-Type', 'text/csv');
+    res.setHeader('Content-Disposition', `attachment; filename="Report_${type}_${fileDate}.csv"`);
+    return res.send(csvContent);
+  }
+
+  const pdfBuffer = await generateReportPdf(type, data);
+  res.setHeader('Content-Type', 'application/pdf');
+  res.setHeader('Content-Disposition', `attachment; filename="Report_${type}_${fileDate}.pdf"`);
+  res.send(pdfBuffer);
+}));
+
+// PeriOne Multi-API Settings & Lookup Endpoints
+app.get('/api/settings/integrations/perione/apis', requireAccount, requireRole('admin'), asyncRoute(async (_req, res) => {
+  const { rows } = await pool.query('SELECT * FROM perione_api_configs ORDER BY display_name ASC');
+  res.json({ items: rows });
+}));
+
+app.patch('/api/settings/integrations/perione/apis/:apiKey', requireAccount, requireRole('admin'), asyncRoute(async (req, res) => {
+  const apiKey = req.params.apiKey;
+  const b = req.body || {};
+  // Validate before saving: paths stay relative to the PeriOne host, maps hold text paths only.
+  const isMap = (x: unknown) => x === undefined || (typeof x === 'object' && x !== null && !Array.isArray(x));
+  if (b.endpoint_path !== undefined && (typeof b.endpoint_path !== 'string' || /^[a-z][a-z0-9+.-]*:|^\/\//i.test(b.endpoint_path.trim()) || b.endpoint_path.length > 200))
+    return res.status(400).json({ error: 'Enter a path relative to the PeriOne base URL, for example vahan/echallan.' });
+  if (b.http_method !== undefined && !['GET', 'POST'].includes(b.http_method)) return res.status(400).json({ error: 'Method must be GET or POST.' });
+  if (b.param_location !== undefined && !['query', 'body'].includes(b.param_location)) return res.status(400).json({ error: 'Parameter location must be query or body.' });
+  if (!isMap(b.field_map) || !isMap(b.request_params)) return res.status(400).json({ error: 'Field map and extra parameters must be JSON objects.' });
+  if (b.field_map && Object.values(b.field_map).some(v => typeof v !== 'string')) return res.status(400).json({ error: 'Each field map value must be a JSON path in quotes.' });
+  if (b.daily_limit !== undefined && !(Number.isInteger(b.daily_limit) && b.daily_limit >= 0 && b.daily_limit <= 1000000)) return res.status(400).json({ error: 'Daily limit must be a whole number (0 means no limit).' });
+  if (b.timeout_ms !== undefined && !(Number.isInteger(b.timeout_ms) && b.timeout_ms >= 1000 && b.timeout_ms <= 60000)) return res.status(400).json({ error: 'Timeout must be between 1000 and 60000 ms.' });
+  if (b.cost_per_call !== undefined && !(typeof b.cost_per_call === 'number' && b.cost_per_call >= 0)) return res.status(400).json({ error: 'Cost per call must be zero or more.' });
+  const { rows } = await pool.query(
+    `UPDATE perione_api_configs SET
+       enabled = COALESCE($1, enabled),
+       endpoint_path = COALESCE($2, endpoint_path),
+       http_method = COALESCE($3, http_method),
+       param_name = COALESCE($4, param_name),
+       param_location = COALESCE($5, param_location),
+       request_params = COALESCE($6::jsonb, request_params),
+       response_root = COALESCE($7, response_root),
+       field_map = COALESCE($8::jsonb, field_map),
+       daily_limit = COALESCE($9, daily_limit),
+       cost_per_call = COALESCE($10, cost_per_call),
+       timeout_ms = COALESCE($11, timeout_ms),
+       updated_at = NOW()
+     WHERE api_key = $12
+     RETURNING *`,
+    [
+      b.enabled,
+      b.endpoint_path,
+      b.http_method,
+      b.param_name,
+      b.param_location,
+      b.request_params ? JSON.stringify(b.request_params) : null,
+      b.response_root,
+      b.field_map ? JSON.stringify(b.field_map) : null,
+      b.daily_limit,
+      b.cost_per_call,
+      b.timeout_ms,
+      apiKey
+    ]
+  );
+  if (!rows[0]) return res.status(404).json({ error: 'PeriOne API config not found.' });
+  await logActivity(req, req.account!.id, 'perione_api_updated', `Updated configuration for PeriOne API [${apiKey}]`);
+  res.json({ item: rows[0] });
+}));
+
+app.post('/api/settings/integrations/perione/test', requireAccount, requireRole('admin'), asyncRoute(async (req, res) => {
+  const apiKey = String(req.body?.api_key || 'vehicledetailsbynumber');
+  const sampleValue = String(req.body?.sample_value || '').trim();
+  if (!sampleValue) return res.status(400).json({ error: 'Enter a sample input value to test.' });
+  try {
+    const result = await callPeriOneApi(apiKey, sampleValue);
+    res.json(result);
+  } catch (err: any) {
+    res.status(502).json({ error: err.message || 'PeriOne test call failed.' });
+  }
+}));
+
+app.post('/api/integrations/perione/lookup', asyncRoute(async (req, res) => {
+  const vehicleNumber = String(req.body?.vehicle_number || '').trim().toUpperCase();
+  const chassisNumber = String(req.body?.chassis_number || '').trim().toUpperCase();
+  if (!vehicleNumber && !chassisNumber) {
+    return res.status(400).json({ error: 'Provide a vehicle registration number or chassis number.' });
+  }
+  const apiKey = chassisNumber ? 'vehicledetailsbychasisnumber' : 'vehicledetailsbynumber';
+  const paramVal = chassisNumber || vehicleNumber;
+  try {
+    const result = await callPeriOneApi(apiKey, paramVal);
+    res.json({ vehicle: result.mapped, raw: result.raw, source: 'perione' });
+  } catch (err: any) {
+    res.status(502).json({ error: err.message || 'PeriOne vehicle lookup failed.' });
+  }
+}));
+
+app.post('/api/integrations/perione/dl', requireAccount, asyncRoute(async (req, res) => {
+  const dlNo = String(req.body?.dl_number || '').trim().toUpperCase();
+  if (!dlNo) return res.status(400).json({ error: 'Enter a driving licence number.' });
+  try {
+    const result = await callPeriOneApi('vahan_dl', dlNo);
+    res.json({ licence: result.mapped, raw: result.raw, source: 'perione' });
+  } catch (err: any) {
+    res.status(502).json({ error: err.message || 'PeriOne DL lookup failed.' });
+  }
+}));
+
+// Notification channels test triggers
+app.post('/api/settings/notifications/email/test', requireAccount, requireRole('admin'), asyncRoute(async (req, res) => {
+  const destination = String(req.body?.destination || req.account!.email).trim().toLowerCase();
+  try {
+    const result = await sendNotification('email', destination, 'This is a test email from Lalitha JMR Transport Services.');
+    res.json({ ok: true, providerReference: result.providerReference, message: 'Test email delivered successfully.' });
+  } catch (err: any) {
+    res.status(502).json({ error: err.message || 'Test email failed.' });
+  }
+}));
+
+app.post('/api/settings/notifications/whatsapp/test', requireAccount, requireRole('admin'), asyncRoute(async (req, res) => {
+  const destination = String(req.body?.destination || '').trim();
+  if (!destination) return res.status(400).json({ error: 'Enter a destination WhatsApp phone number.' });
+  try {
+    const { templateMap } = await getAlertSettings();
+    const result = await sendNotification('whatsapp', destination, 'Test notification from JMR Transport Services.', templateMap.test || 'veh_notif2109', ['Test Vehicle', 'Active']);
+    res.json({ ok: true, providerReference: result.providerReference, message: 'Test WhatsApp notification delivered successfully.' });
+  } catch (err: any) {
+    res.status(502).json({ error: err.message || 'Test WhatsApp message failed.' });
+  }
+}));
+
+// Dedicated BhashSMS Configuration Endpoints
+app.get('/api/settings/bhashsms', requireAccount, requireRole('admin'), asyncRoute(async (_req, res) => {
+  const { rows } = await pool.query(
+    "SELECT channel, enabled, provider, public_config, secrets_ciphertext FROM notification_channels WHERE channel IN ('sms', 'whatsapp')"
+  );
+  const smsRow = rows.find(r => r.channel === 'sms');
+  const waRow = rows.find(r => r.channel === 'whatsapp');
+
+  let secretObj: Record<string, string> = {};
+  if (smsRow?.secrets_ciphertext) {
+    try { secretObj = JSON.parse(decryptIntegrationSecret(smsRow.secrets_ciphertext)); } catch {}
+  } else if (waRow?.secrets_ciphertext) {
+    try { secretObj = JSON.parse(decryptIntegrationSecret(waRow.secrets_ciphertext)); } catch {}
+  }
+
+  const smsCfg = smsRow?.public_config || {};
+  const waCfg = waRow?.public_config || {};
+
+  res.json({
+    endpoint: smsCfg.endpoint || waCfg.endpoint || 'https://bhashsms.com/api/sendmsg.php',
+    username: smsCfg.username || waCfg.username || '',
+    sender_id: smsCfg.sender_id || waCfg.sender_id || 'JMRTRP',
+    entity_id: smsCfg.entity_id || waCfg.entity_id || '',
+    sms_priority: smsCfg.priority || 'ndnd',
+    whatsapp_priority: waCfg.priority || 'wa',
+    stype: smsCfg.stype || 'normal',
+    template_otp: smsCfg.template_otp || waCfg.template_otp || 'veh_notif2109',
+    template_expired: waCfg.template_expired || 'veh_docs2109',
+    template_critical: waCfg.template_critical || 'veh_docexp219',
+    template_urgent: waCfg.template_urgent || 'veh_doc7re219',
+    template_warning: waCfg.template_warning || 'veh_doc15re219',
+    enabled_sms: smsRow?.enabled === true,
+    enabled_whatsapp: waRow?.enabled === true && waRow?.provider === 'bhashsms',
+    secret_configured: Boolean(secretObj.password),
+  });
+}));
+
+app.patch('/api/settings/bhashsms', requireAccount, requireRole('admin'), asyncRoute(async (req, res) => {
+  const {
+    endpoint = 'https://bhashsms.com/api/sendmsg.php',
+    username = '',
+    sender_id = 'JMRTRP',
+    entity_id = '',
+    password,
+    sms_priority = 'ndnd',
+    whatsapp_priority = 'wa',
+    stype = 'normal',
+    template_otp = 'veh_notif2109',
+    template_expired = 'veh_docs2109',
+    template_critical = 'veh_docexp219',
+    template_urgent = 'veh_doc7re219',
+    template_warning = 'veh_doc15re219',
+    enabled_sms = false,
+    enabled_whatsapp = false,
+  } = req.body || {};
+
+  let currentPassword = password;
+  if (!currentPassword) {
+    const { rows } = await pool.query("SELECT secrets_ciphertext FROM notification_channels WHERE channel='sms'");
+    if (rows[0]?.secrets_ciphertext) {
+      try { currentPassword = JSON.parse(decryptIntegrationSecret(rows[0].secrets_ciphertext)).password; } catch {}
+    }
+  }
+
+  const cipher = currentPassword ? encryptIntegrationSecret(JSON.stringify({ password: currentPassword })) : '';
+
+  const smsConfig = {
+    endpoint,
+    username,
+    sender_id,
+    entity_id,
+    priority: sms_priority,
+    stype,
+    template_otp,
+  };
+
+  const waConfig = {
+    endpoint,
+    username,
+    sender_id,
+    entity_id,
+    priority: whatsapp_priority,
+    stype,
+    template_expired,
+    template_critical,
+    template_urgent,
+    template_warning,
+    template_otp,
+  };
+
+  await pool.query(
+    `UPDATE notification_channels
+     SET enabled = $1, provider = 'bhashsms', public_config = $2::jsonb, secrets_ciphertext = COALESCE(NULLIF($3, ''), secrets_ciphertext), updated_by = $4, updated_at = NOW()
+     WHERE channel = 'sms'`,
+    [enabled_sms === true, JSON.stringify(smsConfig), cipher, req.account!.id]
+  );
+
+  await pool.query(
+    `UPDATE notification_channels
+     SET enabled = $1, provider = 'bhashsms', public_config = $2::jsonb, secrets_ciphertext = COALESCE(NULLIF($3, ''), secrets_ciphertext), updated_by = $4, updated_at = NOW()
+     WHERE channel = 'whatsapp'`,
+    [enabled_whatsapp === true, JSON.stringify(waConfig), cipher, req.account!.id]
+  );
+
+  await logActivity(req, req.account!.id, 'settings_bhashsms_updated', 'Updated BhashSMS gateway configuration');
+  res.json({ ok: true, message: 'BhashSMS configuration saved.' });
+}));
+
+app.post('/api/settings/bhashsms/test', requireAccount, requireRole('admin'), asyncRoute(async (req, res) => {
+  const phone = String(req.body?.phone || '').trim();
+  const channel = req.body?.channel === 'whatsapp' ? 'whatsapp' : 'sms';
+  const text = String(req.body?.text || 'Test message from JMR Transport Services').trim();
+  if (!phone) return res.status(400).json({ error: 'Enter a destination mobile phone number.' });
+
+  try {
+    const result = await sendNotification(channel, phone, text, 'veh_notif2109', ['Test Vehicle', 'Active']);
+    res.json({ ok: true, providerReference: result.providerReference, message: `BhashSMS test ${channel.toUpperCase()} sent successfully.` });
+  } catch (err: any) {
+    res.status(502).json({ error: err.message || 'BhashSMS test call failed.' });
+  }
+}));
+
+/** India Standard Time "YYYY-MM-DD", "HH:MM" and weekday for the scheduler, whatever the server's time zone. */
+function istNow() {
+  const ist = new Date(Date.now() + 5.5 * 3600_000);
+  return { date: ist.toISOString().slice(0, 10), time: ist.toISOString().slice(11, 16) };
+}
+/**
+ * Daily jobs, once per IST day from the configured send time (Admin > alert settings, default 09:00):
+ * expiry alerts (WhatsApp/SMS/email), log pruning, and Vahan re-verification of about a seventh
+ * of approved vehicles (so each one is re-checked roughly weekly). A Postgres advisory lock and the
+ * 'scheduler_last_run_date' setting keep it to one run per day across restarts and API instances.
+ * If the server was down at send time, the jobs run as soon as it is back the same day.
+ */
+async function runScheduledJobs() {
+  const { sendTime } = await getAlertSettings();
+  const now = istNow();
+  if (now.time < (/^\d{2}:\d{2}$/.test(sendTime) ? sendTime : '09:00')) return;
+  const client = await pool.connect();
+  try {
+    const lock = await client.query('SELECT pg_try_advisory_lock(7310421) AS ok');
+    if (!lock.rows[0]?.ok) return;
+    try {
+      const last = (await client.query("SELECT value FROM settings WHERE key='scheduler_last_run_date'")).rows[0]?.value;
+      if (last === now.date) return;
+      // Mark the day first: a crash part-way must not re-send alerts on the next tick.
+      await client.query(
+        "INSERT INTO settings(key,value) VALUES('scheduler_last_run_date',$1::jsonb) ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value, updated_at=NOW()",
+        [JSON.stringify(now.date)]);
+      const stats = await dispatchAlerts().catch(error => { console.error('Scheduled expiry alerts failed:', error); return null; });
+      if (stats) console.log(`Scheduled alerts ${now.date}: ${stats.sentReminders} sent, ${stats.failedReminders} failed, ${stats.fleetGroupedAlerts} fleet grouped.`);
+      await pruneOldMessageLogs().catch(error => console.error('Log pruning failed:', error));
+      const approved = Number((await client.query("SELECT COUNT(*) AS n FROM vehicles WHERE approval_status='approved' AND deleted_at IS NULL")).rows[0]?.n || 0);
+      const batch = Math.min(500, Math.max(1, Math.ceil(approved / 7)));
+      const verified = await runWeeklyReVerification(batch).catch(error => { console.error('Vahan re-verification failed:', error); return null; });
+      if (verified?.checkedCount) console.log(`Vahan re-verification: ${verified.checkedCount} checked, ${verified.updatedCount} updated.`);
+    } finally {
+      await client.query('SELECT pg_advisory_unlock(7310421)');
+    }
+  } finally {
+    client.release();
+  }
+}
+
+app.post('/api/contact', asyncRoute(async(req,res)=>{
+  if(!allowPublicSubmission(req))return res.status(429).json({error:'Too many submissions. Please try again later.'});
+  const name=String(req.body?.name||'').trim(),email=String(req.body?.email||'').trim().toLowerCase(),phone=String(req.body?.phone||'').trim(),subject=String(req.body?.subject||'').trim(),message=String(req.body?.message||'').trim();
+  if(name.length<2||name.length>180||!/^\S+@\S+\.\S+$/.test(email)||subject.length<2||subject.length>180||message.length<10||message.length>5000) return res.status(400).json({error:'Enter your name, a valid email, a subject, and a message of at least 10 characters.'});
+  await pool.query('INSERT INTO contacts(name,email,phone,subject,message) VALUES($1,$2,$3,$4,$5)',[name,email,phone||null,subject,message]);
+  res.status(201).json({ok:true});
+}));
+app.get('/api/contact', requireAccount, requireRole('admin'), asyncRoute(async(_req,res)=>{
+  const {rows}=await pool.query('SELECT id,name,email,phone,subject,message,status,created_at FROM contacts ORDER BY created_at DESC LIMIT 200');
+  res.json({items:rows});
+}));
+app.patch('/api/contact/:id/status', requireAccount, requireRole('admin'), asyncRoute(async(req,res)=>{
+  const status=String(req.body?.status||'');if(!['new','read','resolved'].includes(status))return res.status(400).json({error:'Choose a valid inbox status.'});
+  const {rows}=await pool.query('UPDATE contacts SET status=$1 WHERE id=$2 RETURNING id,status',[status,req.params.id]);if(!rows[0])return res.status(404).json({error:'Contact message not found.'});res.json({contact:rows[0]});
+}));
+app.get('/api/testimonials', asyncRoute(async(req,res)=>{
+  const admin=req.query.admin==='true';
+  if(admin){const token=sessionToken(req);if(!token)return res.status(401).json({error:'Sign in to continue.'});const actor=await pool.query("SELECT a.role FROM auth_sessions s JOIN accounts a ON a.id=s.account_id WHERE s.token_hash=$1 AND s.expires_at>NOW() AND a.status='active'",[hash(token)]);if(actor.rows[0]?.role!=='admin')return res.status(actor.rows[0]?403:401).json({error:'Administrator access required.'});}
+  const {rows}=await pool.query(`SELECT id,name,designation,company,rating,message,status,created_at FROM testimonials ${admin?'':'WHERE status=\'approved\''} ORDER BY created_at DESC LIMIT 100`);res.json({items:rows});
+}));
+app.post('/api/testimonials', asyncRoute(async(req,res)=>{
+  if(!allowPublicSubmission(req))return res.status(429).json({error:'Too many submissions. Please try again later.'});
+  const name=String(req.body?.name||'').trim(),designation=String(req.body?.designation||'').trim(),company=String(req.body?.company||'').trim(),message=String(req.body?.message||'').trim(),rating=Number(req.body?.rating);
+  if(name.length<2||name.length>180||message.length<10||message.length>3000||!Number.isInteger(rating)||rating<1||rating>5)return res.status(400).json({error:'Enter your name, a rating from 1–5, and a message of at least 10 characters.'});
+  const {rows}=await pool.query("INSERT INTO testimonials(name,designation,company,rating,message,status) VALUES($1,$2,$3,$4,$5,'pending') RETURNING id,status",[name,designation||null,company||null,rating,message]);res.status(201).json({testimonial:rows[0]});
+}));
+app.patch('/api/testimonials/:id/status', requireAccount, requireRole('admin'), asyncRoute(async(req,res)=>{
+  const status=String(req.body?.status||'');if(!['approved','rejected'].includes(status))return res.status(400).json({error:'Choose approved or rejected.'});
+  const {rows}=await pool.query('UPDATE testimonials SET status=$1 WHERE id=$2 RETURNING id,status',[status,req.params.id]);if(!rows[0])return res.status(404).json({error:'Testimonial not found.'});res.json({testimonial:rows[0]});
+}));
+
+app.use((error: unknown, _req: Request, res: Response, _next: NextFunction) => {
+  if (typeof error === 'object' && error && 'code' in error && error.code === '23505') return res.status(409).json({ error: 'That record already exists.' });
+  console.error(error);
+  res.status(500).json({ error: 'Something went wrong. Try again.' });
+});
+const host = process.env.HOST || '127.0.0.1';
+let server: any;
+if (process.env.NODE_ENV !== 'test') {
+  server = app.listen(port, host, () => {
+    console.log(`LJMR API listening at http://${host}:${port}`);
+    // Check every minute whether today's jobs are due (see runScheduledJobs).
+    const tick = () => void runScheduledJobs().catch(error => console.error('Scheduler failed:', error));
+    setTimeout(tick, 15_000).unref();
+    setInterval(tick, 60_000).unref();
+  });
+  // Every 10 minutes, check unpaid payment links from the last 2 days with the provider.
+  async function reconcilePaymentLinks() {
+    const { rows } = await pool.query("SELECT * FROM transactions WHERE payment_type='online' AND status='pending' AND checkout_url IS NOT NULL AND created_at>NOW()-interval '2 days' ORDER BY created_at LIMIT 50");
+    for (const tx of rows) { try { await refreshLinkPayment(tx); } catch { break; } }
+    await pool.query("UPDATE transactions SET status='failed',updated_at=NOW() WHERE payment_type='online' AND status='pending' AND created_at<NOW()-interval '3 days'");
+  }
+  setInterval(() => void reconcilePaymentLinks().catch(error => console.error('Payment reconcile failed:', error)), 10 * 60 * 1000).unref();
+  // Let Coolify/Docker stop the container cleanly.
+  for (const signal of ['SIGTERM', 'SIGINT'] as const) process.once(signal, () => { server.close(() => { void pool.end().finally(() => process.exit(0)); }); setTimeout(() => process.exit(0), 10_000).unref(); });
+}
+
+// Tests start the app on a random port.
+export { app };
