@@ -55,24 +55,81 @@ class _PaymentsAdminPageState extends State<PaymentsAdminPage> {
     if (ok) setState(() => _reload++);
   }
 
-  Future<void> _proof(Json p) async {
+  Future<void> _showDetails(Json p) async {
+    final bool reviewable = p['payment_type'] == 'manual' && p['status'] == 'pending';
     await showDialog<void>(
       context: context,
-      builder: (BuildContext context) => AlertDialog(
-        title: Text('Proof for ${text(p['reference'])}'),
+      builder: (BuildContext ctx) => AlertDialog(
+        title: Row(
+          children: <Widget>[
+            const Icon(Icons.receipt_long, color: kBrand),
+            const SizedBox(width: 8),
+            Expanded(child: Text('Payment ${text(p['reference'])}', overflow: TextOverflow.ellipsis)),
+          ],
+        ),
         content: SizedBox(
-          width: 520,
-          height: 520,
-          child: FutureBuilder<Uint8List>(
-            future: ApiClient.instance.getBytes('/api/payments/${p['id']}/proof'),
-            builder: (BuildContext context, AsyncSnapshot<Uint8List> snap) {
-              if (snap.hasError) return const Center(child: Text('Could not load the screenshot.'));
-              if (!snap.hasData) return const Center(child: CircularProgressIndicator());
-              return InteractiveViewer(child: Image.memory(snap.data!, fit: BoxFit.contain));
-            },
+          width: 580,
+          child: SingleChildScrollView(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: <Widget>[
+                InfoRow(label: 'Customer', value: text(p['customer_name'])),
+                if ('${p['customer_email'] ?? ''}'.isNotEmpty) InfoRow(label: 'Customer Email', value: text(p['customer_email'])),
+                InfoRow(label: 'Vehicle', value: text(p['vehicle_number'])),
+                InfoRow(label: 'Amount', value: formatMoney(p['amount'])),
+                InfoRow(label: 'Payment Type', value: humanize('${p['payment_type'] ?? ''}')),
+                InfoRow(label: 'Status', value: humanize('${p['status'] ?? ''}')),
+                if ('${p['manual_utr'] ?? ''}'.isNotEmpty) InfoRow(label: 'UTR / Transaction ID', value: text(p['manual_utr'])),
+                InfoRow(label: 'Date', value: formatDate(p['created_at'])),
+                const SizedBox(height: 16),
+                if (p['has_proof'] == true) ...<Widget>[
+                  const Text('Payment Proof Screenshot:', style: TextStyle(fontWeight: FontWeight.w700)),
+                  const SizedBox(height: 8),
+                  Container(
+                    height: 280,
+                    decoration: BoxDecoration(
+                      border: Border.all(color: const Color(0xFFE5E7EB)),
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    clipBehavior: Clip.antiAlias,
+                    child: FutureBuilder<Uint8List>(
+                      future: ApiClient.instance.getBytes('/api/payments/${p['id']}/proof'),
+                      builder: (BuildContext _, AsyncSnapshot<Uint8List> snap) {
+                        if (snap.hasError) return const Center(child: Text('Could not load proof screenshot.'));
+                        if (!snap.hasData) return const Center(child: CircularProgressIndicator());
+                        return InteractiveViewer(child: Image.memory(snap.data!, fit: BoxFit.contain));
+                      },
+                    ),
+                  ),
+                ] else if (p['payment_type'] == 'manual')
+                  const Text('No screenshot attached.', style: TextStyle(color: kMuted, fontStyle: FontStyle.italic)),
+              ],
+            ),
           ),
         ),
-        actions: <Widget>[TextButton(onPressed: () => Navigator.of(context).pop(), child: const Text('Close'))],
+        actions: <Widget>[
+          TextButton(onPressed: () => Navigator.of(ctx).pop(), child: const Text('Close')),
+          if (reviewable) ...<Widget>[
+            OutlinedButton.icon(
+              style: OutlinedButton.styleFrom(foregroundColor: const Color(0xFFB42318)),
+              icon: const Icon(Icons.cancel_outlined, size: 16),
+              label: const Text('Reject'),
+              onPressed: () {
+                Navigator.of(ctx).pop();
+                _review(p, 'reject');
+              },
+            ),
+            FilledButton.icon(
+              style: FilledButton.styleFrom(backgroundColor: const Color(0xFF067647)),
+              icon: const Icon(Icons.check_circle_outline, size: 16),
+              label: const Text('Approve Payment'),
+              onPressed: () {
+                Navigator.of(ctx).pop();
+                _review(p, 'approve');
+              },
+            ),
+          ],
+        ],
       ),
     );
   }
@@ -108,7 +165,8 @@ class _PaymentsAdminPageState extends State<PaymentsAdminPage> {
             child: items.isEmpty
                 ? const EmptyState('No payments here.', icon: Icons.receipt_long_outlined)
                 : RecordTable(
-                    columns: const <String>['Date', 'Reference', 'Customer', 'Vehicle', 'Type', 'Amount', 'UTR', 'Status', ''],
+                    onTap: (int i) => _showDetails(items[i]),
+                    columns: const <String>['Date', 'Reference', 'Customer', 'Vehicle', 'Type', 'Amount', 'UTR', 'Status', 'Actions'],
                     rows: items.map((Json p) {
                       final bool reviewable = p['payment_type'] == 'manual' && p['status'] == 'pending';
                       return <Widget>[
@@ -123,27 +181,57 @@ class _PaymentsAdminPageState extends State<PaymentsAdminPage> {
                         Row(
                           mainAxisSize: MainAxisSize.min,
                           children: <Widget>[
-                            if (p['has_proof'] == true) TextButton(onPressed: () => _proof(p), child: const Text('Proof')),
+                            if (p['has_proof'] == true)
+                              OutlinedButton.icon(
+                                style: OutlinedButton.styleFrom(
+                                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                                  visualDensity: VisualDensity.compact,
+                                ),
+                                icon: const Icon(Icons.receipt_outlined, size: 14),
+                                label: const Text('Proof', style: TextStyle(fontSize: 12)),
+                                onPressed: () => _showDetails(p),
+                              ),
                             if (p['payment_type'] == 'online' && p['status'] == 'pending')
-                              TextButton(onPressed: () => _refresh(p), child: const Text('Check status')),
+                              OutlinedButton.icon(
+                                style: OutlinedButton.styleFrom(
+                                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                                  visualDensity: VisualDensity.compact,
+                                ),
+                                icon: const Icon(Icons.refresh, size: 14),
+                                label: const Text('Check', style: TextStyle(fontSize: 12)),
+                                onPressed: () => _refresh(p),
+                              ),
                             if (p['status'] == 'success')
                               IconButton(
                                 tooltip: 'Receipt PDF',
-                                icon: const Icon(Icons.picture_as_pdf_outlined),
+                                icon: const Icon(Icons.picture_as_pdf_outlined, color: kBrand),
                                 onPressed: () => openSecureDownload(context, transactionId: '${p['id']}'),
                               ),
-                            if (reviewable)
-                              IconButton(
-                                tooltip: 'Approve',
-                                icon: const Icon(Icons.check_circle_outline, color: Color(0xFF067647)),
+                            if (reviewable) ...<Widget>[
+                              const SizedBox(width: 4),
+                              FilledButton.icon(
+                                style: FilledButton.styleFrom(
+                                  backgroundColor: const Color(0xFF067647),
+                                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                                  visualDensity: VisualDensity.compact,
+                                ),
+                                icon: const Icon(Icons.check, size: 14),
+                                label: const Text('Approve', style: TextStyle(fontSize: 12)),
                                 onPressed: () => _review(p, 'approve'),
                               ),
-                            if (reviewable)
-                              IconButton(
-                                tooltip: 'Reject',
-                                icon: const Icon(Icons.cancel_outlined, color: Color(0xFFB42318)),
+                              const SizedBox(width: 4),
+                              OutlinedButton.icon(
+                                style: OutlinedButton.styleFrom(
+                                  foregroundColor: const Color(0xFFB42318),
+                                  side: const BorderSide(color: Color(0xFFB42318)),
+                                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                                  visualDensity: VisualDensity.compact,
+                                ),
+                                icon: const Icon(Icons.close, size: 14),
+                                label: const Text('Reject', style: TextStyle(fontSize: 12)),
                                 onPressed: () => _review(p, 'reject'),
                               ),
+                            ],
                           ],
                         ),
                       ];
