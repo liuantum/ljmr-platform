@@ -319,15 +319,16 @@ export async function callPeriOneApi(
   };
 
   // PeriOne Vahan lookup requirement:
-  // When 'email' is configured in PeriOne settings, send it in both the query params and the POST body.
-  // For non-goods/private vehicles, PeriOne requires the user's account email.
+  // PeriOne strictly enforces JSON body size <= 1 key: {"vehiclenumber": "..."}.
+  // Therefore, the account email MUST NOT be added to reqBody.
+  // Instead, email is passed as a URL query parameter (?email=...) and in headers (X-Client-Email / email).
   const { email, ...credentialHeaders } = headers;
   if (email) {
     url.searchParams.set('email', email);
-    reqBody['email'] = email;
   }
   const reqHeaders: Record<string, string> = { ...credentialHeaders };
   if (email) {
+    reqHeaders['email'] = email;
     reqHeaders['X-Client-Email'] = email;
   }
   if (api.http_method === 'POST' && api.param_location === 'body') {
