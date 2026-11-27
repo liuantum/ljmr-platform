@@ -145,8 +145,10 @@ class _PerioneFormState extends State<_PerioneForm> {
                 controller: _email,
                 keyboardType: TextInputType.emailAddress,
                 decoration: inputStyle(
-                  'Account email (optional)',
-                  helper: widget.data['email_saved'] == true ? 'Saved. Leave blank to keep it.' : 'Only if PeriOne asks for it.',
+                  'Account email',
+                  helper: widget.data['email_saved'] == true
+                      ? 'Saved. Leave blank to keep it.'
+                      : 'The email your PeriOne account is registered with. Sent with every lookup.',
                 ),
               ),
               const SizedBox(height: 12),

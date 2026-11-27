@@ -318,18 +318,15 @@ export async function callPeriOneApi(
     [api.param_name || 'vehicle_number']: paramValue,
   };
 
-  // PeriOne Vahan lookup requirement:
-  // PeriOne strictly enforces JSON body size <= 1 key: {"vehiclenumber": "..."}.
-  // Therefore, the account email MUST NOT be added to reqBody.
-  // Instead, email is passed as a URL query parameter (?email=...) and in headers (X-Client-Email / email).
-  const { email, ...credentialHeaders } = headers;
+  // PeriOne identifies the account by its registered email as well as the client ID and secret.
+  // Send it everywhere PeriOne may read it: header, query string and request body.
+  const email = String(headers.email || headers['X-Client-Email'] || '').trim();
+  const reqHeaders: Record<string, string> = {};
+  for (const [k, v] of Object.entries(headers)) if (k !== 'X-Client-Email') reqHeaders[k] = String(v);
   if (email) {
+    reqHeaders.email = email;
     url.searchParams.set('email', email);
-  }
-  const reqHeaders: Record<string, string> = { ...credentialHeaders };
-  if (email) {
-    reqHeaders['email'] = email;
-    reqHeaders['X-Client-Email'] = email;
+    if (reqBody.email === undefined) reqBody.email = email;
   }
   if (api.http_method === 'POST' && api.param_location === 'body') {
     reqHeaders['Content-Type'] = 'application/json';
