@@ -55,6 +55,19 @@ class _PaymentsAdminPageState extends State<PaymentsAdminPage> {
     if (ok) setState(() => _reload++);
   }
 
+  Widget _infoRow(String label, String value) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          SizedBox(width: 150, child: Text(label, style: const TextStyle(fontWeight: FontWeight.w600, color: kMuted))),
+          Expanded(child: SelectableText(value, style: const TextStyle(fontWeight: FontWeight.w500))),
+        ],
+      ),
+    );
+  }
+
   Future<void> _showDetails(Json p) async {
     final bool reviewable = p['payment_type'] == 'manual' && p['status'] == 'pending';
     await showDialog<void>(
@@ -73,14 +86,14 @@ class _PaymentsAdminPageState extends State<PaymentsAdminPage> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: <Widget>[
-                InfoRow(label: 'Customer', value: text(p['customer_name'])),
-                if ('${p['customer_email'] ?? ''}'.isNotEmpty) InfoRow(label: 'Customer Email', value: text(p['customer_email'])),
-                InfoRow(label: 'Vehicle', value: text(p['vehicle_number'])),
-                InfoRow(label: 'Amount', value: formatMoney(p['amount'])),
-                InfoRow(label: 'Payment Type', value: humanize('${p['payment_type'] ?? ''}')),
-                InfoRow(label: 'Status', value: humanize('${p['status'] ?? ''}')),
-                if ('${p['manual_utr'] ?? ''}'.isNotEmpty) InfoRow(label: 'UTR / Transaction ID', value: text(p['manual_utr'])),
-                InfoRow(label: 'Date', value: formatDate(p['created_at'])),
+                _infoRow('Customer', text(p['customer_name'])),
+                if ('${p['customer_email'] ?? ''}'.isNotEmpty) _infoRow('Customer Email', text(p['customer_email'])),
+                _infoRow('Vehicle', text(p['vehicle_number'])),
+                _infoRow('Amount', formatMoney(p['amount'])),
+                _infoRow('Payment Type', humanize('${p['payment_type'] ?? ''}')),
+                _infoRow('Status', humanize('${p['status'] ?? ''}')),
+                if ('${p['manual_utr'] ?? ''}'.isNotEmpty) _infoRow('UTR / Transaction ID', text(p['manual_utr'])),
+                _infoRow('Date', formatDate(p['created_at'])),
                 const SizedBox(height: 16),
                 if (p['has_proof'] == true) ...<Widget>[
                   const Text('Payment Proof Screenshot:', style: TextStyle(fontWeight: FontWeight.w700)),
