@@ -309,7 +309,7 @@ class VehicleDetailScreen extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: <Widget>[
                 const Text(
-                  'JMR information summaries, your uploaded copies and payment receipts. Carry your original documents or the official DigiLocker / mParivahan copies.',
+                  'Official generated RC and DL cards, and payment receipts. Carry your original documents or the official DigiLocker / mParivahan copies.',
                   style: TextStyle(color: kMuted, fontSize: 13),
                 ),
                 const SizedBox(height: 12),
@@ -323,7 +323,7 @@ class VehicleDetailScreen extends StatelessWidget {
                   child: TextButton.icon(
                     onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => DocumentsScreen(initialVehicleId: '${v['id']}'))),
                     icon: const Icon(Icons.folder_copy_outlined),
-                    label: const Text('Upload or view documents and receipts'),
+                    label: const Text('View documents and receipts'),
                   ),
                 ),
               ],

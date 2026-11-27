@@ -3,7 +3,6 @@ import 'package:material_ui/material_ui.dart';
 import '../core/api.dart';
 import '../core/downloads.dart';
 import '../core/format.dart';
-import '../core/vehicle_files.dart';
 import '../core/widgets.dart';
 import 'checkout.dart';
 import 'ui.dart';
@@ -12,7 +11,7 @@ import 'ui.dart';
 final Uri kDigiLocker = Uri.parse('https://www.digilocker.gov.in/');
 final Uri kParivahan = Uri.parse('https://parivahan.gov.in/');
 
-/// Documents, per vehicle: JMR summaries, uploaded copies, payment receipts and links to the official copies.
+/// Documents, per vehicle: JMR templates, payment receipts and links to official copies.
 class DocumentsScreen extends StatefulWidget {
   const DocumentsScreen({super.key, this.initialVehicleId});
   final String? initialVehicleId;
@@ -104,20 +103,6 @@ class _DocumentsScreenState extends State<DocumentsScreen> {
                       ),
                     ] else
                       const Text('Available once our team approves this vehicle.', style: TextStyle(fontWeight: FontWeight.w600)),
-                  ],
-                ),
-              ),
-              const SectionTitle('Your documents'),
-              SoftCard(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: <Widget>[
-                    const Text(
-                      'Copies of your RC, insurance, PUC and other papers, uploaded by you or by the JMR team.',
-                      style: TextStyle(color: kMuted, fontSize: 13),
-                    ),
-                    const SizedBox(height: 4),
-                    VehicleFiles(key: ValueKey<String>('files-$id'), vehicleId: id, vehicleNumber: text(v['vehicle_number'])),
                   ],
                 ),
               ),

@@ -10,6 +10,7 @@ import '../core/downloads.dart';
 import '../core/format.dart';
 import '../core/widgets.dart';
 import 'ui.dart';
+import 'upi_apps.dart';
 
 /// Order summary and payment method for the JMR service fee, a renewal request, or a new vehicle's registration fee ([purpose] 'registration').
 /// Online payments open the provider's hosted page; the status is always read back from the provider.
@@ -437,6 +438,15 @@ class _ManualPaymentScreenState extends State<ManualPaymentScreen> {
                     Field('IFSC', text(instructions['ifsc'])),
                   ],
                 ),
+                if ('${instructions['upi_id'] ?? ''}'.trim().isNotEmpty) ...<Widget>[
+                  const Divider(height: 24),
+                  UpiAppButtons(
+                    upiId: '${instructions['upi_id']}',
+                    payee: '${instructions['payee_name'] ?? ''}',
+                    amount: num.tryParse('${widget.info['fee'] ?? ''}'),
+                    note: 'JMR ${text(widget.vehicle['vehicle_number'])}',
+                  ),
+                ],
               ],
             ),
           ),

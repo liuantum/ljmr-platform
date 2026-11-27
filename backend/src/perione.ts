@@ -319,14 +319,13 @@ export async function callPeriOneApi(
   };
 
   // PeriOne identifies the account by its registered email as well as the client ID and secret.
-  // Send it everywhere PeriOne may read it: header, query string and request body.
+  // Sent as a header and in the query string, never in the body: PeriOne accepts only the lookup field(s) there.
   const email = String(headers.email || headers['X-Client-Email'] || '').trim();
   const reqHeaders: Record<string, string> = {};
   for (const [k, v] of Object.entries(headers)) if (k !== 'X-Client-Email') reqHeaders[k] = String(v);
   if (email) {
     reqHeaders.email = email;
     url.searchParams.set('email', email);
-    if (reqBody.email === undefined) reqBody.email = email;
   }
   if (api.http_method === 'POST' && api.param_location === 'body') {
     reqHeaders['Content-Type'] = 'application/json';
