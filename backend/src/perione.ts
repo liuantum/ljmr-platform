@@ -318,10 +318,18 @@ export async function callPeriOneApi(
     [api.param_name || 'vehicle_number']: paramValue,
   };
 
-  // The account email (when saved) goes as a query parameter, like the vehicle autofill sends it, not as a header.
+  // PeriOne Vahan lookup requirement:
+  // When 'email' is configured in PeriOne settings, send it in both the query params and the POST body.
+  // For non-goods/private vehicles, PeriOne requires the user's account email.
   const { email, ...credentialHeaders } = headers;
-  if (email) url.searchParams.set('email', email);
+  if (email) {
+    url.searchParams.set('email', email);
+    reqBody['email'] = email;
+  }
   const reqHeaders: Record<string, string> = { ...credentialHeaders };
+  if (email) {
+    reqHeaders['X-Client-Email'] = email;
+  }
   if (api.http_method === 'POST' && api.param_location === 'body') {
     reqHeaders['Content-Type'] = 'application/json';
   }
