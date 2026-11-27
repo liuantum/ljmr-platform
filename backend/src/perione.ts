@@ -379,7 +379,8 @@ export async function callPeriOneApi(
     || String(data?.error ?? raw?.error ?? '').toLowerCase() === 'true' || data?.error === true || raw?.error === true
     || (first && typeof first.responseStatus === 'string' && first.responseStatus.toUpperCase() !== 'SUCCESS');
   if (failed) {
-    const reason = String(first?.message || data?.message || raw?.message || first?.responseStatus || data?.code || raw?.code).slice(0, 200);
+    const rawReason = first?.message ?? data?.message ?? raw?.message ?? first?.responseStatus ?? data?.code ?? raw?.code;
+    const reason = typeof rawReason === 'object' && rawReason !== null ? JSON.stringify(rawReason) : String(rawReason || 'Request rejected');
     const hint = /mandatory|required|missing/i.test(reason) ? ` (check the input field name; it is "${api.param_name}" now)` : '';
     throw new Error(`PeriOne could not complete the lookup: ${reason}${hint}`);
   }
