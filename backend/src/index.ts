@@ -726,7 +726,7 @@ app.get('/api/vehicles', requireAccount, asyncRoute(async (req, res) => {
     v.wheelbase, v.approval_status, v.assigned_staff_id, sa.full_name AS assigned_staff_name, v.created_at, v.deleted_at,
     v.perione_status, v.perione_verified_at, v.perione_diff, v.last_alert_at,
     (SELECT MAX(sent_at) FROM reminders r WHERE r.vehicle_id = v.id) AS computed_last_alert,
-    (SELECT jsonb_object_agg(rr.document_key, rr.status) FROM renewal_requests rr WHERE rr.vehicle_id = v.id AND rr.status IN ('new','assigned','in_progress')) AS active_renewals
+    (SELECT jsonb_object_agg(rr.document_key, rr.status) FROM renewal_requests rr WHERE rr.vehicle_id = v.id AND rr.status = 'in_progress') AS active_renewals
     FROM vehicles v LEFT JOIN accounts sa ON sa.id=v.assigned_staff_id WHERE ${where} ORDER BY v.created_at DESC LIMIT $${values.length - 1} OFFSET $${values.length}`, values);
   res.json({ items: rows, total: count.rows[0].total, page, limit });
 }));

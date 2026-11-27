@@ -28,15 +28,17 @@ class _DocumentsScreenState extends State<DocumentsScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: redAppBar('Documents'),
-      body: Loader<List<Json>>(
+      body: Loader<(List<Json>, List<Json>)>(
         reloadKey: _reload,
-        load: loadMyVehicles,
-        builder: (BuildContext context, List<Json> vehicles, Future<void> Function() reload) {
+        load: () async => (await loadMyVehicles(), await ApiClient.instance.items('/api/customer/payments')),
+        builder: (BuildContext context, (List<Json>, List<Json>) data, Future<void> Function() reload) {
+          final List<Json> vehicles = data.$1;
           if (vehicles.isEmpty) {
             return ListView(children: const <Widget>[EmptyState('Add a vehicle to see its documents here.', icon: Icons.folder_open)]);
           }
           final Json v = vehicles.firstWhere((Json x) => '${x['id']}' == _selected, orElse: () => vehicles.first);
           final String id = '${v['id']}';
+          final List<Json> receipts = data.$2.where((Json p) => '${p['vehicle_id']}' == id && p['status'] == 'success').toList();
           return PageBody(
             maxWidth: 760,
             children: <Widget>[
@@ -103,6 +105,27 @@ class _DocumentsScreenState extends State<DocumentsScreen> {
                       const Text('Available once our team approves this vehicle.', style: TextStyle(fontWeight: FontWeight.w600)),
                   ],
                 ),
+              ),
+              const SectionTitle('Payment Receipts'),
+              SoftCard(
+                child: receipts.isEmpty
+                    ? const Text('No payment receipts for this vehicle yet.', style: TextStyle(color: kMuted))
+                    : Column(
+                        children: <Widget>[
+                          for (final Json p in receipts)
+                            ListTile(
+                              contentPadding: EdgeInsets.zero,
+                              leading: const Icon(Icons.receipt_long_outlined, color: kBrand),
+                              title: Text('${formatMoney(p['amount'])} · ${paymentLabel(p)}', style: const TextStyle(fontWeight: FontWeight.w600)),
+                              subtitle: Text('${text(p['reference'])} · ${formatDate(p['created_at'])}'),
+                              trailing: IconButton(
+                                tooltip: 'Download receipt',
+                                icon: const Icon(Icons.download_outlined),
+                                onPressed: () => openSecureDownload(context, transactionId: '${p['id']}'),
+                              ),
+                            ),
+                        ],
+                      ),
               ),
             ],
           );

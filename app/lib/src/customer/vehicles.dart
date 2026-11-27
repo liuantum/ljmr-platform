@@ -327,20 +327,44 @@ class VehicleDetailScreen extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: <Widget>[
                 const Text(
-                  'Official generated RC and DL cards, and payment receipts. Carry your original documents or the official DigiLocker / mParivahan copies.',
+                  'Official government-format digital RC and DL cards generated from your verified vehicle records.',
                   style: TextStyle(color: kMuted, fontSize: 13),
                 ),
                 const SizedBox(height: 12),
-                if (approved)
-                  DownloadButtons(vehicle: v)
-                else
-                  Text('JMR summaries are available after your vehicle is approved. Current status: ${humanize('${v['approval_status'] ?? ''}')}.'),
+                if (approved) ...<Widget>[
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: <Widget>[
+                      OutlinedButton.icon(
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: const Color(0xFF1E3A8A),
+                          side: const BorderSide(color: Color(0xFF1E3A8A)),
+                        ),
+                        onPressed: () => openVehicleDocument(context, '${v['id']}', 'rc_html'),
+                        icon: const Icon(Icons.badge_outlined, size: 18),
+                        label: const Text('RC Document (Govt. Format)'),
+                      ),
+                      if ('${v['driving_license'] ?? ''}'.trim().isNotEmpty)
+                        OutlinedButton.icon(
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: const Color(0xFF0F766E),
+                            side: const BorderSide(color: Color(0xFF0F766E)),
+                          ),
+                          onPressed: () => openVehicleDocument(context, '${v['id']}', 'dl_html'),
+                          icon: const Icon(Icons.assignment_ind_outlined, size: 18),
+                          label: const Text('DL Document (Govt. Format)'),
+                        ),
+                    ],
+                  ),
+                ] else
+                  Text('Documents are available after your vehicle is approved. Current status: ${humanize('${v['approval_status'] ?? ''}')}.'),
                 const SizedBox(height: 8),
                 Align(
                   alignment: Alignment.centerLeft,
                   child: TextButton.icon(
                     onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => DocumentsScreen(initialVehicleId: '${v['id']}'))),
-                    icon: const Icon(Icons.folder_copy_outlined),
+                    icon: const Icon(Icons.receipt_long_outlined),
                     label: const Text('View documents and receipts'),
                   ),
                 ),
