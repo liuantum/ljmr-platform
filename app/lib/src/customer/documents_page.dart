@@ -63,30 +63,29 @@ class _DocumentsScreenState extends State<DocumentsScreen> {
               ),
               const SizedBox(height: 8),
               _status(v),
-              const SectionTitle('JMR documents'),
+              const SectionTitle('Official Documents'),
               SoftCard(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: <Widget>[
                     const Text(
-                      'Information summaries and registration certificate templates generated for your vehicle.',
+                      'Official government-format digital RC and DL cards generated from your verified vehicle records.',
                       style: TextStyle(color: kMuted, fontSize: 13),
                     ),
-                    const SizedBox(height: 12),
+                    const SizedBox(height: 16),
                     if ('${v['approval_status']}' == 'approved') ...<Widget>[
-                      DownloadButtons(vehicle: v),
-                      const SizedBox(height: 10),
                       Wrap(
-                        spacing: 8,
-                        runSpacing: 8,
+                        spacing: 12,
+                        runSpacing: 12,
                         children: <Widget>[
                           FilledButton.icon(
                             style: FilledButton.styleFrom(
                               backgroundColor: const Color(0xFF1E3A8A),
                               foregroundColor: Colors.white,
+                              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
                             ),
-                            icon: const Icon(Icons.badge_outlined, size: 18),
-                            label: const Text('View Official RC HTML Template'),
+                            icon: const Icon(Icons.badge_outlined, size: 20),
+                            label: const Text('RC Document (Govt Format)'),
                             onPressed: () => openVehicleDocument(context, id, 'rc_html'),
                           ),
                           if ('${v['driving_license'] ?? ''}'.trim().isNotEmpty)
@@ -94,66 +93,16 @@ class _DocumentsScreenState extends State<DocumentsScreen> {
                               style: FilledButton.styleFrom(
                                 backgroundColor: const Color(0xFF0F766E),
                                 foregroundColor: Colors.white,
+                                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
                               ),
-                              icon: const Icon(Icons.assignment_ind_outlined, size: 18),
-                              label: const Text('View Official DL HTML Template'),
+                              icon: const Icon(Icons.assignment_ind_outlined, size: 20),
+                              label: const Text('DL Document (Govt Format)'),
                               onPressed: () => openVehicleDocument(context, id, 'dl_html'),
                             ),
                         ],
                       ),
                     ] else
                       const Text('Available once our team approves this vehicle.', style: TextStyle(fontWeight: FontWeight.w600)),
-                  ],
-                ),
-              ),
-              const SectionTitle('Payment receipts'),
-              SoftCard(
-                child: receipts.isEmpty
-                    ? const Text('No payments for this vehicle yet.', style: TextStyle(color: kMuted))
-                    : Column(
-                        children: <Widget>[
-                          for (final Json p in receipts)
-                            ListTile(
-                              contentPadding: EdgeInsets.zero,
-                              leading: const Icon(Icons.receipt_long_outlined, color: kBrand),
-                              title: Text('${formatMoney(p['amount'])} · ${paymentLabel(p)}', style: const TextStyle(fontWeight: FontWeight.w600)),
-                              subtitle: Text('${text(p['reference'])} · ${formatDate(p['created_at'])}'),
-                              trailing: IconButton(
-                                tooltip: 'Download receipt',
-                                icon: const Icon(Icons.download_outlined),
-                                onPressed: () => openSecureDownload(context, transactionId: '${p['id']}'),
-                              ),
-                            ),
-                        ],
-                      ),
-              ),
-              const SectionTitle('Official copies'),
-              SoftCard(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: <Widget>[
-                    const Text(
-                      'Your official RC and driving licence are issued by the government. Get them free in DigiLocker or the mParivahan app; '
-                      'they are valid for traffic checks.',
-                      style: TextStyle(color: kMuted, fontSize: 13),
-                    ),
-                    const SizedBox(height: 12),
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 8,
-                      children: <Widget>[
-                        OutlinedButton.icon(
-                          onPressed: () => openExternal(context, kDigiLocker),
-                          icon: const Icon(Icons.open_in_new),
-                          label: const Text('Open DigiLocker'),
-                        ),
-                        OutlinedButton.icon(
-                          onPressed: () => openExternal(context, kParivahan),
-                          icon: const Icon(Icons.open_in_new),
-                          label: const Text('Open Parivahan'),
-                        ),
-                      ],
-                    ),
                   ],
                 ),
               ),

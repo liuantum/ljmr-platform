@@ -237,7 +237,7 @@ class _CheckoutScreenState extends State<CheckoutScreen> with WidgetsBindingObse
                 online: false,
                 icon: Icons.account_balance_outlined,
                 title: 'Manual UPI / bank transfer',
-                subtitle: 'Pay to JMR, then send the UTR and screenshot',
+                subtitle: 'Pay to JMR, then enter your UTR / transaction ID',
                 enabled: _manualReady,
               ),
               const SizedBox(height: 12),
@@ -385,8 +385,8 @@ class _ManualPaymentScreenState extends State<ManualPaymentScreen> {
   }
 
   Future<void> _submit() async {
-    if (_proof == null || _utr.text.trim().length < 5) {
-      setState(() => _error = 'Enter the payment reference (UTR) and attach the screenshot.');
+    if (_utr.text.trim().length < 5) {
+      setState(() => _error = 'Enter the payment reference (UTR / transaction ID).');
       return;
     }
     setState(() {
@@ -400,7 +400,8 @@ class _ManualPaymentScreenState extends State<ManualPaymentScreen> {
         'purpose': ?widget.purpose,
         'utr': _utr.text.trim(),
         'paid_on': isoDate(_paidOn),
-        'proof_data_url': 'data:$_proofMime;base64,${base64Encode(_proof!)}',
+        if (_proof != null && _proofMime != null)
+          'proof_data_url': 'data:$_proofMime;base64,${base64Encode(_proof!)}',
       });
       if (mounted) Navigator.of(context).pop(true);
     } on ApiException catch (error) {
@@ -456,14 +457,14 @@ class _ManualPaymentScreenState extends State<ManualPaymentScreen> {
               children: <Widget>[
                 TextField(
                   controller: _utr,
-                  decoration: const InputDecoration(labelText: 'Payment reference (UTR / transaction ID)', isDense: true),
+                  decoration: const InputDecoration(labelText: 'Payment reference (UTR / transaction ID) *', isDense: true),
                 ),
                 const SizedBox(height: 12),
                 DateField(label: 'Paid on', value: _paidOn, onChanged: (DateTime? d) => setState(() => _paidOn = d ?? DateTime.now())),
                 const SizedBox(height: 12),
                 OutlinedButton.icon(
                   icon: const Icon(Icons.image_outlined),
-                  label: Text(_proof == null ? 'Attach screenshot' : 'Change screenshot'),
+                  label: Text(_proof == null ? 'Attach screenshot (optional)' : 'Change screenshot'),
                   onPressed: _pick,
                 ),
                 if (_proof != null)

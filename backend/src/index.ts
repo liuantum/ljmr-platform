@@ -1575,8 +1575,8 @@ app.post('/api/customer/payments/:id/verify', requireAccount, requireRole('custo
 }));
 app.post('/api/customer/payments/manual', requireAccount, requireRole('customer'), asyncRoute(async(req,res)=>{
   const vehicleId=String(req.body?.vehicle_id||''), utr=String(req.body?.utr||'').trim(), paidOn=String(req.body?.paid_on||'');
-  const dataUrl=String(req.body?.proof_data_url||'');
-  if(!/^\d+$/.test(vehicleId)||utr.length<5||utr.length>50||!/^[A-Za-z0-9 -]+$/.test(utr)||!/^\d{4}-\d{2}-\d{2}$/.test(paidOn)) return res.status(400).json({error:'Enter a vehicle, payment reference, and valid payment date.'});
+  const dataUrl=String(req.body?.proof_data_url||'').trim();
+  if(!/^\d+$/.test(vehicleId)||utr.length<5||utr.length>50||!/^[A-Za-z0-9 -]+$/.test(utr)||!/^\d{4}-\d{2}-\d{2}$/.test(paidOn)) return res.status(400).json({error:'Enter a vehicle, payment reference (UTR), and valid payment date.'});
   const paidDate=new Date(`${paidOn}T00:00:00Z`);
   if(Number.isNaN(paidDate.getTime())||paidDate.toISOString().slice(0,10)!==paidOn) return res.status(400).json({error:'Enter a real payment date.'});
   const vehicle=await pool.query('SELECT id,vehicle_number FROM vehicles WHERE id=$1 AND customer_id=$2 AND deleted_at IS NULL',[vehicleId,req.account!.id]);
@@ -1588,11 +1588,17 @@ app.post('/api/customer/payments/manual', requireAccount, requireRole('customer'
   const instructionsResult=await pool.query("SELECT value FROM settings WHERE key='payment_instructions'");
   const instructions=instructionsResult.rows[0]?.value||{};
   if(!instructions.upi_id&&!instructions.account_number) return res.status(403).json({error:'Manual payment details have not been configured yet.'});
-  const match=dataUrl.match(/^data:(image\/(?:png|jpeg|webp));base64,([A-Za-z0-9+/=]+)$/);
-  if(!match||dataUrl.length>5_600_000) return res.status(400).json({error:'Upload a PNG, JPG, or WebP payment screenshot smaller than 4 MB.'});
-  const proof=Buffer.from(match[2],'base64'), type=match[1];
-  const valid=type==='image/png'?proof.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10])):type==='image/jpeg'?proof[0]===255&&proof[1]===216&&proof[2]===255:proof.subarray(0,4).toString()==='RIFF'&&proof.subarray(8,12).toString()==='WEBP';
-  if(!valid||proof.length>4*1024*1024) return res.status(400).json({error:'The payment screenshot is invalid or too large.'});
+  
+  let proof: Buffer | null = null, type: string | null = null;
+  if (dataUrl) {
+    const match=dataUrl.match(/^data:(image\/(?:png|jpeg|webp));base64,([A-Za-z0-9+/=]+)$/);
+    if(match&&dataUrl.length<=5_600_000) {
+      const p=Buffer.from(match[2],'base64'), t=match[1];
+      const valid=t==='image/png'?p.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10])):t==='image/jpeg'?p[0]===255&&p[1]===216&&p[2]===255:p.subarray(0,4).toString()==='RIFF'&&p.subarray(8,12).toString()==='WEBP';
+      if(valid&&p.length<=4*1024*1024) { proof=p; type=t; }
+    }
+  }
+
   const feeResult=await pool.query("SELECT value FROM settings WHERE key='vehicle_registration_fee'");
   const fee=Number(feeResult.rows[0]?.value??50);
   const reference=`JMR-${Date.now()}-${randomBytes(3).toString('hex').toUpperCase()}`;
