@@ -5,6 +5,7 @@ import '../core/downloads.dart';
 import '../core/format.dart';
 import '../core/rc_fields.dart';
 import '../core/widgets.dart';
+import '../management/licence_lookup.dart';
 import '../management/vehicle_lookup.dart';
 import 'checkout.dart';
 import 'documents_page.dart';
@@ -464,6 +465,44 @@ class _AddVehicleScreenState extends State<AddVehicleScreen> {
   final TextEditingController _phone = TextEditingController();
   final TextEditingController _altPhone = TextEditingController();
   final TextEditingController _licence = TextEditingController();
+  final TextEditingController _dob = TextEditingController();
+  bool _licenceBusy = false;
+  bool _licenceOk = false;
+  String? _licenceNote;
+  // True once the licence now in the box was fetched from Vahan; typing a different number clears it.
+  bool _licenceVerified = false;
+  // Vahan licence lookup not switched on by JMR: the number alone is accepted.
+  bool _licenceLookupOff = false;
+
+  /// Licence number and LMV / MCWG and TRANS validity from Vahan.
+  Future<void> _fetchLicence() async {
+    setState(() {
+      _licenceBusy = true;
+      _licenceNote = null;
+    });
+    try {
+      final Json licence = await lookupLicence(_licence.text, _dob.text);
+      setState(() {
+        _licence.text = '${licence['driving_license']}';
+        _licenceVerified = true;
+        for (final String key in <String>['lmv_mcmg_valid_until', 'transport_valid_until']) {
+          final DateTime? date = parseDate(licence[key]);
+          if (date != null) _dates[key] = date;
+        }
+        _licenceOk = true;
+        _licenceNote = licenceSummary(licence);
+      });
+    } on ApiException catch (error) {
+      setState(() {
+        _licenceOk = false;
+        _licenceVerified = false;
+        _licenceLookupOff = error.statusCode == 503;
+        _licenceNote = _licenceLookupOff ? 'Licence lookup is not available right now. Enter your licence number and continue.' : error.message;
+      });
+    } finally {
+      if (mounted) setState(() => _licenceBusy = false);
+    }
+  }
   final Map<String, TextEditingController> _rcText = <String, TextEditingController>{for (final (String, String) f in _manualRc) f.$1: TextEditingController()};
   final Map<String, DateTime?> _dates = <String, DateTime?>{
     'registration_date': null,
@@ -493,7 +532,7 @@ class _AddVehicleScreenState extends State<AddVehicleScreen> {
 
   @override
   void dispose() {
-    for (final TextEditingController c in <TextEditingController>[_number, _owner, _phone, _altPhone, _licence, ..._rcText.values]) {
+    for (final TextEditingController c in <TextEditingController>[_number, _owner, _phone, _altPhone, _licence, _dob, ..._rcText.values]) {
       c.dispose();
     }
     super.dispose();
@@ -553,6 +592,14 @@ class _AddVehicleScreenState extends State<AddVehicleScreen> {
     final String digits = _phone.text.replaceAll(RegExp(r'\D'), '');
     if (digits.length < 10) {
       setState(() => _error = 'Enter the owner\'s 10-digit mobile number so we can send expiry reminders.');
+      return;
+    }
+    if (_licence.text.trim().length < 6) {
+      setState(() => _error = 'Enter your driving licence number.');
+      return;
+    }
+    if (!_licenceVerified && !_licenceLookupOff) {
+      setState(() => _error = 'Fetch your driving licence from Vahan: enter your date of birth and tap "Fill from my licence".');
       return;
     }
     setState(() {
@@ -726,6 +773,53 @@ class _AddVehicleScreenState extends State<AddVehicleScreen> {
           decoration: const InputDecoration(labelText: 'Alternate mobile (optional)', isDense: true),
         ),
       ]),
+      const Divider(height: 24),
+      _section('Your driving licence *', 'Required. Enter the licence number and your date of birth, then fetch it from Vahan.'),
+      _twoColumns(<Widget>[
+        TextField(
+          controller: _licence,
+          textCapitalization: TextCapitalization.characters,
+          onChanged: (_) {
+            if (_licenceVerified) setState(() => _licenceVerified = false);
+          },
+          decoration: const InputDecoration(labelText: 'Driving licence number *', isDense: true),
+        ),
+        TextField(
+          controller: _dob,
+          keyboardType: TextInputType.datetime,
+          decoration: const InputDecoration(labelText: 'Date of birth (DD-MM-YYYY) *', helperText: 'Only used to look up the licence', isDense: true),
+        ),
+      ]),
+      Align(
+        alignment: Alignment.centerLeft,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 8),
+          child: _licenceVerified
+              ? const Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: <Widget>[
+                    Icon(Icons.verified_outlined, color: Color(0xFF067647)),
+                    SizedBox(width: 6),
+                    Text('Licence verified on Vahan', style: TextStyle(color: Color(0xFF067647), fontWeight: FontWeight.w600)),
+                  ],
+                )
+              : FilledButton.tonalIcon(
+                  onPressed: _licenceBusy ? null : _fetchLicence,
+                  icon: _licenceBusy
+                      ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
+                      : const Icon(Icons.cloud_download_outlined),
+                  label: Text(_licenceBusy ? 'Looking up…' : 'Fill from my licence'),
+                ),
+        ),
+      ),
+      if (_licenceNote != null) Notice(_licenceNote!, success: _licenceOk),
+      if (_licenceVerified)
+        Wrap(
+          children: <Widget>[
+            _preview('LMV / MCWG valid until', _dates['lmv_mcmg_valid_until']),
+            _preview('TRANS valid until', _dates['transport_valid_until'] ?? 'Not on this licence'),
+          ],
+        ),
       if (f == null) ...<Widget>[
         const Divider(height: 24),
         _section('Vehicle', 'Our team fills in the rest of the RC details from Vahan when they check your vehicle.'),
@@ -766,18 +860,14 @@ class _AddVehicleScreenState extends State<AddVehicleScreen> {
         data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
         child: ExpansionTile(
           tilePadding: EdgeInsets.zero,
-          title: const Text('Licence and other dates (optional)', style: TextStyle(fontWeight: FontWeight.w700)),
-          subtitle: const Text('Driving licence number, permit and licence validity. Not part of the Vahan RC.', style: TextStyle(fontSize: 12)),
+          title: const Text('Permits (optional)', style: TextStyle(fontWeight: FontWeight.w700)),
+          subtitle: const Text('Permit and national permit validity, if your vehicle has them.', style: TextStyle(fontSize: 12)),
           childrenPadding: const EdgeInsets.only(bottom: 8),
           children: <Widget>[
             _twoColumns(<Widget>[
-              TextField(
-                controller: _licence,
-                textCapitalization: TextCapitalization.characters,
-                decoration: const InputDecoration(labelText: 'Driving licence number', isDense: true),
-              ),
               for (final (String, String) d in kManualDates)
-                DateField(label: d.$2, value: _dates[d.$1], onChanged: (DateTime? v) => setState(() => _dates[d.$1] = v)),
+                if (d.$1 == 'permit_valid_until' || d.$1 == 'national_permit_valid_until')
+                  DateField(label: d.$2, value: _dates[d.$1], onChanged: (DateTime? v) => setState(() => _dates[d.$1] = v)),
             ]),
           ],
         ),
@@ -811,6 +901,7 @@ class _AddVehicleScreenState extends State<AddVehicleScreen> {
         _preview('Owner', _owner.text.trim()),
         _preview('Mobile', _phone.text.trim()),
         if (_altPhone.text.trim().isNotEmpty) _preview('Alternate mobile', _altPhone.text.trim()),
+        _preview('Driving licence', _licence.text.trim().toUpperCase()),
         if (_lookup != null) ...<Widget>[
           _preview('Maker / model', '${_lookup!['maker_desc'] ?? ''} ${_lookup!['maker_model'] ?? ''}'.trim()),
           _preview('Vehicle class', _lookup!['vehicle_class']),

@@ -174,6 +174,46 @@ export function mapRcRecord(raw: any): Record<string, any> {
   return out;
 }
 
+/**
+ * Maps a PeriOne driving-licence reply to JMR fields. Seen shape:
+ * {"response":[{"response":{"drivingLicenseNumber","nonTransportValidity":"2039-12-19","transportValidity":null,
+ *  "currentLicenseStatus","licenseType","classOfVehicleDetails","dlIssueDate",...}}]}. Name, date of birth,
+ * address and photo come masked ("****") and are left out.
+ */
+export function mapDlRecord(raw: any): Record<string, any> {
+  const find = (value: any, depth = 0): Record<string, any> | null => {
+    if (!value || typeof value !== 'object' || depth > 6) return null;
+    if (!Array.isArray(value) && value.drivingLicenseNumber !== undefined) return value;
+    for (const child of Array.isArray(value) ? value : Object.values(value)) {
+      const found = find(child, depth + 1);
+      if (found) return found;
+    }
+    return null;
+  };
+  const dl = find(raw);
+  if (!dl) return {};
+  const text = (key: string) => {
+    const v = dl[key];
+    if (v === undefined || v === null) return '';
+    const t = String(v).trim();
+    return !t || /^\*+$/.test(t) || /^(null|undefined)$/i.test(t) ? '' : t;
+  };
+  const out: Record<string, any> = {};
+  const number = text('drivingLicenseNumber').toUpperCase().replace(/\s+/g, '');
+  if (number) out.driving_license = number;
+  // Non-transport validity covers motorcycle (MCWG) and car (LMV) driving; transport validity is the TRANS endorsement.
+  const nonTransport = normalizeDateStr(text('nonTransportValidity'));
+  if (nonTransport) out.lmv_mcmg_valid_until = nonTransport;
+  const transport = normalizeDateStr(text('transportValidity'));
+  if (transport) out.transport_valid_until = transport;
+  if (text('currentLicenseStatus')) out.licence_status = text('currentLicenseStatus');
+  if (text('licenseType')) out.licence_type = text('licenseType');
+  if (text('classOfVehicleDetails')) out.licence_classes = text('classOfVehicleDetails');
+  const issued = normalizeDateStr(text('dlIssueDate'));
+  if (issued) out.licence_issue_date = issued;
+  return out;
+}
+
 /** True when an RC record from Vahan is for this registration number (spaces and case ignored). */
 export function rcMatchesVehicle(rc: Record<string, any>, vehicleNumber: string): boolean {
   const norm = (v: any) => String(v ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '');
@@ -236,7 +276,8 @@ export async function getPeriOneBaseConfig(): Promise<{
 export async function callPeriOneApi(
   apiKey: string,
   paramValue: string,
-  extraParams: Record<string, unknown> = {}
+  extraParams: Record<string, unknown> = {},
+  options: { allowDisabled?: boolean } = {}
 ): Promise<{ raw: any; mapped: Record<string, any>; status: number }> {
   const { baseUrl, headers, isConfigured } = await getPeriOneBaseConfig();
   if (!isConfigured) {
@@ -248,8 +289,8 @@ export async function callPeriOneApi(
     [apiKey]
   );
   const api = rows[0];
-  if (!api || !api.enabled) {
-    throw new Error(`PeriOne API [${apiKey}] is disabled or not configured.`);
+  if (!api || (!api.enabled && !options.allowDisabled)) {
+    throw new Error(`The PeriOne lookup "${api?.display_name || apiKey}" is switched off. Turn it on under Settings > Integrations > PeriOne.`);
   }
 
   // Daily quota check
@@ -277,7 +318,10 @@ export async function callPeriOneApi(
     [api.param_name || 'vehicle_number']: paramValue,
   };
 
-  const reqHeaders: Record<string, string> = { ...headers };
+  // The account email (when saved) goes as a query parameter, like the vehicle autofill sends it, not as a header.
+  const { email, ...credentialHeaders } = headers;
+  if (email) url.searchParams.set('email', email);
+  const reqHeaders: Record<string, string> = { ...credentialHeaders };
   if (api.http_method === 'POST' && api.param_location === 'body') {
     reqHeaders['Content-Type'] = 'application/json';
   }
@@ -312,7 +356,10 @@ export async function callPeriOneApi(
 
   if (!response.ok) {
     const errText = await response.text();
-    throw new Error(`PeriOne returned HTTP ${response.status}: ${errText.slice(0, 200)}`);
+    const hint = response.status === 401 || response.status === 403 ? ' Check the Client ID and Client secret.'
+      : response.status === 404 ? ` Check the path "${api.endpoint_path}".`
+      : response.status === 400 || response.status === 422 ? ` Check the input field name "${api.param_name}".` : '';
+    throw new Error(`PeriOne returned HTTP ${response.status}: ${errText.slice(0, 200)}${hint}`);
   }
 
   let raw: any;
@@ -320,6 +367,21 @@ export async function callPeriOneApi(
     raw = await response.json();
   } catch {
     throw new Error('PeriOne returned invalid JSON response.');
+  }
+
+  // PeriOne reports some failures inside an HTTP 200 reply ("code": "400", "responseStatus": "FAILED").
+  // Seen shapes: {"code":"400",...}, {"response":[{"responseStatus":"FAILED","message":...}]},
+  // and {"status":200,"data":{"error":"true","code":"400 BAD_REQUEST","message":"vehiclenumber:is mandatory field."}}.
+  const first = Array.isArray(raw?.response) ? raw.response[0] : undefined;
+  const data = raw?.data && typeof raw.data === 'object' && !Array.isArray(raw.data) ? raw.data : undefined;
+  const okCode = (code: unknown) => code === undefined || code === null || /^(200|0)\b/.test(String(code).trim());
+  const failed = !okCode(raw?.code) || !okCode(data?.code)
+    || String(data?.error ?? raw?.error ?? '').toLowerCase() === 'true' || data?.error === true || raw?.error === true
+    || (first && typeof first.responseStatus === 'string' && first.responseStatus.toUpperCase() !== 'SUCCESS');
+  if (failed) {
+    const reason = String(first?.message || data?.message || raw?.message || first?.responseStatus || data?.code || raw?.code).slice(0, 200);
+    const hint = /mandatory|required|missing/i.test(reason) ? ` (check the input field name; it is "${api.param_name}" now)` : '';
+    throw new Error(`PeriOne could not complete the lookup: ${reason}${hint}`);
   }
 
   // Root unwrapping
@@ -346,6 +408,8 @@ export async function callPeriOneApi(
   // RC lookups: the shared mapper finds the RC record wherever it is nested and maps all 27 fields
   // correctly; the configurable field map only fills anything it does not cover.
   if (RC_API_KEYS.has(apiKey)) Object.assign(mapped, mapRcRecord(raw));
+  // Licence lookups: the licence mapper replaces the old seeded field map, whose names PeriOne does not use.
+  if (apiKey === 'vahan_dl') return { raw, mapped: mapDlRecord(raw), status: 200 };
 
   return { raw, mapped, status: 200 };
 }

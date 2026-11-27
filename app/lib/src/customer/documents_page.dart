@@ -70,13 +70,39 @@ class _DocumentsScreenState extends State<DocumentsScreen> {
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: <Widget>[
                     const Text(
-                      'Information summaries made by JMR from your vehicle\'s Vahan record. They are not official documents.',
+                      'Information summaries and registration certificate templates generated for your vehicle.',
                       style: TextStyle(color: kMuted, fontSize: 13),
                     ),
                     const SizedBox(height: 12),
-                    if ('${v['approval_status']}' == 'approved')
-                      DownloadButtons(vehicle: v)
-                    else
+                    if ('${v['approval_status']}' == 'approved') ...<Widget>[
+                      DownloadButtons(vehicle: v),
+                      const SizedBox(height: 10),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: <Widget>[
+                          FilledButton.icon(
+                            style: FilledButton.styleFrom(
+                              backgroundColor: const Color(0xFF1E3A8A),
+                              foregroundColor: Colors.white,
+                            ),
+                            icon: const Icon(Icons.badge_outlined, size: 18),
+                            label: const Text('View Official RC HTML Template'),
+                            onPressed: () => openVehicleDocument(context, id, 'rc_html'),
+                          ),
+                          if ('${v['driving_license'] ?? ''}'.trim().isNotEmpty)
+                            FilledButton.icon(
+                              style: FilledButton.styleFrom(
+                                backgroundColor: const Color(0xFF0F766E),
+                                foregroundColor: Colors.white,
+                              ),
+                              icon: const Icon(Icons.assignment_ind_outlined, size: 18),
+                              label: const Text('View Official DL HTML Template'),
+                              onPressed: () => openVehicleDocument(context, id, 'dl_html'),
+                            ),
+                        ],
+                      ),
+                    ] else
                       const Text('Available once our team approves this vehicle.', style: TextStyle(fontWeight: FontWeight.w600)),
                   ],
                 ),

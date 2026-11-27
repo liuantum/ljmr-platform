@@ -37,3 +37,20 @@ test('computeVerificationDiff detects matches, mismatches, and missing values', 
   assert.equal(insDiff.status, 'missing_in_vahan');
 });
 
+
+test('driving licence reply maps to the licence number and LMV / TRANS validity', async () => {
+  const { mapDlRecord } = await import('../src/perione.js');
+  const reply = { response: [{ response: {
+    dlIssueDate: '2019-12-20', drivingLicenseNumber: 'TS20820190014925', address: '******', gender: 'Male        ',
+    dateOfBirth: '**********', licenseHolderName: '*****', transportValidity: null, licenseType: 'Non-Transport',
+    currentLicenseStatus: 'Active', classOfVehicleDetails: 'Motor Cycle with Gear(Non Transport), LIGHT MOTOR VEHICLE',
+    nonTransportValidity: '2039-12-19',
+  }, responseStatus: 'SUCCESS', message: null }], error: 'false', code: '200', message: 'Success' };
+  const m = mapDlRecord(reply);
+  assert.equal(m.driving_license, 'TS20820190014925');
+  assert.equal(m.lmv_mcmg_valid_until, '2039-12-19');
+  assert.equal(m.transport_valid_until, undefined);
+  assert.equal(m.licence_status, 'Active');
+  assert.equal(m.licence_issue_date, '2019-12-20');
+  assert.equal(m.holder_name, undefined);
+});

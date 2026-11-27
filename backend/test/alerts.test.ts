@@ -12,13 +12,18 @@ test('getAlertSettings returns default thresholds and templates', async () => {
   assert.equal(settings.templateMap.expired, 'veh_docs2109');
   assert.equal(settings.templateMap.critical, 'veh_docexp219');
   assert.equal(settings.templateMap.urgent, 'veh_doc7re219');
-  assert.equal(settings.templateMap.warning, 'veh_doc15re219');
+  assert.equal(settings.templateMap.warning, 'veh_doc15ren09');
 
   // Verify pickTemplateForThreshold
-  assert.equal(pickTemplateForThreshold(0, settings.templateMap), 'veh_docs2109');
+  // Bands: expired (day after expiry), 0-3 days very soon, 4-7 days, 8+ days.
+  assert.equal(pickTemplateForThreshold(-1, settings.templateMap), 'veh_docs2109');
+  assert.equal(pickTemplateForThreshold(0, settings.templateMap), 'veh_docexp219');
   assert.equal(pickTemplateForThreshold(1, settings.templateMap), 'veh_docexp219');
-  assert.equal(pickTemplateForThreshold(5, settings.templateMap), 'veh_doc7re219');
-  assert.equal(pickTemplateForThreshold(15, settings.templateMap), 'veh_doc15re219');
+  assert.equal(pickTemplateForThreshold(3, settings.templateMap), 'veh_docexp219');
+  assert.equal(pickTemplateForThreshold(4, settings.templateMap), 'veh_doc7re219');
+  assert.equal(pickTemplateForThreshold(7, settings.templateMap), 'veh_doc7re219');
+  assert.equal(pickTemplateForThreshold(10, settings.templateMap), 'veh_doc15ren09');
+  assert.equal(pickTemplateForThreshold(15, settings.templateMap), 'veh_doc15ren09');
 });
 
 test.after(async () => {

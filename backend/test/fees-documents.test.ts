@@ -55,8 +55,21 @@ after(async () => {
   await pool.end();
 });
 
+/** Records a Vahan licence check for a test customer, as a successful "Fill from my licence" would. */
+async function verifiedLicence(email: string, licence: string) {
+  const id = (await pool.query('SELECT id FROM accounts WHERE email=$1', [email])).rows[0].id;
+  await pool.query("INSERT INTO licence_checks(account_id, driving_license, lmv_mcmg_valid_until) VALUES($1,$2,'2039-12-19')", [id, licence]);
+}
+
+test('customers must give a driving licence when they add a vehicle', async () => {
+  const add = await api('/api/customer/vehicles', 'POST', { vehicle_number: 'FDTEST09', owner_name: 'No Licence', owner_phone: '9811112222' }, customer);
+  assert.equal(add.status, 400);
+  assert.match(add.data.error, /driving licence/i);
+});
+
 test('a customer-added vehicle owes the registration fee until the payment is confirmed', async () => {
-  const add = await api('/api/customer/vehicles', 'POST', { vehicle_number: 'FDTEST01', owner_name: 'Fee Owner', owner_phone: '9811112222' }, customer);
+  await verifiedLicence('customer1@feedocs.test', 'TS20820190014925');
+  const add = await api('/api/customer/vehicles', 'POST', { vehicle_number: 'FDTEST01', owner_name: 'Fee Owner', owner_phone: '9811112222', driving_license: 'TS20820190014925' }, customer);
   assert.equal(add.status, 201);
   assert.equal(add.data.vehicle.registration_fee_status, 'unpaid');
   assert.ok(add.data.registration_fee > 0);

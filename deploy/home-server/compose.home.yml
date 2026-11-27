@@ -1,0 +1,6 @@
+# Extra settings for running LJMR on a home server (see deploy/home-server/README.md).
+# The website is published only on this machine; the Cloudflare tunnel makes it public over HTTPS.
+services:
+  web:
+    ports:
+      - "127.0.0.1:8088:80"

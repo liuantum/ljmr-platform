@@ -5,6 +5,7 @@ import '../core/format.dart';
 import '../core/rc_fields.dart';
 import '../core/session.dart';
 import '../core/widgets.dart';
+import 'licence_lookup.dart';
 import 'vehicle_lookup.dart';
 
 /// Add or edit a vehicle (admin and staff). Pass [existing] to edit.
@@ -43,6 +44,10 @@ class _VehicleFormScreenState extends State<VehicleFormScreen> {
   late bool _lifetimeTax = widget.existing != null && isLifetimeTax(widget.existing!);
   late String? _staffId = widget.existing?['assigned_staff_id'] == null ? null : '${widget.existing?['assigned_staff_id']}';
   Json _vahan = <String, dynamic>{};
+  final TextEditingController _dob = TextEditingController();
+  bool _licenceBusy = false;
+  String? _licenceError;
+  String? _licenceInfo;
   bool _fromVahan = false;
   bool _busy = false;
   String? _error;
@@ -63,6 +68,7 @@ class _VehicleFormScreenState extends State<VehicleFormScreen> {
 
   @override
   void dispose() {
+    _dob.dispose();
     _plate.dispose();
     for (final TextEditingController c in _text.values) {
       c.dispose();
@@ -92,6 +98,30 @@ class _VehicleFormScreenState extends State<VehicleFormScreen> {
       setState(() => _error = error.message);
     } finally {
       if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  /// Licence number and LMV / MCWG and TRANS validity from Vahan (PeriOne driving licence lookup).
+  Future<void> _fetchLicence() async {
+    setState(() {
+      _licenceBusy = true;
+      _licenceError = null;
+    });
+    try {
+      final Json licence = await lookupLicence(_text['driving_license']!.text, _dob.text);
+      setState(() {
+        _text['driving_license']!.text = '${licence['driving_license']}';
+        for (final String key in <String>['lmv_mcmg_valid_until', 'transport_valid_until']) {
+          final DateTime? date = parseDate(licence[key]);
+          if (date != null) _dates[key] = date;
+        }
+        _licenceInfo = licenceSummary(licence);
+      });
+      if (mounted) showMessage(context, 'Licence details filled in from Vahan.');
+    } on ApiException catch (error) {
+      setState(() => _licenceError = error.message);
+    } finally {
+      if (mounted) setState(() => _licenceBusy = false);
     }
   }
 
@@ -274,17 +304,50 @@ class _VehicleFormScreenState extends State<VehicleFormScreen> {
                 child: _grid(g.$2.where((RcField f) => f.key != 'vehicle_number').map(_rcInput).toList()),
               ),
           Panel(
-            title: 'Other dates (optional)',
+            title: 'Driving licence (optional)',
             subtitle:
-                'Not part of the Vahan RC. Add them when the owner has them; they get expiry alerts too. '
-                'The licence number and LMV / TRANS dates print on the JMR Licence Card.',
+                "Enter the licence number and the holder's date of birth, then fill the licence validity from Vahan. "
+                'The licence number and LMV / TRANS dates print on the JMR Licence Card and get expiry alerts.',
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: <Widget>[
+                _grid(<Widget>[
+                  TextField(
+                    controller: _text['driving_license'],
+                    textCapitalization: TextCapitalization.characters,
+                    decoration: inputStyle('Driving licence number'),
+                  ),
+                  TextField(
+                    controller: _dob,
+                    keyboardType: TextInputType.datetime,
+                    decoration: inputStyle("Holder's date of birth", helper: 'Day-month-year, e.g. 26-02-1993. Only used for the lookup.'),
+                  ),
+                  FilledButton.tonalIcon(
+                    onPressed: _licenceBusy || _busy ? null : _fetchLicence,
+                    icon: _licenceBusy
+                        ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
+                        : const Icon(Icons.cloud_download_outlined),
+                    label: Text(_licenceBusy ? 'Looking up…' : 'Fill from licence (Vahan)'),
+                  ),
+                  _dateInput('lmv_mcmg_valid_until', 'LMV / MCWG licence valid until'),
+                  _dateInput('transport_valid_until', 'TRANS licence valid until'),
+                ]),
+                if (_licenceError != null) ...<Widget>[const SizedBox(height: 8), Notice(_licenceError!)],
+                if (_licenceInfo != null) ...<Widget>[const SizedBox(height: 8), Notice(_licenceInfo!, success: true)],
+                const SizedBox(height: 4),
+                const Text(
+                  "Vahan hides the licence holder's name, date of birth, address and photo, so the owner name is entered above.",
+                  style: TextStyle(color: kMuted, fontSize: 12),
+                ),
+              ],
+            ),
+          ),
+          Panel(
+            title: 'Permits (optional)',
+            subtitle: 'Not part of the Vahan RC. Add them when the vehicle has them; they get expiry alerts too.',
             child: _grid(<Widget>[
-              TextField(
-                controller: _text['driving_license'],
-                textCapitalization: TextCapitalization.characters,
-                decoration: inputStyle('Driving licence number'),
-              ),
-              ...kManualDates.map(((String, String) d) => _dateInput(d.$1, d.$2)),
+              _dateInput('permit_valid_until', 'Permit valid until'),
+              _dateInput('national_permit_valid_until', 'National permit valid until'),
             ]),
           ),
           Align(

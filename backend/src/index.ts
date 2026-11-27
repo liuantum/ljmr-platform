@@ -10,11 +10,14 @@ import { createPaymentLink, fetchPaymentLinkStatus, type GatewayConfig } from '.
 import { EVENT_ALERT_CHANNELS, eventAlertChannels, notifyCustomer } from './notify.js';
 import { defaultBranding, detectLogoMime, loadBranding, sanitizeBranding } from './vehicle-summary.js';
 import { buildCompliancePdf, buildTemplatePdf, FIELD_CATALOGUE, FIXED_NOTICE, loadTemplates, SAMPLE_VEHICLE, sanitizeTemplate, TEMPLATE_FIELDS, TEMPLATE_KEYS, type TemplateKey } from './document-templates.js';
+import { buildRcFullHtml, type RcTemplateData } from './rc-html-template.js';
+import { buildDlFullHtml, type DlTemplateData } from './dl-html-template.js';
 import { requestOtp, verifyOtp, normalizeMobile as normalizeMobileOtp } from './otp.js';
-import { getAlertSettings, collectPendingAlerts, dispatchAlerts, pruneOldMessageLogs, pickTemplateForThreshold, creditStaffAlert, MONITORED_DOCUMENTS } from './alerts-engine.js';
-import { callPeriOneApi, verifyVehicleWithVahan, runWeeklyReVerification, normalizeDateStr, getPeriOneBaseConfig, mapRcRecord, rcMatchesVehicle } from './perione.js';
+import { getAlertSettings, collectPendingAlerts, dispatchAlerts, pruneOldMessageLogs, pickTemplateForThreshold, creditStaffAlert, MONITORED_DOCUMENTS, alertBand, displayDate } from './alerts-engine.js';
+import { callPeriOneApi, locateRcRecord, verifyVehicleWithVahan, runWeeklyReVerification, normalizeDateStr, getPeriOneBaseConfig, mapRcRecord, rcMatchesVehicle } from './perione.js';
 import { fetchReportData, generateReportCsv, generateReportPdf, type ReportType } from './reports.js';
 import { generateReceiptPdf } from './receipt-pdf.js';
+import { BHASHSMS_DEFAULTS, BHASHSMS_TEMPLATE_KEYS, TEMPLATE_NAME, bhashsmsParam, bhashsmsRejected, bhashsmsUrl } from './bhashsms.js';
 import { asPlacement, cachedMedia, decodeBase64, detectAdMime, forgetMedia, MAX_AD_IMAGE_BYTES, MAX_AD_VIDEO_BYTES, MAX_APP_LOGO_BYTES, readAdFields, sendMedia } from './ads.js';
 
 type Account = { id: string; full_name: string; email: string; role: 'admin' | 'staff' | 'customer'; status: string };
@@ -33,6 +36,13 @@ app.use(cors({ origin: (origin, callback) => callback(null, !origin || allowedOr
 const jsonBody = express.json({ limit: '8mb' }), adUploadBody = express.json({ limit: '36mb' });
 app.use((req, res, next) => (/^\/api\/promotions(\/\d+)?$/.test(req.path) && (req.method === 'POST' || req.method === 'PATCH') ? adUploadBody : jsonBody)(req, res, next));
 app.disable('x-powered-by');
+// Provider failures (PeriOne, BhashSMS, payment gateways) answer 424 "Failed Dependency", never 502/504:
+// Cloudflare replaces a 502/504 from the server with its own error page, which hides the real message.
+app.use((_req, res, next) => {
+  const status = res.status.bind(res);
+  res.status = (code: number) => status(code === 502 || code === 504 ? 424 : code);
+  next();
+});
 // In production requests pass through Coolify's proxy (Traefik) and the web container's nginx.
 // Trusting those hops makes req.ip the real visitor address, which the rate limits depend on.
 const trustedProxies = Number(process.env.TRUST_PROXY_HOPS ?? (process.env.NODE_ENV === 'production' ? 2 : 0));
@@ -231,42 +241,23 @@ app.post('/api/integrations/vehicle-lookup', asyncRoute(async(req,res)=>{
   if(!attempt||attempt.resetAt<=now)lookupAttempts.set(ip,{count:1,resetAt:now+15*60_000});else attempt.count++;
   const vehicleNumber=String(req.body?.vehicle_number||'').trim().toUpperCase();
   if(!/^[A-Z0-9 -]{4,20}$/.test(vehicleNumber))return res.status(400).json({error:'Enter a valid vehicle registration number.'});
-  const {rows}=await pool.query('SELECT * FROM integration_configs WHERE service_key=$1 AND enabled=true',['vehicle_by_number']);
-  const config=rows[0];if(!config)return res.status(503).json({error:'Vehicle lookup is not configured. Continue with manual entry or contact an administrator.'});
-  let url:URL;try{url=new URL(config.endpoint_path,config.base_url.endsWith('/')?config.base_url:`${config.base_url}/`);}catch{return res.status(503).json({error:'Vehicle lookup configuration is invalid.'});}
-  if(url.origin!==new URL(config.base_url).origin)return res.status(503).json({error:'Vehicle lookup endpoint must use the configured provider host.'});
-  const headers:Record<string,string>={'Accept':'application/json'};
-  let providerHeaders:Record<string,string>={};
-  try{if(config.headers_ciphertext)providerHeaders=JSON.parse(decryptIntegrationSecret(config.headers_ciphertext));}catch{return res.status(503).json({error:'Stored integration credentials could not be read. Ask an administrator to re-save them.'});}
-  const clientId=providerHeaders.client_id||providerHeaders['X-Client-Id'],clientSecret=providerHeaders.client_secret||providerHeaders['X-Client-Secret'],email=providerHeaders.email||providerHeaders['X-Client-Email'];
-  for(const key of ['X-Client-Id','X-Client-Secret','X-Client-Email'])delete providerHeaders[key];
-  if(clientId)providerHeaders.client_id=clientId;if(clientSecret)providerHeaders.client_secret=clientSecret;
-  Object.assign(headers,providerHeaders);
-  if(email)url.searchParams.set('email',email);
-  let response:globalThis.Response;
-  try{
-    if(config.http_method==='GET'||config.param_location==='query'){
-      for(const [key,value] of Object.entries(config.request_params||{}))url.searchParams.set(key,typeof value==='string'?value:JSON.stringify(value));
-      url.searchParams.set(config.param_name,vehicleNumber);
-    }
-    const bodyParams={...(config.request_params||{}),[config.param_name]:vehicleNumber};
-    response=await fetch(url,{method:config.http_method,headers,signal:AbortSignal.timeout(12000),...(config.http_method==='POST'&&config.param_location==='body'?{body:JSON.stringify(bodyParams),headers:{...headers,'Content-Type':'application/json'}}:{})});
-  }catch{return res.status(502).json({error:'Vehicle lookup provider could not be reached.'});}
-  if(!response.ok)return res.status(502).json({error:'Vehicle lookup provider returned an error.'});
-  let result:any;try{result=await response.json();}catch{return res.status(502).json({error:'Vehicle lookup provider returned an unreadable response.'});}
-  const path=(value:any,dotPath:string)=>dotPath.split('.').filter(Boolean).reduce((item,key)=>item==null?undefined:item[key],value);
-  const configured=config.response_root?path(result,config.response_root):result;
-  const locateRc=(value:any,depth=0):any=>{if(!value||typeof value!=='object'||depth>5)return null;if(!Array.isArray(value)&&(value.rcRegnNo!==undefined||value.vehicle_number!==undefined||value.registration_number!==undefined))return value;const children=Array.isArray(value)?value:[value.data,value.result,value.response,value.vehicle,value.vehicleDetails,value.rcDetails,...Object.values(value)];for(const child of children){const found=locateRc(child,depth+1);if(found)return found;}return null;};
-  const source=locateRc(configured)||configured;
-  const rc:any=source||{};
-  const pick=(...keys:string[])=>{for(const key of keys){const value=path(rc,key);if(value!==undefined&&value!==null&&String(value).trim()!=='')return value;}return undefined;};
-  const mapped:Record<string,any>={};for(const [field,responsePath] of Object.entries(config.field_map||{})){const value=path(source,String(responsePath));if(value!==undefined)mapped[field]=value;}
-  const findQr=(value:any,depth=0):string|undefined=>{if(!value||typeof value!=='object'||depth>7)return;for(const [key,item] of Object.entries(value)){if(/qr|qrcode/i.test(key)&&typeof item==='string'&&item.length>80)return item;const found=findQr(item,depth+1);if(found)return found;}};
-  const qr=findQr(result);
-  const rcFields:Record<string,any>={...mapRcRecord(result),vahan_data:result};
-  for(const [key,value] of Object.entries(rcFields))if(value!==undefined)mapped[key]=value;
-  if(!mapped.owner_name)mapped.owner_name=pick('rcOwnerName','rcOwner','owner_name','ownerName','owner_name_as_per_rc')||'';
-  if(!mapped.owner_phone)mapped.owner_phone=pick('rcOwnerMobileNo','rcMobileNo','owner_phone','ownerMobile','mobile_number')||'';
+  // Same PeriOne call as Settings > Integrations > PeriOne > Test: path, credentials, daily limit and error checks.
+  let result:{raw:any;mapped:Record<string,any>};
+  try{result=await callPeriOneApi('vehicledetailsbynumber',vehicleNumber);}
+  catch(error:any){
+    const message=String(error?.message||'');
+    if(/switched off|not configured/i.test(message))return res.status(503).json({error:'Vehicle lookup is not set up yet. Fill in the details by hand, or ask an administrator to turn on PeriOne.'});
+    console.warn(`Vahan lookup for ${vehicleNumber} failed:`,message);
+    return res.status(424).json({error:`Vahan lookup failed: ${message.replace(/^PeriOne could not complete the lookup: /,'')}`});
+  }
+  const raw=result.raw;
+  const mapped:Record<string,any>={...result.mapped,...mapRcRecord(raw)};
+  for(const [key,value] of Object.entries(mapped))if(typeof value==='string'&&/^\*+$/.test(value.trim()))delete mapped[key]; // Vahan masks addresses
+  if(!mapped.vehicle_number)return res.status(404).json({error:`Vahan returned no RC details for ${vehicleNumber}. Check the number, or fill in the details by hand.`});
+  const pickRaw=(...keys:string[])=>{const rc=locateRcRecord(raw)||{};for(const key of keys){const value=rc[key];if(value!==undefined&&value!==null&&String(value).trim()!==''&&!/^\*+$/.test(String(value).trim()))return value;}return undefined;};
+  if(!mapped.owner_name)mapped.owner_name=pickRaw('rcOwnerName','rcOwner','owner_name','ownerName')||'';
+  if(!mapped.owner_phone)mapped.owner_phone=pickRaw('rcOwnerMobileNo','rcMobileNo','owner_phone','ownerMobile','mobile_number')||'';
+  mapped.vahan_data=raw;
   res.json({vehicle:mapped,source:'perione',checked_at:new Date().toISOString()});
 }));
 app.get('/api/public/vehicles/:number', asyncRoute(async(req,res)=>{
@@ -766,6 +757,16 @@ app.post('/api/customer/vehicles', requireAccount, requireRole('customer'), asyn
   const columns=['customer_id','created_by','vehicle_number','owner_name','owner_phone','approval_status','registration_fee_status'];
   const ownerName=String(req.body?.owner_name||customer.rows[0].full_name).trim(),ownerPhone=String(req.body?.owner_phone||customer.rows[0].phone||'').trim();
   if(ownerName.length<2||ownerName.length>180)return res.status(400).json({error:'Enter a valid registered owner name.'});
+  // A driving licence is required. When the Vahan licence lookup is on, it must be one this customer verified
+  // in the last day, and its LMV / TRANS validity comes from that check, not from the app.
+  const licence=String(req.body?.driving_license||'').trim().toUpperCase().replace(/\s+/g,'');
+  if(licence.length<6)return res.status(400).json({error:'Enter your driving licence number.'});
+  const dlLookup=(await pool.query("SELECT enabled FROM perione_api_configs WHERE api_key='vahan_dl'")).rows[0]?.enabled===true&&(await getPeriOneBaseConfig()).isConfigured;
+  if(dlLookup){
+    const check=(await pool.query("SELECT lmv_mcmg_valid_until::text AS lmv, transport_valid_until::text AS trans FROM licence_checks WHERE account_id=$1 AND driving_license=$2 AND checked_at > NOW() - INTERVAL '1 day' ORDER BY checked_at DESC LIMIT 1",[req.account!.id,licence])).rows[0];
+    if(!check)return res.status(400).json({error:'Fetch your driving licence from Vahan first (enter the number and your date of birth, then tap "Fill from my licence").'});
+    req.body={...req.body,driving_license:licence,lmv_mcmg_valid_until:check.lmv,transport_valid_until:check.trans};
+  }else req.body={...req.body,driving_license:licence};
   const fee=await registrationFee();
   const values:unknown[]=[customer.rows[0].id,customer.rows[0].id,plate,ownerName,ownerPhone||null,'pending',fee.enabled?'unpaid':'not_required'];
   for(const key of fields){columns.push(key);values.push(key==='vahan_data'?(typeof req.body?.[key]==='string'?(req.body[key]||'{}'):JSON.stringify(req.body?.[key]||{})):(new Set(['insurance_policy_no','financer','manufacturer_month_year','insurance_company','present_address','permanent_address','body_type_desc','tax_valid_until_text','maker_desc','maker_model','vehicle_type','emission_norm','color']).has(key)?String(req.body?.[key]||''):(req.body?.[key]===''||req.body?.[key]===undefined?null:req.body?.[key])));}
@@ -1100,7 +1101,6 @@ app.patch('/api/settings/admin-alerts', requireAccount, requireRole('admin'), as
 }));
 
 type AlertDocument = { key: string; name: string; expires_on: string; days_left: number; band: string; template: string };
-const alertBand = (days: number) => days <= 0 ? 'expired' : days <= 1 ? 'critical' : days <= 7 ? 'urgent' : 'warning';
 
 /** The vehicle's dated documents, most urgent first, each with the WhatsApp template its urgency picks. */
 async function vehicleAlertOptions(vehicleId: string) {
@@ -1151,13 +1151,13 @@ app.post('/api/vehicles/:id/send-alert', requireAccount, requireRole('admin', 's
     || 'Dear {{owner_name}}, {{document}} for {{vehicle_number}} expires on {{expires_on}}. Please renew promptly.';
   const owner = vehicle.owner_name || 'Vehicle Owner';
   const message = String(body).replaceAll('{{owner_name}}', owner).replaceAll('{{vehicle_number}}', vehicle.vehicle_number)
-    .replaceAll('{{document}}', doc.name).replaceAll('{{expires_on}}', doc.expires_on);
+    .replaceAll('{{document}}', doc.name).replaceAll('{{expires_on}}', displayDate(doc.expires_on));
   const result = await deliverAndLog(channel as 'whatsapp' | 'sms', destination, message, {
     template: channel === 'whatsapp' ? doc.template : undefined,
-    params: channel === 'whatsapp' ? [vehicle.vehicle_number, `${doc.name} (expires ${doc.expires_on})`] : [],
+    params: channel === 'whatsapp' ? [vehicle.vehicle_number, `${doc.name} (${doc.days_left < 0 ? 'expired' : 'expires'} ${displayDate(doc.expires_on)})`] : [],
     sentBy: req.account!.id,
   });
-  if (!result.sent) return res.status(502).json({ error: `The alert could not be sent: ${result.error}` });
+  if (!result.sent) return res.status(424).json({ error: `The alert could not be sent: ${result.error}` });
   await pool.query('UPDATE vehicles SET last_alert_at=NOW() WHERE id=$1', [vehicle.id]);
   if (req.account!.role === 'staff') await creditStaffAlert(req.account!.id, channel);
   await logActivity(req, req.account!.id, 'alert_sent', `Sent ${doc.name} alert for ${vehicle.vehicle_number} by ${channel} to the ${which} number`);
@@ -1331,17 +1331,17 @@ async function channelEnabled(channel: 'sms' | 'whatsapp' | 'email') {
 }
 
 /** Sends one message and records the outcome in message_logs. Never throws; returns whether it was sent. */
-async function deliverAndLog(channel: 'sms' | 'whatsapp' | 'email', destination: string, message: string, opts: { template?: string; params?: string[]; subject?: string; sentBy?: string | number | null } = {}) {
+async function deliverAndLog(channel: 'sms' | 'whatsapp' | 'email', destination: string, message: string, opts: { template?: string; params?: string[]; subject?: string; sentBy?: string | number | null; auth?: boolean } = {}) {
   try {
-    const r = await sendNotification(channel, destination, message, opts.template, opts.params || [], opts.subject);
+    const r = await sendNotification(channel, destination, message, opts.template, opts.params || [], opts.subject, { auth: opts.auth === true });
     await pool.query("INSERT INTO message_logs(channel,destination,message,status,provider_reference,provider_response,sent_at,sent_by) VALUES($1,$2,$3,'sent',$4,$5,NOW(),$6)",
       [channel, destination, message, r.providerReference, r.responseText, opts.sentBy ?? null]);
-    return { sent: true as const, error: '' };
+    return { sent: true as const, error: '', providerReference: r.providerReference };
   } catch (error) {
     const text = error instanceof Error ? error.message : String(error);
     await pool.query("INSERT INTO message_logs(channel,destination,message,status,provider_response,sent_by) VALUES($1,$2,$3,'failed',$4,$5)",
       [channel, destination, message, text.slice(0, 1000), opts.sentBy ?? null]).catch(() => undefined);
-    return { sent: false as const, error: text };
+    return { sent: false as const, error: text, providerReference: '' };
   }
 }
 
@@ -1453,18 +1453,18 @@ app.post('/api/customer/payments/link', requireAccount, requireRole('customer'),
     res.status(201).json({ transaction_id: tx.id, reference, amount: fee, url: link.url, provider: gateway.provider });
   } catch (error) {
     await pool.query("UPDATE transactions SET status='failed',updated_at=NOW() WHERE id=$1", [tx.id]);
-    res.status(502).json({ error: error instanceof Error ? error.message : 'The payment could not be started.' });
+    res.status(424).json({ error: error instanceof Error ? error.message : 'The payment could not be started.' });
   }
 }));
 app.post('/api/customer/payments/:id/refresh', requireAccount, requireRole('customer'), asyncRoute(async (req, res) => {
   const tx = (await pool.query('SELECT * FROM transactions WHERE id=$1 AND customer_id=$2', [req.params.id, req.account!.id])).rows[0];
   if (!tx) return res.status(404).json({ error: 'Payment not found.' });
-  try { res.json({ status: await refreshLinkPayment(tx) }); } catch (error) { res.status(502).json({ error: error instanceof Error ? error.message : 'Status check failed.' }); }
+  try { res.json({ status: await refreshLinkPayment(tx) }); } catch (error) { res.status(424).json({ error: error instanceof Error ? error.message : 'Status check failed.' }); }
 }));
 app.post('/api/payments/:id/refresh', requireAccount, requireRole('admin'), asyncRoute(async (req, res) => {
   const tx = (await pool.query('SELECT * FROM transactions WHERE id=$1', [req.params.id])).rows[0];
   if (!tx) return res.status(404).json({ error: 'Payment not found.' });
-  try { res.json({ status: await refreshLinkPayment(tx) }); } catch (error) { res.status(502).json({ error: error instanceof Error ? error.message : 'Status check failed.' }); }
+  try { res.json({ status: await refreshLinkPayment(tx) }); } catch (error) { res.status(424).json({ error: error instanceof Error ? error.message : 'Status check failed.' }); }
 }));
 // The provider sends the customer here after paying. Check the status, then tell them to return to JMR.
 app.get('/api/payments/return', asyncRoute(async (req, res) => {
@@ -1539,7 +1539,7 @@ app.post('/api/customer/payments/:id/verify', requireAccount, requireRole('custo
     const publicKey=String(metadata.gateway_public_key||'');
     const paymentResponse=await fetch(`https://api.razorpay.com/v1/payments/${encodeURIComponent(paymentId)}`,{headers:{Authorization:`Basic ${Buffer.from(`${publicKey}:${secret}`).toString('base64')}`},signal:AbortSignal.timeout(15000)});
     const payment:any=await paymentResponse.json();
-    if(!paymentResponse.ok)return res.status(502).json({error:'Razorpay payment status could not be checked.'});
+    if(!paymentResponse.ok)return res.status(424).json({error:'Razorpay payment status could not be checked.'});
     if(payment.order_id!==tx.provider_order_id||Number(payment.amount)!==Math.round(Number(tx.amount)*100)||payment.currency!=='INR')return res.status(400).json({error:'Verified payment details do not match this registration fee.'});
     if(payment.status!=='captured')return res.json({status:'pending'});
     await pool.query("UPDATE transactions SET status='success',provider_payment_id=$1,method='razorpay',updated_at=NOW() WHERE id=$2 AND status='pending'",[paymentId,tx.id]);
@@ -1548,10 +1548,10 @@ app.post('/api/customer/payments/:id/verify', requireAccount, requireRole('custo
   }
   const environment=metadata.gateway_environment==='live'?'live':'sandbox', base=environment==='live'?'https://api.cashfree.com/pg':'https://sandbox.cashfree.com/pg';
   const statusResponse=await fetch(`${base}/orders/${encodeURIComponent(tx.provider_order_id)}`,{headers:{'x-api-version':String(metadata.gateway_api_version||configResult.rows[0]?.gateway_api_version||'2026-01-01'),'x-client-id':String(metadata.gateway_public_key||''),'x-client-secret':secret},signal:AbortSignal.timeout(15000)});
-  const statusData:any=await statusResponse.json();if(!statusResponse.ok)return res.status(502).json({error:'Cashfree payment status could not be checked.'});
+  const statusData:any=await statusResponse.json();if(!statusResponse.ok)return res.status(424).json({error:'Cashfree payment status could not be checked.'});
   if(statusData.order_status==='PAID'&&Number(statusData.order_amount)===Number(tx.amount)&&statusData.order_currency==='INR'){
     const paymentsResponse=await fetch(`${base}/orders/${encodeURIComponent(tx.provider_order_id)}/payments`,{headers:{'x-api-version':String(metadata.gateway_api_version||configResult.rows[0]?.gateway_api_version||'2026-01-01'),'x-client-id':String(metadata.gateway_public_key||''),'x-client-secret':secret},signal:AbortSignal.timeout(15000)});
-    const paymentsData:any=await paymentsResponse.json();if(!paymentsResponse.ok)return res.status(502).json({error:'Cashfree payment details could not be checked.'});
+    const paymentsData:any=await paymentsResponse.json();if(!paymentsResponse.ok)return res.status(424).json({error:'Cashfree payment details could not be checked.'});
     const paidPayment=(Array.isArray(paymentsData)?paymentsData:[]).find(payment=>payment.payment_status==='SUCCESS'&&Number(payment.payment_amount)===Number(tx.amount)&&payment.payment_currency==='INR');
     if(!paidPayment)return res.json({status:'pending'});
     await pool.query("UPDATE transactions SET status='success',provider_payment_id=$1,method='cashfree',updated_at=NOW() WHERE id=$2 AND status='pending'",[paidPayment.cf_payment_id,tx.id]);
@@ -1889,7 +1889,7 @@ async function sendVehicleSummary(res: Response, vehicle: any, kind: 'card' | 'l
 const summaryKinds={'card.pdf':'card','licence.pdf':'licence'} as const;
 // Short-lived, single-use download links. The Flutter apps open these in the device browser,
 // which does not carry the app's session cookie.
-const downloadLinks=new Map<string,{accountId:string;role:Account['role'];vehicleId:string;kind:'card'|'licence'|'file'|'receipt';documentId?:string;transactionId?:string;expires:number}>();
+const downloadLinks=new Map<string,{accountId:string;role:Account['role'];vehicleId:string;kind:'card'|'licence'|'rc_html'|'dl_html'|'file'|'receipt';documentId?:string;transactionId?:string;expires:number}>();
 const vehicleForAccount=(vehicleId:string,accountId:string,role:Account['role'])=>pool.query(`SELECT v.* FROM vehicles v WHERE v.id=$1 AND ($2='admin' OR ($2='staff' AND v.assigned_staff_id=$3) OR ($2='customer' AND v.customer_id=$3 AND v.approval_status='approved'))`,[vehicleId,role,accountId]);
 app.post('/api/download-links',requireAccount,asyncRoute(async(req,res)=>{
   const kind=String(req.body?.kind||''),vehicleId=String(req.body?.vehicle_id||'');
@@ -1904,11 +1904,11 @@ app.post('/api/download-links',requireAccount,asyncRoute(async(req,res)=>{
     downloadLinks.set(token,{accountId:String(req.account!.id),role:req.account!.role,vehicleId:'',kind,...(kind==='file'?{documentId:id}:{transactionId:id}),expires:Date.now()+120_000});
     return res.status(201).json({path:`/api/downloads/${token}`,expires_in:120});
   }
-  if(!['card','licence'].includes(kind)||!/^\d+$/.test(vehicleId))return res.status(400).json({error:'Choose a vehicle and a document to download.'});
+  if(!['card','licence','rc_html','dl_html'].includes(kind)||!/^\d+$/.test(vehicleId))return res.status(400).json({error:'Choose a vehicle and a document to download.'});
   const {rows}=await vehicleForAccount(vehicleId,String(req.account!.id),req.account!.role);if(!rows[0])return res.status(404).json({error:'Approved vehicle not found.'});
-  if(kind==='licence'&&!String(rows[0].driving_license||'').trim())return res.status(404).json({error:'No driving licence number is saved for this vehicle record.'});
+  if((kind==='licence'||kind==='dl_html')&&!String(rows[0].driving_license||'').trim())return res.status(404).json({error:'No driving licence number is saved for this vehicle record.'});
   const now=Date.now();for(const [key,link] of downloadLinks)if(link.expires<now)downloadLinks.delete(key);
-  const token=randomBytes(24).toString('base64url');downloadLinks.set(token,{accountId:String(req.account!.id),role:req.account!.role,vehicleId,kind:kind as 'card'|'licence',expires:now+120_000});
+  const token=randomBytes(24).toString('base64url');downloadLinks.set(token,{accountId:String(req.account!.id),role:req.account!.role,vehicleId,kind:kind as 'card'|'licence'|'rc_html'|'dl_html',expires:now+120_000});
   res.status(201).json({path:`/api/downloads/${token}`,expires_in:120});
 }));
 app.get('/api/downloads/:token',asyncRoute(async(req,res)=>{
@@ -1925,6 +1925,21 @@ app.get('/api/downloads/:token',asyncRoute(async(req,res)=>{
     res.setHeader('Content-Type','application/pdf');res.setHeader('Content-Disposition',`inline; filename="${receipt.name}"`);return res.send(receipt.pdf);
   }
   const {rows}=await vehicleForAccount(link.vehicleId,link.accountId,link.role);if(!rows[0])return res.status(404).send('Vehicle not found.');
+  if(link.kind==='rc_html'){
+    const { branding, logo } = await loadBranding();
+    const logoBase64 = logo ? `data:${logo.mime};base64,${logo.data.toString('base64')}` : undefined;
+    const site = branding.site_url || fallbackSiteUrl();
+    const html = await buildRcFullHtml(rows[0] as RcTemplateData, site, logoBase64);
+    res.setHeader('Content-Type', 'text/html; charset=utf-8');
+    return res.send(html);
+  }
+  if(link.kind==='dl_html'){
+    const { branding } = await loadBranding();
+    const site = branding.site_url || fallbackSiteUrl();
+    const html = await buildDlFullHtml(rows[0] as DlTemplateData, site);
+    res.setHeader('Content-Type', 'text/html; charset=utf-8');
+    return res.send(html);
+  }
   await sendVehicleSummary(res,rows[0],link.kind as 'card'|'licence',link.role);
 }));
 app.get(Object.keys(summaryKinds).map(file=>`/api/customer/vehicles/:id/documents/${file}`),requireAccount,requireRole('customer'),asyncRoute(async(req,res)=>{
@@ -1939,7 +1954,12 @@ app.get(Object.keys(summaryKinds).map(file=>`/api/vehicles/:id/${file}`),require
 /** Which templates a signed-in user can download, for the app's download buttons. */
 app.get('/api/document-templates', requireAccount, asyncRoute(async (req, res) => {
   const { templates } = await loadTemplates();
-  res.json({ items: TEMPLATE_KEYS.map(key => ({ key, kind: { rc: 'card', dl: 'licence' }[key], name: templates[key].name, enabled: templates[key].enabled || req.account!.role !== 'customer' })) });
+  const items = [
+    ...TEMPLATE_KEYS.map(key => ({ key, kind: { rc: 'card', dl: 'licence' }[key], name: templates[key].name, enabled: templates[key].enabled || req.account!.role !== 'customer' })),
+    { key: 'rc_html', kind: 'rc_html', name: 'RC Document (Govt. Format)', enabled: true },
+    { key: 'dl_html', kind: 'dl_html', name: 'DL Document (Govt. Format)', enabled: true },
+  ];
+  res.json({ items });
 }));
 app.get('/api/settings/document-templates', requireAccount, requireRole('admin'), asyncRoute(async (_req, res) => {
   const { templates, images } = await loadTemplates();
@@ -1992,6 +2012,77 @@ app.get('/api/settings/document-templates/:key/preview.pdf', requireAccount, req
   res.setHeader('Content-Disposition', `inline; filename="${key}-preview.pdf"`);
   res.send(pdf);
 }));
+// ---- Indian-style RC HTML template (matches the government RC card layout)
+/** Vehicle RC as an HTML page (front + back), styled to match the government registration certificate. */
+app.get('/api/vehicles/:id/rc.html', requireAccount, requireRole('admin', 'staff'), asyncRoute(async (req, res) => {
+  const { rows } = await pool.query('SELECT v.* FROM vehicles v WHERE v.id=$1 AND ($2=\'admin\' OR v.assigned_staff_id=$3)', [req.params.id, req.account!.role, req.account!.id]);
+  if (!rows[0]) return res.status(404).json({ error: 'Vehicle not found.' });
+  const v = rows[0];
+  const { branding, logo } = await loadBranding();
+  const logoBase64 = logo ? `data:${logo.mime};base64,${logo.data.toString('base64')}` : undefined;
+  const site = branding.site_url || fallbackSiteUrl();
+  const html = await buildRcFullHtml(v as RcTemplateData, site, logoBase64);
+  res.setHeader('Content-Type', 'text/html; charset=utf-8');
+  res.send(html);
+}));
+app.get('/api/customer/vehicles/:id/rc.html', requireAccount, requireRole('customer'), asyncRoute(async (req, res) => {
+  const { rows } = await pool.query('SELECT v.* FROM vehicles v WHERE v.id=$1 AND v.customer_id=$2 AND v.approval_status=\'approved\'', [req.params.id, req.account!.id]);
+  if (!rows[0]) return res.status(404).json({ error: 'Approved vehicle not found.' });
+  const v = rows[0];
+  const { branding, logo } = await loadBranding();
+  const logoBase64 = logo ? `data:${logo.mime};base64,${logo.data.toString('base64')}` : undefined;
+  const site = branding.site_url || fallbackSiteUrl();
+  const html = await buildRcFullHtml(v as RcTemplateData, site, logoBase64);
+  res.setHeader('Content-Type', 'text/html; charset=utf-8');
+  res.send(html);
+}));
+/** Preview the RC HTML template with sample data. */
+app.get('/api/settings/document-templates/rc/preview.html', requireAccount, requireRole('admin'), asyncRoute(async (req, res) => {
+  let vehicle: any = SAMPLE_VEHICLE;
+  if (req.query.vehicle_id && /^\d+$/.test(String(req.query.vehicle_id))) {
+    vehicle = (await pool.query('SELECT * FROM vehicles WHERE id=$1', [String(req.query.vehicle_id)])).rows[0] || SAMPLE_VEHICLE;
+  }
+  const { branding, logo } = await loadBranding();
+  const logoBase64 = logo ? `data:${logo.mime};base64,${logo.data.toString('base64')}` : undefined;
+  const site = branding.site_url || fallbackSiteUrl();
+  const html = await buildRcFullHtml(vehicle as RcTemplateData, site, logoBase64);
+  res.setHeader('Content-Type', 'text/html; charset=utf-8');
+  res.send(html);
+}));
+
+/** Driving Licence as an HTML page (front + back), styled to match the official Indian Union Driving Licence. */
+app.get('/api/vehicles/:id/dl.html', requireAccount, requireRole('admin', 'staff'), asyncRoute(async (req, res) => {
+  const { rows } = await pool.query('SELECT v.* FROM vehicles v WHERE v.id=$1 AND ($2=\'admin\' OR v.assigned_staff_id=$3)', [req.params.id, req.account!.role, req.account!.id]);
+  if (!rows[0]) return res.status(404).json({ error: 'Vehicle not found.' });
+  if (!String(rows[0].driving_license || '').trim()) return res.status(404).json({ error: 'No driving licence on record for this vehicle.' });
+  const { branding } = await loadBranding();
+  const site = branding.site_url || fallbackSiteUrl();
+  const html = await buildDlFullHtml(rows[0] as DlTemplateData, site);
+  res.setHeader('Content-Type', 'text/html; charset=utf-8');
+  res.send(html);
+}));
+app.get('/api/customer/vehicles/:id/dl.html', requireAccount, requireRole('customer'), asyncRoute(async (req, res) => {
+  const { rows } = await pool.query('SELECT v.* FROM vehicles v WHERE v.id=$1 AND v.customer_id=$2 AND v.approval_status=\'approved\'', [req.params.id, req.account!.id]);
+  if (!rows[0]) return res.status(404).json({ error: 'Approved vehicle not found.' });
+  if (!String(rows[0].driving_license || '').trim()) return res.status(404).json({ error: 'No driving licence on record for this vehicle.' });
+  const { branding } = await loadBranding();
+  const site = branding.site_url || fallbackSiteUrl();
+  const html = await buildDlFullHtml(rows[0] as DlTemplateData, site);
+  res.setHeader('Content-Type', 'text/html; charset=utf-8');
+  res.send(html);
+}));
+app.get('/api/settings/document-templates/dl/preview.html', requireAccount, requireRole('admin'), asyncRoute(async (req, res) => {
+  let vehicle: any = SAMPLE_VEHICLE;
+  if (req.query.vehicle_id && /^\d+$/.test(String(req.query.vehicle_id))) {
+    vehicle = (await pool.query('SELECT * FROM vehicles WHERE id=$1', [String(req.query.vehicle_id)])).rows[0] || SAMPLE_VEHICLE;
+  }
+  const { branding } = await loadBranding();
+  const site = branding.site_url || fallbackSiteUrl();
+  const html = await buildDlFullHtml(vehicle as DlTemplateData, site);
+  res.setHeader('Content-Type', 'text/html; charset=utf-8');
+  res.send(html);
+}));
+
 // Summary branding: the business's own name, colour, contact line and logo for the downloadable summary.
 app.get('/api/settings/branding',requireAccount,requireRole('admin'),asyncRoute(async(_req,res)=>{
   const {branding,customLogo}=await loadBranding();res.json({branding,custom_logo:customLogo});
@@ -2214,15 +2305,35 @@ app.patch('/api/settings/app-logo',requireAccount,requireRole('admin'),asyncRout
   res.json({logo_url:logo?`/api/public/app-logo?v=${logo.version}`:null,source:logo?.source??null});
 }));
 app.get('/api/settings/notifications',requireAccount,requireRole('admin'),asyncRoute(async(_req,res)=>{const {rows}=await pool.query('SELECT channel,enabled,provider,public_config,secrets_ciphertext,updated_at FROM notification_channels ORDER BY channel');res.json({items:rows.map(row=>{let s={};try{s=JSON.parse(decryptIntegrationSecret(row.secrets_ciphertext||''));}catch{}return {...row,secrets_ciphertext:undefined,secret_configured:Object.values(s).some(Boolean),secret_keys:Object.keys(s)};})});}));
-app.patch('/api/settings/notifications/:channel',requireAccount,requireRole('admin'),asyncRoute(async(req,res)=>{const channel=String(req.params.channel);if(!['sms','whatsapp','email'].includes(channel))return res.status(404).json({error:'Unknown channel.'});const {rows:found}=await pool.query('SELECT secrets_ciphertext FROM notification_channels WHERE channel=$1',[channel]);if(!found[0])return res.status(404).json({error:'Channel not found.'});let secrets:Record<string,string>={};try{secrets=found[0].secrets_ciphertext?JSON.parse(decryptIntegrationSecret(found[0].secrets_ciphertext)):{};}catch{return res.status(503).json({error:'Saved credentials cannot be read. Re-enter them.'});}if(req.body?.clear_secret===true)secrets={};if(String(req.body?.secret||''))secrets.password=String(req.body.secret);const provider=String(req.body?.provider||'');const config=req.body?.public_config||{};if(!config||typeof config!=='object'||Array.isArray(config))return res.status(400).json({error:'Channel settings must be a JSON object.'});const allowed=channel==='sms'?['bhashsms']:channel==='whatsapp'?['bhashsms','http_api','meta','meta_cloud']:['smtp'];if(!allowed.includes(provider))return res.status(400).json({error:'Choose a supported channel provider.'});if(req.body?.enabled&&channel==='email'&&(!config.host||!config.username||!config.from_email||!secrets.password))return res.status(400).json({error:'Complete SMTP host, username, from address, and password first.'});if(req.body?.enabled&&channel==='sms'&&(!config.endpoint||!config.username||!secrets.password||!config.sender_id))return res.status(400).json({error:'Complete BhashSMS endpoint, username, password, and approved sender ID first.'});if(req.body?.enabled&&channel==='whatsapp'&&provider==='http_api'&&(!config.endpoint||!secrets.password))return res.status(400).json({error:'Complete WhatsApp API endpoint and bearer token first.'});if(req.body?.enabled&&channel==='whatsapp'&&(provider==='meta'||provider==='meta_cloud')&&(!config.phone_number_id||!secrets.password))return res.status(400).json({error:'Complete Meta WhatsApp Phone Number ID and Access Token first.'});if(req.body?.enabled&&channel==='whatsapp'&&provider==='bhashsms'&&(!config.endpoint||!config.username||!config.sender_id||!secrets.password))return res.status(400).json({error:'Complete BhashSMS endpoint, username, password, and sender ID first.'});if(req.body?.enabled&&channel==='whatsapp'&&provider==='bhashsms'&&['template_expired','template_critical','template_urgent','template_warning'].some(key=>!String(config[key]||'').trim()))return res.status(400).json({error:'Enter all four approved BhashSMS expiry template IDs.'});const cipher=Object.keys(secrets).length?encryptIntegrationSecret(JSON.stringify(secrets)):'';const result=await pool.query('UPDATE notification_channels SET enabled=$1,provider=$2,public_config=$3::jsonb,secrets_ciphertext=$4,updated_by=$5,updated_at=NOW() WHERE channel=$6 RETURNING channel,enabled,provider,public_config,updated_at',( [req.body?.enabled===true,provider,JSON.stringify(config),cipher,req.account!.id,channel]));res.json({item:{...result.rows[0],secret_configured:Boolean(cipher)}});}));
+app.patch('/api/settings/notifications/:channel',requireAccount,requireRole('admin'),asyncRoute(async(req,res)=>{const channel=String(req.params.channel);if(!['sms','whatsapp','email'].includes(channel))return res.status(404).json({error:'Unknown channel.'});const {rows:found}=await pool.query('SELECT secrets_ciphertext FROM notification_channels WHERE channel=$1',[channel]);if(!found[0])return res.status(404).json({error:'Channel not found.'});let secrets:Record<string,string>={};try{secrets=found[0].secrets_ciphertext?JSON.parse(decryptIntegrationSecret(found[0].secrets_ciphertext)):{};}catch{return res.status(503).json({error:'Saved credentials cannot be read. Re-enter them.'});}if(req.body?.clear_secret===true)secrets={};if(String(req.body?.secret||''))secrets.password=String(req.body.secret);const provider=String(req.body?.provider||'');const config=req.body?.public_config||{};if(!config||typeof config!=='object'||Array.isArray(config))return res.status(400).json({error:'Channel settings must be a JSON object.'});const allowed=channel==='sms'?['bhashsms']:channel==='whatsapp'?['bhashsms','http_api','meta','meta_cloud']:['smtp'];if(!allowed.includes(provider))return res.status(400).json({error:'Choose a supported channel provider.'});if(req.body?.enabled&&channel==='email'&&(!config.host||!config.username||!config.from_email||!secrets.password))return res.status(400).json({error:'Complete SMTP host, username, from address, and password first.'});if(req.body?.enabled&&channel==='sms'&&(!config.username||!secrets.password||!config.sender_id))return res.status(400).json({error:'Complete the BhashSMS username, password, and approved sender ID first.'});if(req.body?.enabled&&channel==='whatsapp'&&provider==='http_api'&&(!config.endpoint||!secrets.password))return res.status(400).json({error:'Complete WhatsApp API endpoint and bearer token first.'});if(req.body?.enabled&&channel==='whatsapp'&&(provider==='meta'||provider==='meta_cloud')&&(!config.phone_number_id||!secrets.password))return res.status(400).json({error:'Complete Meta WhatsApp Phone Number ID and Access Token first.'});if(req.body?.enabled&&channel==='whatsapp'&&provider==='bhashsms'&&(!config.username||!config.sender_id||!secrets.password))return res.status(400).json({error:'Complete BhashSMS endpoint, username, password, and sender ID first.'});if(req.body?.enabled&&channel==='whatsapp'&&provider==='bhashsms'&&['template_expired','template_critical','template_urgent','template_warning'].some(key=>!String(config[key]||'').trim()))return res.status(400).json({error:'Enter all four approved BhashSMS expiry template IDs.'});const cipher=Object.keys(secrets).length?encryptIntegrationSecret(JSON.stringify(secrets)):'';const result=await pool.query('UPDATE notification_channels SET enabled=$1,provider=$2,public_config=$3::jsonb,secrets_ciphertext=$4,updated_by=$5,updated_at=NOW() WHERE channel=$6 RETURNING channel,enabled,provider,public_config,updated_at',( [req.body?.enabled===true,provider,JSON.stringify(config),cipher,req.account!.id,channel]));res.json({item:{...result.rows[0],secret_configured:Boolean(cipher)}});}));
 app.get('/api/settings/message-templates',requireAccount,requireRole('admin'),asyncRoute(async(_req,res)=>{const {rows}=await pool.query('SELECT id,template_key,channel,title,body,enabled,updated_at FROM message_templates ORDER BY channel,title');res.json({items:rows});}));
 app.patch('/api/settings/message-templates/:id',requireAccount,requireRole('admin'),asyncRoute(async(req,res)=>{const title=String(req.body?.title||'').trim(),body=String(req.body?.body||'').trim();if(title.length<2||body.length<5||body.length>4000)return res.status(400).json({error:'Template title and message are required.'});const {rows}=await pool.query('UPDATE message_templates SET title=$1,body=$2,enabled=$3,updated_by=$4,updated_at=NOW() WHERE id=$5 RETURNING *',[title,body,req.body?.enabled!==false,req.account!.id,req.params.id]);if(!rows[0])return res.status(404).json({error:'Template not found.'});res.json({item:rows[0]});}));
-export async function sendNotification(channel:string,destination:string,message:string,waTemplate?:string,waParams:string[]=[],subject?:string){
+export async function sendNotification(channel:string,destination:string,message:string,waTemplate?:string,waParams:string[]=[],subject?:string,extra:{auth?:boolean}={}){
   const {rows}=await pool.query('SELECT * FROM notification_channels WHERE channel=$1 AND enabled=true',[channel]);const config=rows[0];if(!config)throw Error(`${channel} is not configured or enabled.`);let providerReference='';let responseText='';
   const secret=JSON.parse(decryptIntegrationSecret(config.secrets_ciphertext||''));const opts=config.public_config||{};
   if(channel==='email'){const transporter=nodemailer.createTransport({host:opts.host,port:Number(opts.port||587),secure:opts.secure===true,auth:{user:opts.username,pass:secret.password},tls:{rejectUnauthorized:opts.reject_unauthorized!==false}});const info=await transporter.sendMail({from:opts.from_email,to:destination,subject:subject?`${opts.subject_prefix||'JMR Transport Services'}: ${subject}`:(opts.subject_prefix||'JMR Transport Services'),text:message});providerReference=String(info.messageId||'');responseText='Accepted by SMTP server';}
-  else if(channel==='sms'){const url=new URL(opts.endpoint||'https://bhashsms.com/api/sendmsg.php');url.searchParams.set('user',opts.username);url.searchParams.set('pass',secret.password);url.searchParams.set('sender',opts.sender_id);url.searchParams.set('phone',destination.replace(/^\+?91/,''));url.searchParams.set('text',message);url.searchParams.set('priority',opts.priority||'ndnd');url.searchParams.set('stype',opts.stype||'normal');const r=await fetch(url,{signal:AbortSignal.timeout(12000)});responseText=(await r.text()).slice(0,1000);if(!r.ok)throw Error(`SMS provider returned ${r.status}.`);providerReference=responseText;}
-  else if(config.provider==='bhashsms'){const url=new URL(opts.endpoint||'https://bhashsms.com/api/sendmsg.php');const phone=destination.replace(/[^0-9]/g,'').replace(/^91(?=\d{10}$)/,'');url.searchParams.set('user',opts.username);url.searchParams.set('pass',secret.password);url.searchParams.set('sender',opts.sender_id);url.searchParams.set('phone',phone);url.searchParams.set('text',waTemplate||opts.template_id||message);url.searchParams.set('priority','wa');url.searchParams.set('stype',opts.stype||'normal');if(waParams.length)url.searchParams.set('Params',waParams.join(','));const r=await fetch(url,{signal:AbortSignal.timeout(12000)});responseText=(await r.text()).slice(0,1000);if(!r.ok)throw Error(`BhashSMS WhatsApp returned ${r.status}.`);providerReference=responseText;}
+  else if(channel==='sms'){
+    // BhashSMS SMS: plain text that must match a DLT-registered template, sent from the approved sender ID.
+    const url=bhashsmsUrl(opts,secret.password,destination);
+    url.searchParams.set('sender',opts.sender_id);url.searchParams.set('text',message);
+    url.searchParams.set('priority',opts.priority||'ndnd');url.searchParams.set('stype',opts.stype||'normal');
+    const r=await fetch(url,{signal:AbortSignal.timeout(15000)});responseText=(await r.text()).trim().slice(0,1000);
+    if(!r.ok)throw Error(`BhashSMS SMS returned ${r.status}.`);
+    if(bhashsmsRejected(responseText))throw Error(`BhashSMS did not accept the SMS: ${responseText.slice(0,200)||'empty reply'}`);
+    providerReference=responseText;}
+  else if(config.provider==='bhashsms'){
+    // BhashSMS WhatsApp: approved templates by name (text=), values in Params= (comma separated),
+    // OTPs with stype=auth and their own sender ID, plain text only as a reply (htype=normal).
+    const url=bhashsmsUrl(opts,secret.password,destination);
+    url.searchParams.set('sender',extra.auth?(opts.otp_sender_id||opts.sender_id):opts.sender_id);
+    url.searchParams.set('text',waTemplate||message);
+    url.searchParams.set('stype',extra.auth?'auth':'normal');
+    if(waParams.length)url.searchParams.set('Params',waParams.map(bhashsmsParam).join(','));
+    if(!waTemplate)url.searchParams.set('htype','normal');
+    const r=await fetch(url,{signal:AbortSignal.timeout(15000)});responseText=(await r.text()).trim().slice(0,1000);
+    if(!r.ok)throw Error(`BhashSMS WhatsApp returned ${r.status}.`);
+    if(bhashsmsRejected(responseText))throw Error(`BhashSMS did not accept the message: ${responseText.slice(0,200)||'empty reply'}`);
+    providerReference=responseText;}
   else if(config.provider==='meta'||config.provider==='meta_cloud'){
     const phone = destination.replace(/\D/g, '');
     const phoneId = opts.phone_number_id || opts.phoneNumberId || '';
@@ -2260,7 +2371,7 @@ export async function sendNotification(channel:string,destination:string,message
   } else {const r=await fetch(opts.endpoint,{method:'POST',headers:{'Content-Type':'application/json','Authorization':`Bearer ${secret.password}`},body:JSON.stringify({phone:destination,message,template_id:opts.template_id||undefined}),signal:AbortSignal.timeout(12000)});responseText=(await r.text()).slice(0,1000);if(!r.ok)throw Error(`WhatsApp provider returned ${r.status}.`);providerReference=responseText;}
   return {providerReference,responseText};
 }
-app.post('/api/notifications/send',requireAccount,requireRole('admin','staff'),asyncRoute(async(req,res)=>{const channel=String(req.body?.channel||''),destination=String(req.body?.destination||'').trim(),message=String(req.body?.message||'').trim();if(!['sms','whatsapp','email'].includes(channel)||!destination||message.length<1||message.length>4000)return res.status(400).json({error:'Choose a channel and enter a recipient and message.'});if(req.account!.role==='staff'){const allowed=await pool.query(`SELECT EXISTS(SELECT 1 FROM vehicles v LEFT JOIN accounts a ON a.id=v.customer_id WHERE v.assigned_staff_id=$1 AND (($2='email' AND a.email=$3) OR ($2<>'email' AND (v.owner_phone=$3 OR a.phone=$3)))) AS allowed`,[req.account!.id,channel,destination]);if(!allowed.rows[0].allowed)return res.status(403).json({error:'Staff can only message customers connected to their assigned vehicles.'});}const templateName=String(req.body?.template_name||'').trim(),templateParams=Array.isArray(req.body?.template_params)?req.body.template_params.map(String):String(req.body?.template_params||'').split(',').map(x=>x.trim()).filter(Boolean);if(channel==='whatsapp'&&templateName&&!/^[A-Za-z0-9_-]{2,100}$/.test(templateName))return res.status(400).json({error:'Enter a valid approved WhatsApp template ID.'});let result;try{result=await sendNotification(channel,destination,message,templateName||undefined,templateParams);const {rows}=await pool.query("INSERT INTO message_logs(channel,destination,message,status,provider_reference,provider_response,sent_at,sent_by) VALUES($1,$2,$3,'sent',$4,$5,NOW(),$6) RETURNING id,status",[channel,destination,message,result.providerReference,result.responseText,req.account!.id]);res.status(201).json({message:rows[0]});}catch(error){await pool.query("INSERT INTO message_logs(channel,destination,message,status,provider_response,sent_by) VALUES($1,$2,$3,'failed',$4,$5)",[channel,destination,message,String(error).slice(0,1000),req.account!.id]);return res.status(502).json({error:error instanceof Error?error.message:'Message delivery failed.'});}}));
+app.post('/api/notifications/send',requireAccount,requireRole('admin','staff'),asyncRoute(async(req,res)=>{const channel=String(req.body?.channel||''),destination=String(req.body?.destination||'').trim(),message=String(req.body?.message||'').trim();if(!['sms','whatsapp','email'].includes(channel)||!destination||message.length<1||message.length>4000)return res.status(400).json({error:'Choose a channel and enter a recipient and message.'});if(req.account!.role==='staff'){const allowed=await pool.query(`SELECT EXISTS(SELECT 1 FROM vehicles v LEFT JOIN accounts a ON a.id=v.customer_id WHERE v.assigned_staff_id=$1 AND (($2='email' AND a.email=$3) OR ($2<>'email' AND (v.owner_phone=$3 OR a.phone=$3)))) AS allowed`,[req.account!.id,channel,destination]);if(!allowed.rows[0].allowed)return res.status(403).json({error:'Staff can only message customers connected to their assigned vehicles.'});}const templateName=String(req.body?.template_name||'').trim(),templateParams=Array.isArray(req.body?.template_params)?req.body.template_params.map(String):String(req.body?.template_params||'').split(',').map(x=>x.trim()).filter(Boolean);if(channel==='whatsapp'&&templateName&&!/^[A-Za-z0-9_-]{2,100}$/.test(templateName))return res.status(400).json({error:'Enter a valid approved WhatsApp template ID.'});let result;try{result=await sendNotification(channel,destination,message,templateName||undefined,templateParams);const {rows}=await pool.query("INSERT INTO message_logs(channel,destination,message,status,provider_reference,provider_response,sent_at,sent_by) VALUES($1,$2,$3,'sent',$4,$5,NOW(),$6) RETURNING id,status",[channel,destination,message,result.providerReference,result.responseText,req.account!.id]);res.status(201).json({message:rows[0]});}catch(error){await pool.query("INSERT INTO message_logs(channel,destination,message,status,provider_response,sent_by) VALUES($1,$2,$3,'failed',$4,$5)",[channel,destination,message,String(error).slice(0,1000),req.account!.id]);return res.status(424).json({error:error instanceof Error?error.message:'Message delivery failed.'});}}));
 app.post('/api/notifications/broadcast',requireAccount,requireRole('admin'),asyncRoute(async(req,res)=>{const channel=String(req.body?.channel||''),message=String(req.body?.message||'').trim();if(!['sms','whatsapp','email'].includes(channel)||message.length<1||message.length>4000)return res.status(400).json({error:'Choose a channel and enter a message.'});const templateName=String(req.body?.template_name||'').trim(),templateParams=Array.isArray(req.body?.template_params)?req.body.template_params.map(String):String(req.body?.template_params||'').split(',').map(x=>x.trim()).filter(Boolean);const waConfig=channel==='whatsapp'?(await pool.query('SELECT provider FROM notification_channels WHERE channel=$1',['whatsapp'])).rows[0]:null;if(channel==='whatsapp'&&waConfig?.provider==='bhashsms'&&!/^[A-Za-z0-9_-]{2,100}$/.test(templateName))return res.status(400).json({error:'Add an approved BhashSMS template ID for this WhatsApp broadcast.'});const field=channel==='email'?'email':'phone';const {rows}=await pool.query(`SELECT id,full_name,${field} AS destination FROM accounts WHERE role='customer' AND status='active' AND ${field} IS NOT NULL AND ${field}<>'' ${channel==='whatsapp'?"AND whatsapp_opt_in=true":''} ORDER BY created_at LIMIT 500`);let sent=0,failed=0;for(const recipient of rows){const text=message.replaceAll('{{customer_name}}',recipient.full_name);try{const provider=await sendNotification(channel,recipient.destination,text,templateName||undefined,templateParams);await pool.query("INSERT INTO message_logs(channel,destination,message,status,provider_reference,provider_response,sent_at) VALUES($1,$2,$3,'sent',$4,$5,NOW())",[channel,recipient.destination,text,provider.providerReference,provider.responseText]);sent++;}catch(error){await pool.query("INSERT INTO message_logs(channel,destination,message,status,provider_response) VALUES($1,$2,$3,'failed',$4)",[channel,recipient.destination,text,String(error).slice(0,1000)]);failed++;}}res.json({total:rows.length,sent,failed});}));
 // Alert Engine Settings & Dispatches
 /** Alert engine settings plus the related on/off switches shown on the same admin screen. */
@@ -2268,12 +2379,15 @@ async function alertSettingsResponse() {
   const settings = await getAlertSettings();
   const { rows } = await pool.query("SELECT key, value FROM settings WHERE key IN ('auto_approve_matching_vahan','two_factor_admin_staff','otp_whatsapp_template')");
   const v = Object.fromEntries(rows.map(r => [r.key, r.value]));
+  const channelRows = (await pool.query("SELECT channel, enabled FROM notification_channels")).rows;
+  const channelStatus = Object.fromEntries(channelRows.map((r: any) => [r.channel, r.enabled === true]));
   return {
     ...settings,
     auto_approve_matching_vahan: v.auto_approve_matching_vahan === true || v.auto_approve_matching_vahan === 'true',
     two_factor_admin_staff: v.two_factor_admin_staff === true || v.two_factor_admin_staff === 'true',
     otp_whatsapp_template: typeof v.otp_whatsapp_template === 'string' ? v.otp_whatsapp_template : '',
     event_alert_channels: await eventAlertChannels(),
+    channel_status: channelStatus,
   };
 }
 // The customer app schedules expiry reminders on the phone from the same days and time as the server's alerts.
@@ -2533,7 +2647,111 @@ app.post('/api/settings/integrations/perione/test', requireAccount, requireRole(
     const result = await callPeriOneApi(apiKey, sampleValue);
     res.json(result);
   } catch (err: any) {
-    res.status(502).json({ error: err.message || 'PeriOne test call failed.' });
+    res.status(424).json({ error: err.message || 'PeriOne test call failed.' });
+  }
+}));
+
+/** The PeriOne lookups shown in Settings > Integrations > PeriOne, in display order. */
+const PERIONE_SERVICES = ['vehicledetailsbynumber', 'vehicledetailsbychasisnumber', 'vahan_dl', 'echallan', 'fastagByVehicle', 'fastagByVehicleOrTag', 'getgst', 'tollDetails'];
+const PERIONE_BASE_URLS: Record<string, string> = { production: 'https://api.perione.in', staging: 'https://staging.perione.in' };
+
+async function perioneCredentials() {
+  const row = (await pool.query("SELECT headers_ciphertext, vahan_environment FROM integration_configs WHERE service_key='vehicle_by_number'")).rows[0] || {};
+  let headers: Record<string, string> = {};
+  try { headers = row.headers_ciphertext ? JSON.parse(decryptIntegrationSecret(row.headers_ciphertext)) : {}; } catch {}
+  return { headers, environment: row.vahan_environment === 'staging' ? 'staging' : 'production' };
+}
+
+/** One view of PeriOne: account details plus each lookup's switch, path, input field and today's usage. */
+app.get('/api/settings/perione', requireAccount, requireRole('admin'), asyncRoute(async (_req, res) => {
+  const { headers, environment } = await perioneCredentials();
+  const { rows } = await pool.query('SELECT api_key, enabled, endpoint_path, param_name, daily_limit, calls_today, last_counter_reset, last_call_at FROM perione_api_configs WHERE api_key = ANY($1)', [PERIONE_SERVICES]);
+  const today = new Date().toISOString().slice(0, 10);
+  res.json({
+    environment,
+    client_id_saved: Boolean(headers.client_id || headers['X-Client-Id']),
+    client_secret_saved: Boolean(headers.client_secret || headers['X-Client-Secret']),
+    email_saved: Boolean(headers.email || headers['X-Client-Email']),
+    services: PERIONE_SERVICES.map(key => rows.find(r => r.api_key === key)).filter(Boolean).map(r => ({
+      key: r.api_key, enabled: r.enabled === true, path: r.endpoint_path, field: r.param_name, daily_limit: r.daily_limit,
+      calls_today: String(r.last_counter_reset).slice(0, 10) === today ? r.calls_today : 0, last_call_at: r.last_call_at,
+    })),
+  });
+}));
+
+app.patch('/api/settings/perione', requireAccount, requireRole('admin'), asyncRoute(async (req: AuthRequest, res) => {
+  const body = req.body || {};
+  const environment = body.environment === 'staging' ? 'staging' : 'production';
+  const { headers: saved } = await perioneCredentials();
+  const headers: Record<string, string> = {};
+  if (saved.client_id || saved['X-Client-Id']) headers.client_id = saved.client_id || saved['X-Client-Id'];
+  if (saved.client_secret || saved['X-Client-Secret']) headers.client_secret = saved.client_secret || saved['X-Client-Secret'];
+  if (saved.email || saved['X-Client-Email']) headers.email = saved.email || saved['X-Client-Email'];
+  if (body.clear_credentials === true) { delete headers.client_id; delete headers.client_secret; delete headers.email; }
+  for (const [field, key] of [['client_id', 'client_id'], ['client_secret', 'client_secret'], ['email', 'email']] as const) {
+    const value = String(body[field] ?? '').trim();
+    if (value) headers[key] = value.slice(0, 300);
+  }
+  if (body.remove_email === true) delete headers.email;
+
+  const services: Record<string, any> = body.services && typeof body.services === 'object' ? body.services : {};
+  const current = (await pool.query('SELECT api_key, enabled, endpoint_path, param_name, daily_limit FROM perione_api_configs WHERE api_key = ANY($1)', [PERIONE_SERVICES])).rows;
+  const next = current.map(row => {
+    const s = services[row.api_key] || {};
+    return {
+      key: row.api_key,
+      enabled: typeof s.enabled === 'boolean' ? s.enabled : row.enabled === true,
+      path: typeof s.path === 'string' ? s.path.trim().replace(/^\/+/, '') : row.endpoint_path,
+      field: typeof s.field === 'string' ? s.field.trim() : row.param_name,
+      daily_limit: s.daily_limit === undefined ? row.daily_limit : Number(s.daily_limit),
+    };
+  });
+  for (const n of next) {
+    if (!n.path || /^[a-z][a-z0-9+.-]*:|^\/\/|(^|\/)\.\.(\/|$)/i.test(n.path) || n.path.length > 200) return res.status(400).json({ error: `Enter a path like vahan/vehicleno for "${n.key}".` });
+    if (!/^[A-Za-z0-9_.-]{1,80}$/.test(n.field)) return res.status(400).json({ error: `Enter the input field name for "${n.key}" (letters, numbers, _ . -).` });
+    if (!Number.isInteger(n.daily_limit) || n.daily_limit < 0 || n.daily_limit > 1000000) return res.status(400).json({ error: 'Daily limit must be a whole number (0 means no limit).' });
+  }
+  if (next.some(n => n.enabled) && (!headers.client_id || !headers.client_secret)) return res.status(400).json({ error: 'Enter the PeriOne Client ID and Client secret before turning on a lookup.' });
+
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    for (const n of next) {
+      await client.query('UPDATE perione_api_configs SET enabled=$1, endpoint_path=$2, param_name=$3, daily_limit=$4, http_method=\'POST\', param_location=\'body\', updated_at=NOW() WHERE api_key=$5',
+        [n.enabled, n.path, n.field, n.daily_limit, n.key]);
+    }
+    // The vehicle autofill and fines lookup read this older row; keep it in step with the lookups above.
+    const rc = next.find(n => n.key === 'vehicledetailsbynumber')!, challan = next.find(n => n.key === 'echallan')!;
+    await client.query(`UPDATE integration_configs SET enabled=$1, base_url=$2, endpoint_path=$3, http_method='POST', param_name=$4, param_location='body',
+        challan_enabled=$5, challan_endpoint_path=$6, challan_http_method='POST', challan_param_name=$7, challan_param_location='body',
+        headers_ciphertext=$8, vahan_environment=$9, vahan_service='vahan', updated_by=$10, updated_at=NOW()
+      WHERE service_key='vehicle_by_number'`,
+      [rc.enabled, PERIONE_BASE_URLS[environment], rc.path, rc.field, challan.enabled, challan.path, challan.field,
+        Object.keys(headers).length ? encryptIntegrationSecret(JSON.stringify(headers)) : '', environment, req.account!.id]);
+    await client.query('COMMIT');
+  } catch (error) { await client.query('ROLLBACK'); throw error; } finally { client.release(); }
+  await logActivity(req, req.account!.id, 'perione_settings_updated', 'Updated PeriOne settings');
+  res.json({ ok: true });
+}));
+
+/** Runs one lookup with a sample value, even before it is switched on, and returns what JMR would fill in. */
+app.post('/api/settings/perione/test', requireAccount, requireRole('admin'), asyncRoute(async (req, res) => {
+  const key = String(req.body?.service || '');
+  const value = String(req.body?.value || '').trim();
+  if (!PERIONE_SERVICES.includes(key)) return res.status(400).json({ error: 'Choose a PeriOne lookup to test.' });
+  if (!value) return res.status(400).json({ error: 'Enter a sample value to test with.' });
+  const extra: Record<string, unknown> = {};
+  if (key === 'vahan_dl' && String(req.body?.dob || '').trim()) {
+    // PeriOne wants the date of birth as YYYY-MM-DD; accept 26-02-1993, 26/02/1993 or 1993-02-26.
+    const dob = normalizeDateStr(String(req.body.dob).trim());
+    if (!dob) return res.status(400).json({ error: 'Enter the date of birth as day-month-year, for example 26-02-1993.' });
+    extra.dob = dob;
+  }
+  try {
+    const result = await callPeriOneApi(key, value.toUpperCase(), extra, { allowDisabled: true });
+    res.json({ ok: true, fields: result.mapped, raw: result.raw });
+  } catch (err: any) {
+    res.status(424).json({ error: err?.message || 'PeriOne test failed.' });
   }
 }));
 
@@ -2549,29 +2767,50 @@ app.post('/api/integrations/perione/lookup', asyncRoute(async (req, res) => {
     const result = await callPeriOneApi(apiKey, paramVal);
     res.json({ vehicle: result.mapped, raw: result.raw, source: 'perione' });
   } catch (err: any) {
-    res.status(502).json({ error: err.message || 'PeriOne vehicle lookup failed.' });
+    res.status(424).json({ error: err.message || 'PeriOne vehicle lookup failed.' });
   }
 }));
 
 app.post('/api/integrations/perione/dl', requireAccount, asyncRoute(async (req, res) => {
   const dlNo = String(req.body?.dl_number || '').trim().toUpperCase();
   if (!dlNo) return res.status(400).json({ error: 'Enter a driving licence number.' });
+  // PeriOne needs the holder's date of birth with the licence number, as YYYY-MM-DD.
+  const dob = normalizeDateStr(String(req.body?.dob || '').trim());
+  if (!dob) return res.status(400).json({ error: 'Enter the licence holder\'s date of birth, for example 26-02-1993.' });
   try {
-    const result = await callPeriOneApi('vahan_dl', dlNo);
-    res.json({ licence: result.mapped, raw: result.raw, source: 'perione' });
+    const result = await callPeriOneApi('vahan_dl', dlNo, { dob });
+    const m = result.mapped;
+    if (!m.driving_license) return res.status(404).json({ error: `Vahan returned no licence details for ${dlNo}. Check the number and date of birth.` });
+    // Remember the verified licence; adding a vehicle as a customer requires one (see POST /api/customer/vehicles).
+    await pool.query('INSERT INTO licence_checks(account_id, driving_license, lmv_mcmg_valid_until, transport_valid_until, details) VALUES($1,$2,$3,$4,$5::jsonb)',
+      [req.account!.id, m.driving_license, m.lmv_mcmg_valid_until || null, m.transport_valid_until || null,
+        JSON.stringify({ status: m.licence_status || '', type: m.licence_type || '', classes: m.licence_classes || '', issued: m.licence_issue_date || null })]);
+    res.json({ licence: m, source: 'perione' });
   } catch (err: any) {
-    res.status(502).json({ error: err.message || 'PeriOne DL lookup failed.' });
+    res.status(424).json({ error: err.message || 'PeriOne DL lookup failed.' });
   }
 }));
 
 // Notification channels test triggers
+/** Test SMS: the saved SMS expiry message filled with sample values, so it can be checked against the DLT template. */
+app.post('/api/settings/notifications/sms/test', requireAccount, requireRole('admin'), asyncRoute(async (req: AuthRequest, res) => {
+  const destination = String(req.body?.destination || '').trim();
+  if (String(destination).replace(/\D/g, '').length < 10) return res.status(400).json({ error: 'Enter the 10-digit mobile number to send the test SMS to.' });
+  const body = (await pool.query("SELECT body FROM message_templates WHERE channel='sms' AND template_key LIKE '%expiry%' ORDER BY id LIMIT 1")).rows[0]?.body
+    || 'Hello {{owner_name}}, {{document}} for vehicle {{vehicle_number}} expires on {{expires_on}}. Please contact JMR Transport Services to renew.';
+  const text = String(body).replaceAll('{{owner_name}}', 'Customer').replaceAll('{{vehicle_number}}', 'TS09AB1234')
+    .replaceAll('{{document}}', 'Insurance').replaceAll('{{expires_on}}', displayDate(istNow().date));
+  const result = await deliverAndLog('sms', destination, text, { sentBy: req.account!.id });
+  if (!result.sent) return res.status(424).json({ error: result.error });
+  res.json({ ok: true, message: `Test SMS sent. BhashSMS replied: ${result.providerReference}` });
+}));
 app.post('/api/settings/notifications/email/test', requireAccount, requireRole('admin'), asyncRoute(async (req, res) => {
   const destination = String(req.body?.destination || req.account!.email).trim().toLowerCase();
   try {
     const result = await sendNotification('email', destination, 'This is a test email from Lalitha JMR Transport Services.');
     res.json({ ok: true, providerReference: result.providerReference, message: 'Test email delivered successfully.' });
   } catch (err: any) {
-    res.status(502).json({ error: err.message || 'Test email failed.' });
+    res.status(424).json({ error: err.message || 'Test email failed.' });
   }
 }));
 
@@ -2583,130 +2822,89 @@ app.post('/api/settings/notifications/whatsapp/test', requireAccount, requireRol
     const result = await sendNotification('whatsapp', destination, 'Test notification from JMR Transport Services.', templateMap.test || 'veh_notif2109', ['Test Vehicle', 'Active']);
     res.json({ ok: true, providerReference: result.providerReference, message: 'Test WhatsApp notification delivered successfully.' });
   } catch (err: any) {
-    res.status(502).json({ error: err.message || 'Test WhatsApp message failed.' });
+    res.status(424).json({ error: err.message || 'Test WhatsApp message failed.' });
   }
 }));
 
-// Dedicated BhashSMS Configuration Endpoints
+// WhatsApp through BhashSMS: one settings form (Settings > Messaging > WhatsApp). SMS and email keep their own forms.
+async function whatsappChannel() {
+  const row = (await pool.query("SELECT enabled, provider, public_config, secrets_ciphertext FROM notification_channels WHERE channel='whatsapp'")).rows[0] || {};
+  let secrets: Record<string, string> = {};
+  try { secrets = row.secrets_ciphertext ? JSON.parse(decryptIntegrationSecret(row.secrets_ciphertext)) : {}; } catch {}
+  return { row, config: (row.public_config || {}) as Record<string, any>, secrets };
+}
+
 app.get('/api/settings/bhashsms', requireAccount, requireRole('admin'), asyncRoute(async (_req, res) => {
-  const { rows } = await pool.query(
-    "SELECT channel, enabled, provider, public_config, secrets_ciphertext FROM notification_channels WHERE channel IN ('sms', 'whatsapp')"
-  );
-  const smsRow = rows.find(r => r.channel === 'sms');
-  const waRow = rows.find(r => r.channel === 'whatsapp');
-
-  let secretObj: Record<string, string> = {};
-  if (smsRow?.secrets_ciphertext) {
-    try { secretObj = JSON.parse(decryptIntegrationSecret(smsRow.secrets_ciphertext)); } catch {}
-  } else if (waRow?.secrets_ciphertext) {
-    try { secretObj = JSON.parse(decryptIntegrationSecret(waRow.secrets_ciphertext)); } catch {}
-  }
-
-  const smsCfg = smsRow?.public_config || {};
-  const waCfg = waRow?.public_config || {};
-
+  const { row, config, secrets } = await whatsappChannel();
+  const legacyOtp = (await pool.query("SELECT value FROM settings WHERE key='otp_whatsapp_template'")).rows[0]?.value;
+  const value = (key: keyof typeof BHASHSMS_DEFAULTS) => String(config[key] || '').trim() || BHASHSMS_DEFAULTS[key];
   res.json({
-    endpoint: smsCfg.endpoint || waCfg.endpoint || 'https://bhashsms.com/api/sendmsg.php',
-    username: smsCfg.username || waCfg.username || '',
-    sender_id: smsCfg.sender_id || waCfg.sender_id || 'JMRTRP',
-    entity_id: smsCfg.entity_id || waCfg.entity_id || '',
-    sms_priority: smsCfg.priority || 'ndnd',
-    whatsapp_priority: waCfg.priority || 'wa',
-    stype: smsCfg.stype || 'normal',
-    template_otp: smsCfg.template_otp || waCfg.template_otp || 'veh_notif2109',
-    template_expired: waCfg.template_expired || 'veh_docs2109',
-    template_critical: waCfg.template_critical || 'veh_docexp219',
-    template_urgent: waCfg.template_urgent || 'veh_doc7re219',
-    template_warning: waCfg.template_warning || 'veh_doc15re219',
-    enabled_sms: smsRow?.enabled === true,
-    enabled_whatsapp: waRow?.enabled === true && waRow?.provider === 'bhashsms',
-    secret_configured: Boolean(secretObj.password),
+    enabled: row.enabled === true && row.provider === 'bhashsms',
+    username: String(config.username || ''),
+    sender_id: value('sender_id'),
+    otp_sender_id: String(config.otp_sender_id || ''),
+    template_expired: value('template_expired'),
+    template_critical: value('template_critical'),
+    template_urgent: value('template_urgent'),
+    template_warning: value('template_warning'),
+    template_test: value('template_test'),
+    template_otp: String(config.template_otp || '').trim() || (typeof legacyOtp === 'string' ? legacyOtp : ''),
+    password_saved: Boolean(secrets.password),
   });
 }));
 
-app.patch('/api/settings/bhashsms', requireAccount, requireRole('admin'), asyncRoute(async (req, res) => {
-  const {
-    endpoint = 'https://bhashsms.com/api/sendmsg.php',
-    username = '',
-    sender_id = 'JMRTRP',
-    entity_id = '',
-    password,
-    sms_priority = 'ndnd',
-    whatsapp_priority = 'wa',
-    stype = 'normal',
-    template_otp = 'veh_notif2109',
-    template_expired = 'veh_docs2109',
-    template_critical = 'veh_docexp219',
-    template_urgent = 'veh_doc7re219',
-    template_warning = 'veh_doc15re219',
-    enabled_sms = false,
-    enabled_whatsapp = false,
-  } = req.body || {};
+app.patch('/api/settings/bhashsms', requireAccount, requireRole('admin'), asyncRoute(async (req: AuthRequest, res) => {
+  const body = req.body || {};
+  const text = (key: string, max = 120) => String(body[key] ?? '').trim().slice(0, max);
+  const { secrets } = await whatsappChannel();
+  const password = String(body.password ?? '');
+  if (password) secrets.password = password;
+  if (body.remove_password === true) delete secrets.password;
 
-  let currentPassword = password;
-  if (!currentPassword) {
-    const { rows } = await pool.query("SELECT secrets_ciphertext FROM notification_channels WHERE channel='sms'");
-    if (rows[0]?.secrets_ciphertext) {
-      try { currentPassword = JSON.parse(decryptIntegrationSecret(rows[0].secrets_ciphertext)).password; } catch {}
-    }
+  // The API address is fixed (BHASHSMS_ENDPOINT); only account details and template names are configurable.
+  const config: Record<string, string> = {
+    username: text('username'),
+    sender_id: text('sender_id', 40) || BHASHSMS_DEFAULTS.sender_id,
+    otp_sender_id: text('otp_sender_id', 40),
+  };
+  for (const key of BHASHSMS_TEMPLATE_KEYS) {
+    const name = text(key, 100);
+    if (name && !TEMPLATE_NAME.test(name)) return res.status(400).json({ error: `"${name}" is not a valid template name. Use letters, numbers, dots, dashes and underscores.` });
+    config[key] = name;
   }
-
-  const cipher = currentPassword ? encryptIntegrationSecret(JSON.stringify({ password: currentPassword })) : '';
-
-  const smsConfig = {
-    endpoint,
-    username,
-    sender_id,
-    entity_id,
-    priority: sms_priority,
-    stype,
-    template_otp,
-  };
-
-  const waConfig = {
-    endpoint,
-    username,
-    sender_id,
-    entity_id,
-    priority: whatsapp_priority,
-    stype,
-    template_expired,
-    template_critical,
-    template_urgent,
-    template_warning,
-    template_otp,
-  };
-
+  const enabled = body.enabled === true;
+  if (enabled) {
+    if (!config.username || !secrets.password) return res.status(400).json({ error: 'Enter the BhashSMS user name and password before turning WhatsApp on.' });
+    const missing = (['template_expired', 'template_critical', 'template_urgent', 'template_warning'] as const).filter(k => !config[k]);
+    if (missing.length) return res.status(400).json({ error: 'Enter all four expiry template names before turning WhatsApp on.' });
+  }
+  const cipher = Object.keys(secrets).length ? encryptIntegrationSecret(JSON.stringify(secrets)) : '';
   await pool.query(
-    `UPDATE notification_channels
-     SET enabled = $1, provider = 'bhashsms', public_config = $2::jsonb, secrets_ciphertext = COALESCE(NULLIF($3, ''), secrets_ciphertext), updated_by = $4, updated_at = NOW()
-     WHERE channel = 'sms'`,
-    [enabled_sms === true, JSON.stringify(smsConfig), cipher, req.account!.id]
-  );
-
-  await pool.query(
-    `UPDATE notification_channels
-     SET enabled = $1, provider = 'bhashsms', public_config = $2::jsonb, secrets_ciphertext = COALESCE(NULLIF($3, ''), secrets_ciphertext), updated_by = $4, updated_at = NOW()
-     WHERE channel = 'whatsapp'`,
-    [enabled_whatsapp === true, JSON.stringify(waConfig), cipher, req.account!.id]
-  );
-
-  await logActivity(req, req.account!.id, 'settings_bhashsms_updated', 'Updated BhashSMS gateway configuration');
-  res.json({ ok: true, message: 'BhashSMS configuration saved.' });
+    `INSERT INTO notification_channels(channel, enabled, provider, public_config, secrets_ciphertext, updated_by, updated_at)
+     VALUES('whatsapp', $1, 'bhashsms', $2::jsonb, $3, $4, NOW())
+     ON CONFLICT(channel) DO UPDATE SET enabled=EXCLUDED.enabled, provider='bhashsms', public_config=EXCLUDED.public_config,
+       secrets_ciphertext=EXCLUDED.secrets_ciphertext, updated_by=EXCLUDED.updated_by, updated_at=NOW()`,
+    [enabled, JSON.stringify(config), cipher, req.account!.id]);
+  // The OTP template used to be a separate setting; keep it in step so older screens show the same value.
+  await pool.query("INSERT INTO settings(key, value, updated_by) VALUES('otp_whatsapp_template', $1::jsonb, $2) ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value, updated_by=EXCLUDED.updated_by, updated_at=NOW()",
+    [JSON.stringify(config.template_otp), req.account!.id]);
+  await logActivity(req, req.account!.id, 'settings_whatsapp_updated', `Updated WhatsApp (BhashSMS) settings${enabled ? ' and turned it on' : ''}`);
+  res.json({ ok: true, enabled, password_saved: Boolean(secrets.password) });
 }));
 
-app.post('/api/settings/bhashsms/test', requireAccount, requireRole('admin'), asyncRoute(async (req, res) => {
+/** Sends the test template ("test notification for vehicle {{1}}. Status: {{2}}") or a sample OTP to one number. */
+app.post('/api/settings/bhashsms/test', requireAccount, requireRole('admin'), asyncRoute(async (req: AuthRequest, res) => {
   const phone = String(req.body?.phone || '').trim();
-  const channel = req.body?.channel === 'whatsapp' ? 'whatsapp' : 'sms';
-  const text = String(req.body?.text || 'Test message from JMR Transport Services').trim();
-  if (!phone) return res.status(400).json({ error: 'Enter a destination mobile phone number.' });
-
-  try {
-    const result = await sendNotification(channel, phone, text, 'veh_notif2109', ['Test Vehicle', 'Active']);
-    res.json({ ok: true, providerReference: result.providerReference, message: `BhashSMS test ${channel.toUpperCase()} sent successfully.` });
-  } catch (err: any) {
-    res.status(502).json({ error: err.message || 'BhashSMS test call failed.' });
-  }
+  if (!/^\+?\d[\d\s-]{8,15}$/.test(phone)) return res.status(400).json({ error: 'Enter the 10-digit mobile number to send the test to.' });
+  const kind = req.body?.kind === 'otp' ? 'otp' : 'test';
+  const { config } = await whatsappChannel();
+  const template = kind === 'otp' ? String(config.template_otp || '').trim() : String(config.template_test || '').trim() || BHASHSMS_DEFAULTS.template_test;
+  if (!template) return res.status(400).json({ error: 'Save the OTP template name first.' });
+  const params = kind === 'otp' ? ['123456'] : ['TS09AB1234', 'WhatsApp alerts are working'];
+  const message = kind === 'otp' ? 'Sample verification code 123456' : 'Test notification from JMR Transport Services.';
+  const result = await deliverAndLog('whatsapp', phone, message, { template, params, sentBy: req.account!.id, auth: kind === 'otp' });
+  if (!result.sent) return res.status(424).json({ error: result.error });
+  res.json({ ok: true, template, reply: result.providerReference });
 }));
 
 /** India Standard Time "YYYY-MM-DD", "HH:MM" and weekday for the scheduler, whatever the server's time zone. */

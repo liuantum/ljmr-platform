@@ -11,6 +11,7 @@ import '../core/widgets.dart';
 import 'admin_pages.dart' show imageMime;
 import 'automation_settings.dart';
 import 'document_templates.dart';
+import 'perione_settings.dart';
 
 /// Admin settings: business details and policies, document branding, messaging, alerts & security, and integrations.
 class SettingsPage extends StatelessWidget {
@@ -39,10 +40,10 @@ class SettingsPage extends StatelessWidget {
             child: TabBarView(
               children: <Widget>[
                 PageBody(maxWidth: 820, children: <Widget>[_AppLogoSettings(), _PaymentSettings(), _LegalSettings()]),
-                PageBody(maxWidth: 980, children: <Widget>[DocumentTemplatesPanel(), _BrandingSettings()]),
-                PageBody(maxWidth: 820, children: <Widget>[_BhashSmsSettings(), _ChannelSettings(), _TemplateSettings(), TestMessagesPanel()]),
+                PageBody(maxWidth: 980, children: <Widget>[DocumentTemplatesPanel()]),
+                _MessagingTabs(),
                 PageBody(maxWidth: 820, children: <Widget>[AlertAutomationPanel()]),
-                PageBody(maxWidth: 820, children: <Widget>[_PerioneSettings(), PerioneApisPanel(), _GatewaySettings()]),
+                PageBody(maxWidth: 820, children: <Widget>[PerioneSettingsPanel(), _GatewaySettings()]),
               ],
             ),
           ),
@@ -492,6 +493,41 @@ class _BrandingFormState extends State<_BrandingForm> {
 
 // ------------------------------------------------------------------ Messaging channels
 
+/// Settings > Messaging: one tab per channel. Each tab holds only that channel's settings, messages and test.
+class _MessagingTabs extends StatelessWidget {
+  const _MessagingTabs();
+
+  @override
+  Widget build(BuildContext context) {
+    return const DefaultTabController(
+      length: 3,
+      child: Column(
+        children: <Widget>[
+          Material(
+            color: Colors.white,
+            child: TabBar(
+              tabs: <Tab>[
+                Tab(icon: Icon(Icons.chat_outlined), text: 'WhatsApp'),
+                Tab(icon: Icon(Icons.sms_outlined), text: 'SMS'),
+                Tab(icon: Icon(Icons.mail_outline), text: 'Email'),
+              ],
+            ),
+          ),
+          Expanded(
+            child: TabBarView(
+              children: <Widget>[
+                PageBody(maxWidth: 820, children: <Widget>[_BhashSmsSettings()]),
+                PageBody(maxWidth: 820, children: <Widget>[_ChannelSettings(channel: 'sms'), _TemplateSettings(channel: 'sms'), _ChannelTest(channel: 'sms')]),
+                PageBody(maxWidth: 820, children: <Widget>[_ChannelSettings(channel: 'email'), _TemplateSettings(channel: 'email'), _ChannelTest(channel: 'email')]),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 const Map<String, List<(String, String)>> _providerFields = <String, List<(String, String)>>{
   'email/smtp': <(String, String)>[
     ('host', 'SMTP host'),
@@ -501,37 +537,26 @@ const Map<String, List<(String, String)>> _providerFields = <String, List<(Strin
     ('subject_prefix', 'Email subject'),
   ],
   'sms/bhashsms': <(String, String)>[
-    ('endpoint', 'API endpoint'),
     ('username', 'Username'),
     ('sender_id', 'Approved sender ID'),
     ('priority', 'Priority (ndnd)'),
     ('stype', 'Type (normal)'),
   ],
-  'whatsapp/bhashsms': <(String, String)>[
-    ('endpoint', 'API endpoint'),
-    ('username', 'Username'),
-    ('sender_id', 'Sender ID'),
-    ('stype', 'Type (normal)'),
-    ('template_expired', 'Template ID: expired'),
-    ('template_critical', 'Template ID: expires today/tomorrow'),
-    ('template_urgent', 'Template ID: 7 days'),
-    ('template_warning', 'Template ID: 30 days'),
-  ],
-  'whatsapp/http_api': <(String, String)>[('endpoint', 'API endpoint (https://...)')],
 };
 const Map<String, List<(String, String)>> _providers = <String, List<(String, String)>>{
   'email': <(String, String)>[('smtp', 'SMTP')],
   'sms': <(String, String)>[('bhashsms', 'BhashSMS')],
-  'whatsapp': <(String, String)>[('bhashsms', 'BhashSMS WhatsApp'), ('http_api', 'Other HTTP API')],
 };
 
+/// Provider settings for one channel ('sms' or 'email'). WhatsApp has its own form (_BhashSmsSettings).
 class _ChannelSettings extends StatelessWidget {
-  const _ChannelSettings();
+  const _ChannelSettings({required this.channel});
+  final String channel;
 
   @override
   Widget build(BuildContext context) => _Section(
     load: () async => <String, dynamic>{'items': await ApiClient.instance.items('/api/settings/notifications')},
-    builder: (_, Json d) => Column(children: asMaps(d['items']).map((Json c) => _ChannelForm(data: c)).toList()),
+    builder: (_, Json d) => Column(children: asMaps(d['items']).where((Json c) => c['channel'] == channel).map((Json c) => _ChannelForm(data: c)).toList()),
   );
 }
 
@@ -596,7 +621,7 @@ class _ChannelFormState extends State<_ChannelForm> {
   @override
   Widget build(BuildContext context) {
     final List<(String, String)> fields = _providerFields['$_channel/$_provider'] ?? <(String, String)>[];
-    final String title = <String, String>{'sms': 'SMS', 'whatsapp': 'WhatsApp', 'email': 'Email'}[_channel] ?? _channel;
+    final String title = <String, String>{'sms': 'SMS (BhashSMS)', 'email': 'Email (SMTP)'}[_channel] ?? _channel;
     return Panel(
       title: title,
       actions: <Widget>[
@@ -642,7 +667,7 @@ class _ChannelFormState extends State<_ChannelForm> {
             spacing: 8,
             children: <Widget>[
               if (_secretSaved) TextButton(onPressed: _busy ? null : () => _save(clear: true), child: const Text('Remove saved password')),
-              FilledButton(onPressed: _busy ? null : _save, child: Text('Save $title settings')),
+              FilledButton(onPressed: _busy ? null : _save, child: Text('Save ${_channel == 'sms' ? 'SMS' : 'email'} settings')),
             ],
           ),
         ],
@@ -651,16 +676,29 @@ class _ChannelFormState extends State<_ChannelForm> {
   }
 }
 
+/// The expiry reminder text for one channel. SMS and email each have their own; WhatsApp uses approved templates instead.
 class _TemplateSettings extends StatelessWidget {
-  const _TemplateSettings();
+  const _TemplateSettings({required this.channel});
+  final String channel;
 
   @override
   Widget build(BuildContext context) => _Section(
     load: () async => <String, dynamic>{'items': await ApiClient.instance.items('/api/settings/message-templates')},
     builder: (_, Json d) => Panel(
-      title: 'Expiry message templates',
-      subtitle: 'Placeholders: {{owner_name}}, {{vehicle_number}}, {{document}}, {{expires_on}}',
-      child: Column(children: asMaps(d['items']).map((Json t) => _TemplateForm(data: t)).toList()),
+      title: channel == 'sms' ? 'SMS expiry message' : 'Email expiry message',
+      subtitle: channel == 'sms'
+          ? 'Sent by SMS on the reminder days. The text must match your DLT-registered SMS template, or operators will block it.'
+          : 'Sent by email on the reminder days.',
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          ...asMaps(d['items']).where((Json t) => t['channel'] == channel).map((Json t) => _TemplateForm(data: t)),
+          const Text(
+            'Placeholders: {{owner_name}}, {{vehicle_number}}, {{document}}, {{expires_on}}',
+            style: TextStyle(color: kMuted, fontSize: 12),
+          ),
+        ],
+      ),
     ),
   );
 }
@@ -677,6 +715,7 @@ class _TemplateFormState extends State<_TemplateForm> {
   late final TextEditingController _title = TextEditingController(text: '${widget.data['title'] ?? ''}');
   late final TextEditingController _body = TextEditingController(text: '${widget.data['body'] ?? ''}');
   late bool _enabled = widget.data['enabled'] != false;
+  late final bool _email = widget.data['channel'] == 'email';
 
   @override
   void dispose() {
@@ -692,21 +731,15 @@ class _TemplateFormState extends State<_TemplateForm> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
-          Row(
-            children: <Widget>[
-              Expanded(
-                child: Text(
-                  '${widget.data['channel']}'.toUpperCase(),
-                  style: const TextStyle(fontWeight: FontWeight.w700, color: kMuted),
-                ),
-              ),
-              const Text('On'),
-              Switch(value: _enabled, onChanged: (bool v) => setState(() => _enabled = v)),
-            ],
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('Send this message'),
+            value: _enabled,
+            onChanged: (bool v) => setState(() => _enabled = v),
           ),
-          TextField(controller: _title, decoration: inputStyle('Title / email subject')),
+          TextField(controller: _title, decoration: inputStyle(_email ? 'Email subject' : 'Name (for your reference)')),
           _gap(),
-          TextField(controller: _body, maxLines: 4, decoration: inputStyle('Message')),
+          TextField(controller: _body, maxLines: _email ? 8 : 4, decoration: inputStyle('Message')),
           Align(
             alignment: Alignment.centerRight,
             child: TextButton(
@@ -728,156 +761,85 @@ class _TemplateFormState extends State<_TemplateForm> {
   }
 }
 
+/// Sends one real SMS or email with the saved settings.
+class _ChannelTest extends StatefulWidget {
+  const _ChannelTest({required this.channel});
+  final String channel;
+
+  @override
+  State<_ChannelTest> createState() => _ChannelTestState();
+}
+
+class _ChannelTestState extends State<_ChannelTest> {
+  final TextEditingController _to = TextEditingController();
+  bool _busy = false;
+  String? _result;
+  bool _ok = false;
+
+  bool get _email => widget.channel == 'email';
+
+  @override
+  void dispose() {
+    _to.dispose();
+    super.dispose();
+  }
+
+  Future<void> _send() async {
+    final String to = _to.text.trim();
+    if (!_email && to.replaceAll(RegExp(r'\D'), '').length < 10) {
+      showMessage(context, 'Enter the 10-digit mobile number to send the test SMS to.');
+      return;
+    }
+    setState(() {
+      _busy = true;
+      _result = null;
+    });
+    try {
+      final Json r = asMap(await ApiClient.instance.post('/api/settings/notifications/${widget.channel}/test', <String, dynamic>{if (to.isNotEmpty) 'destination': to}));
+      _ok = true;
+      _result = '${r['message'] ?? 'Sent.'}';
+    } on ApiException catch (e) {
+      _ok = false;
+      _result = e.message;
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Panel(
+      title: _email ? 'Send a test email' : 'Send a test SMS',
+      subtitle: 'Save first. The test uses the saved settings.',
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          TextField(
+            controller: _to,
+            keyboardType: _email ? TextInputType.emailAddress : TextInputType.phone,
+            decoration: inputStyle(_email ? 'Email address (blank = your own)' : 'Mobile number (10 digits)'),
+          ),
+          _gap(),
+          Align(
+            alignment: Alignment.centerRight,
+            child: FilledButton.icon(
+              onPressed: _busy ? null : _send,
+              icon: Icon(_email ? Icons.mail_outline : Icons.sms_outlined),
+              label: Text(_email ? 'Send test email' : 'Send test SMS'),
+            ),
+          ),
+          if (_result != null) ...<Widget>[const SizedBox(height: 12), Notice(_result!, success: _ok)],
+        ],
+      ),
+    );
+  }
+}
+
 // ------------------------------------------------------------------ Integrations
 
 Future<Json> _integration(String key) async {
   final List<Json> items = await ApiClient.instance.items('/api/settings/integrations');
   return items.firstWhere((Json i) => i['service_key'] == key, orElse: () => <String, dynamic>{});
-}
-
-class _PerioneSettings extends StatelessWidget {
-  const _PerioneSettings();
-
-  @override
-  Widget build(BuildContext context) => _Section(
-    load: () => _integration('vehicle_by_number'),
-    builder: (_, Json d) => _PerioneForm(data: d),
-  );
-}
-
-class _PerioneForm extends StatefulWidget {
-  const _PerioneForm({required this.data});
-  final Json data;
-
-  @override
-  State<_PerioneForm> createState() => _PerioneFormState();
-}
-
-class _PerioneFormState extends State<_PerioneForm> {
-  late final Json _d = widget.data;
-  late final TextEditingController _base = TextEditingController(text: '${_d['base_url'] ?? ''}');
-  late final TextEditingController _path = TextEditingController(text: '${_d['endpoint_path'] ?? ''}'.replaceFirst(RegExp(r'^/+'), ''));
-  late final TextEditingController _param = TextEditingController(text: '${_d['param_name'] ?? 'vehicle_number'}');
-  late final TextEditingController _challanPath = TextEditingController(
-    text: '${_d['challan_endpoint_path'] ?? 'vahan/echallan'}'.replaceFirst(RegExp(r'^/+'), ''),
-  );
-  final TextEditingController _clientId = TextEditingController();
-  final TextEditingController _clientSecret = TextEditingController();
-  final TextEditingController _clientEmail = TextEditingController();
-  late bool _enabled = _d['enabled'] == true;
-  late bool _challan = _d['challan_enabled'] == true;
-  late String _env = '${_d['vahan_environment'] ?? 'production'}';
-  bool _busy = false;
-
-  @override
-  void dispose() {
-    for (final TextEditingController c in <TextEditingController>[_base, _path, _param, _challanPath, _clientId, _clientSecret, _clientEmail]) {
-      c.dispose();
-    }
-    super.dispose();
-  }
-
-  Future<void> _save() async {
-    setState(() => _busy = true);
-    // The API replaces every field, so send the saved request and mapping settings back unchanged.
-    final Json body = <String, dynamic>{
-      'enabled': _enabled,
-      'base_url': _base.text.trim(),
-      'endpoint_path': _path.text.trim().replaceFirst(RegExp(r'^/+'), ''),
-      'http_method': _d['http_method'] ?? 'POST',
-      'param_name': _param.text.trim(),
-      'param_location': _d['param_location'] ?? 'body',
-      'request_params': _d['request_params'] ?? <String, dynamic>{},
-      'response_root': _d['response_root'] ?? '',
-      'field_map': _d['field_map'] ?? <String, dynamic>{},
-      'challan_enabled': _challan,
-      'challan_endpoint_path': _challanPath.text.trim().replaceFirst(RegExp(r'^/+'), ''),
-      'challan_http_method': _d['challan_http_method'] ?? 'POST',
-      'challan_param_name': _d['challan_param_name'] ?? 'vehicle_number',
-      'challan_param_location': _d['challan_param_location'] ?? 'body',
-      'challan_request_params': _d['challan_request_params'] ?? <String, dynamic>{},
-      'challan_response_root': _d['challan_response_root'] ?? '',
-      'challan_field_map': _d['challan_field_map'] ?? <String, dynamic>{},
-      'vahan_environment': _env,
-      if (_clientId.text.trim().isNotEmpty) 'perione_client_id': _clientId.text.trim(),
-      if (_clientSecret.text.trim().isNotEmpty) 'perione_client_secret': _clientSecret.text.trim(),
-      if (_clientEmail.text.trim().isNotEmpty) 'perione_client_email': _clientEmail.text.trim(),
-    };
-    final bool ok = await runAction(
-      context,
-      () => ApiClient.instance.patch('/api/settings/integrations/vehicle_by_number', body),
-      success: 'PeriOne settings saved.',
-    );
-    if (ok) {
-      _clientSecret.clear();
-    }
-    if (mounted) setState(() => _busy = false);
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    String saved(String key) => _d[key] == true ? 'Saved. Leave blank to keep it.' : 'Not saved yet.';
-    return Panel(
-      title: 'PeriOne Vahan',
-      subtitle: 'Fills vehicle details from the registration number and looks up e-Challan fines.',
-      actions: <Widget>[
-        Row(
-          mainAxisSize: MainAxisSize.min,
-          children: <Widget>[
-            const Text('Vehicle lookup'),
-            Switch(value: _enabled, onChanged: (bool v) => setState(() => _enabled = v)),
-          ],
-        ),
-        Row(
-          mainAxisSize: MainAxisSize.min,
-          children: <Widget>[
-            const Text('Fines lookup'),
-            Switch(value: _challan, onChanged: (bool v) => setState(() => _challan = v)),
-          ],
-        ),
-      ],
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: <Widget>[
-          Select<String>(
-            label: 'Environment',
-            value: _env,
-            items: const <(String, String)>[('production', 'Production'), ('staging', 'Staging')],
-            onChanged: (String? v) => setState(() => _env = v ?? _env),
-          ),
-          _gap(),
-          TextField(controller: _base, decoration: inputStyle('Base URL (https://api.perione.in)')),
-          _gap(),
-          TextField(controller: _path, decoration: inputStyle('Vehicle lookup path (vahan/vehicleno)')),
-          _gap(),
-          TextField(controller: _param, decoration: inputStyle('Vehicle number field name')),
-          _gap(),
-          TextField(controller: _challanPath, decoration: inputStyle('e-Challan path (vahan/echallan)')),
-          _gap(),
-          TextField(
-            controller: _clientId,
-            decoration: inputStyle('Client ID', helper: saved('perione_client_id_configured')),
-          ),
-          _gap(),
-          TextField(
-            controller: _clientSecret,
-            obscureText: true,
-            decoration: inputStyle('Client secret', helper: saved('perione_client_secret_configured')),
-          ),
-          _gap(),
-          TextField(
-            controller: _clientEmail,
-            decoration: inputStyle('Account email (if PeriOne asks for it)', helper: saved('perione_client_email_configured')),
-          ),
-          _gap(),
-          Align(
-            alignment: Alignment.centerRight,
-            child: FilledButton(onPressed: _busy ? null : _save, child: const Text('Save PeriOne settings')),
-          ),
-        ],
-      ),
-    );
-  }
 }
 
 class _GatewaySettings extends StatelessWidget {
@@ -988,8 +950,9 @@ class _GatewayFormState extends State<_GatewayForm> {
   }
 }
 
-// ------------------------------------------------------------------ BhashSMS
+// ------------------------------------------------------------------ WhatsApp (BhashSMS)
 
+/// The one place WhatsApp is set up: BhashSMS account, sender IDs and approved template names.
 class _BhashSmsSettings extends StatelessWidget {
   const _BhashSmsSettings();
 
@@ -1009,203 +972,161 @@ class _BhashSmsForm extends StatefulWidget {
 }
 
 class _BhashSmsFormState extends State<_BhashSmsForm> {
-  late final TextEditingController _endpoint = TextEditingController(text: '${widget.data['endpoint'] ?? 'https://bhashsms.com/api/sendmsg.php'}');
-  late final TextEditingController _username = TextEditingController(text: '${widget.data['username'] ?? ''}');
-  late final TextEditingController _password = TextEditingController();
-  late final TextEditingController _senderId = TextEditingController(text: '${widget.data['sender_id'] ?? 'JMRTRP'}');
-  late final TextEditingController _entityId = TextEditingController(text: '${widget.data['entity_id'] ?? ''}');
-  late final TextEditingController _templateOtp = TextEditingController(text: '${widget.data['template_otp'] ?? 'veh_notif2109'}');
-  late final TextEditingController _templateExpired = TextEditingController(text: '${widget.data['template_expired'] ?? 'veh_docs2109'}');
-  late final TextEditingController _templateCritical = TextEditingController(text: '${widget.data['template_critical'] ?? 'veh_docexp219'}');
-  late final TextEditingController _templateUrgent = TextEditingController(text: '${widget.data['template_urgent'] ?? 'veh_doc7re219'}');
-  late final TextEditingController _templateWarning = TextEditingController(text: '${widget.data['template_warning'] ?? 'veh_doc15re219'}');
+  /// Template field key, label, when it is used, and the text of the approved template.
+  static const List<(String, String, String)> _templates = <(String, String, String)>[
+    ('template_warning', '8–15 days left', '"…expiring within 15 days: {{2}}. Please plan their renewal soon."'),
+    ('template_urgent', '4–7 days left', '"URGENT REMINDER … expiring within the next 7 days: {{2}}."'),
+    ('template_critical', '0–3 days left', '"…are expiring very soon: {{2}}. Urgent renewal is required."'),
+    ('template_expired', 'Expired (day after expiry)', '"…for your vehicle {{1}} have EXPIRED: {{2}}."'),
+    ('template_test', 'Test message', '"Hello, this is a test notification for vehicle {{1}}. Status: {{2}}."'),
+  ];
 
+  late final Map<String, TextEditingController> _c = <String, TextEditingController>{
+    for (final String k in <String>['username', 'sender_id', 'otp_sender_id', 'template_otp', ..._templates.map(((String, String, String) t) => t.$1)])
+      k: TextEditingController(text: '${widget.data[k] ?? ''}'),
+  };
+  final TextEditingController _password = TextEditingController();
   final TextEditingController _testPhone = TextEditingController();
-  late bool _enabledSms = widget.data['enabled_sms'] == true;
-  late bool _enabledWhatsapp = widget.data['enabled_whatsapp'] == true;
-  late bool _hasPassword = widget.data['secret_configured'] == true;
+  late bool _enabled = widget.data['enabled'] == true;
+  late bool _passwordSaved = widget.data['password_saved'] == true;
   bool _busy = false;
-  bool _testing = false;
   String? _testResult;
+  bool _testOk = false;
 
   @override
   void dispose() {
-    _endpoint.dispose();
-    _username.dispose();
-    _password.dispose();
-    _senderId.dispose();
-    _entityId.dispose();
-    _templateOtp.dispose();
-    _templateExpired.dispose();
-    _templateCritical.dispose();
-    _templateUrgent.dispose();
-    _templateWarning.dispose();
-    _testPhone.dispose();
+    for (final TextEditingController c in <TextEditingController>[..._c.values, _password, _testPhone]) {
+      c.dispose();
+    }
     super.dispose();
   }
 
   Future<void> _save() async {
     setState(() => _busy = true);
-    final Json payload = <String, dynamic>{
-      'endpoint': _endpoint.text.trim(),
-      'username': _username.text.trim(),
-      'sender_id': _senderId.text.trim(),
-      'entity_id': _entityId.text.trim(),
-      if (_password.text.isNotEmpty) 'password': _password.text,
-      'template_otp': _templateOtp.text.trim(),
-      'template_expired': _templateExpired.text.trim(),
-      'template_critical': _templateCritical.text.trim(),
-      'template_urgent': _templateUrgent.text.trim(),
-      'template_warning': _templateWarning.text.trim(),
-      'enabled_sms': _enabledSms,
-      'enabled_whatsapp': _enabledWhatsapp,
-    };
-    final bool ok = await runAction(context, () => ApiClient.instance.patch('/api/settings/bhashsms', payload), success: 'BhashSMS configuration saved.');
+    final bool ok = await runAction(
+      context,
+      () => ApiClient.instance.patch('/api/settings/bhashsms', <String, dynamic>{
+        'enabled': _enabled,
+        for (final MapEntry<String, TextEditingController> e in _c.entries) e.key: e.value.text.trim(),
+        if (_password.text.isNotEmpty) 'password': _password.text,
+      }),
+      success: 'WhatsApp settings saved.',
+    );
     if (ok) {
       setState(() {
-        if (_password.text.isNotEmpty) _hasPassword = true;
+        if (_password.text.isNotEmpty) _passwordSaved = true;
         _password.clear();
       });
     }
     if (mounted) setState(() => _busy = false);
   }
 
-  Future<void> _sendTest(String channel) async {
-    final String p = _testPhone.text.trim();
-    if (p.isEmpty) {
-      showMessage(context, 'Enter a destination phone number to test.');
+  Future<void> _sendTest(String kind) async {
+    final String phone = _testPhone.text.trim();
+    if (phone.isEmpty) {
+      showMessage(context, 'Enter the mobile number to send the test to.');
       return;
     }
     setState(() {
-      _testing = true;
+      _busy = true;
       _testResult = null;
     });
     try {
-      final Json res = await ApiClient.instance.post('/api/settings/bhashsms/test', <String, dynamic>{'phone': p, 'channel': channel});
-      setState(() => _testResult = '${channel.toUpperCase()} sent! Reference: ${res['providerReference']}');
-      if (mounted) showMessage(context, 'BhashSMS test $channel sent successfully!');
+      final Json r = asMap(await ApiClient.instance.post('/api/settings/bhashsms/test', <String, dynamic>{'phone': phone, 'kind': kind}));
+      _testOk = true;
+      _testResult = 'Sent with template ${r['template']}. BhashSMS replied: ${r['reply']}';
     } on ApiException catch (e) {
-      setState(() => _testResult = 'Failed: ${e.message}');
+      _testOk = false;
+      _testResult = e.message;
     } finally {
-      if (mounted) setState(() => _testing = false);
+      if (mounted) setState(() => _busy = false);
     }
   }
+
+  Widget _row(List<Widget> children) => LayoutBuilder(
+    builder: (BuildContext context, BoxConstraints box) => box.maxWidth < 560
+        ? Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: <Widget>[for (final Widget w in children) ...<Widget>[w, _gap()]])
+        : Padding(
+            padding: const EdgeInsets.only(bottom: 12),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                for (int i = 0; i < children.length; i++) ...<Widget>[if (i > 0) const SizedBox(width: 12), Expanded(child: children[i])],
+              ],
+            ),
+          ),
+  );
 
   @override
   Widget build(BuildContext context) {
     return Panel(
-      title: 'BhashSMS Gateway Configuration',
-      subtitle: 'High-deliverability SMS and WhatsApp expiry alerts gateway.',
+      title: 'WhatsApp (BhashSMS)',
+      subtitle: 'Expiry reminders and sign-in codes on WhatsApp. Only approved templates can be sent.',
+      actions: <Widget>[
+        Row(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            const Text('On'),
+            Switch(value: _enabled, onChanged: (bool v) => setState(() => _enabled = v)),
+          ],
+        ),
+      ],
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
-          Row(
-            children: <Widget>[
-              Expanded(
-                child: SwitchListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: const Text('Enable SMS via BhashSMS'),
-                  value: _enabledSms,
-                  onChanged: (bool v) => setState(() => _enabledSms = v),
-                ),
-              ),
-              Expanded(
-                child: SwitchListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: const Text('Enable WhatsApp via BhashSMS'),
-                  value: _enabledWhatsapp,
-                  onChanged: (bool v) => setState(() => _enabledWhatsapp = v),
-                ),
-              ),
-            ],
-          ),
-          _gap(),
-          TextField(controller: _endpoint, decoration: inputStyle('API Endpoint URL')),
-          _gap(),
-          Row(
-            children: <Widget>[
-              Expanded(
-                child: TextField(controller: _username, decoration: inputStyle('BhashSMS Username')),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: TextField(
-                  controller: _password,
-                  obscureText: true,
-                  decoration: inputStyle('Password / API Key', helper: _hasPassword ? 'Saved in vault. Leave blank to keep.' : 'Not configured yet.'),
-                ),
-              ),
-            ],
-          ),
-          _gap(),
-          Row(
-            children: <Widget>[
-              Expanded(
-                child: TextField(controller: _senderId, decoration: inputStyle('Sender ID (e.g. JMRTRP)')),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: TextField(controller: _entityId, decoration: inputStyle('DLT Entity ID (India)')),
-              ),
-            ],
-          ),
-          _gap(),
-          const Text(
-            'Approved Template IDs (WhatsApp / DLT)',
-            style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13, color: kMuted),
-          ),
+          const Text('Account', style: TextStyle(fontWeight: FontWeight.w700)),
           const SizedBox(height: 8),
-          Row(
-            children: <Widget>[
-              Expanded(
-                child: TextField(controller: _templateOtp, decoration: inputStyle('OTP Template (veh_notif2109)')),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: TextField(controller: _templateExpired, decoration: inputStyle('Expired Template (veh_docs2109)')),
-              ),
-            ],
+          _row(<Widget>[
+            TextField(controller: _c['username'], decoration: inputStyle('BhashSMS user name', helper: 'Exactly as given, spaces included.')),
+            TextField(
+              controller: _password,
+              obscureText: true,
+              decoration: inputStyle('Password', helper: _passwordSaved ? 'Saved securely. Leave blank to keep it.' : 'Not saved yet.'),
+            ),
+          ]),
+          _row(<Widget>[
+            TextField(controller: _c['sender_id'], decoration: inputStyle('Sender ID', helper: 'For reminders, e.g. BUZWAP')),
+            TextField(controller: _c['otp_sender_id'], decoration: inputStyle('OTP sender ID', helper: 'Leave blank to use the sender ID above.')),
+          ]),
+          const SizedBox(height: 4),
+          const Text('Approved template names', style: TextStyle(fontWeight: FontWeight.w700)),
+          const SizedBox(height: 4),
+          const Text(
+            'Each reminder fills {{1}} with the vehicle number and {{2}} with the documents and date, '
+            'for example "Insurance & PUC certificate (expires 16-12-2026)".',
+            style: TextStyle(color: kMuted, fontSize: 12),
           ),
-          _gap(),
-          Row(
-            children: <Widget>[
-              Expanded(
-                child: TextField(controller: _templateCritical, decoration: inputStyle('Critical 0-1d (veh_docexp219)')),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: TextField(controller: _templateUrgent, decoration: inputStyle('Urgent 2-7d (veh_doc7re219)')),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: TextField(controller: _templateWarning, decoration: inputStyle('Warning 8-15d (veh_doc15re219)')),
-              ),
-            ],
+          const SizedBox(height: 12),
+          for (final (String, String, String) t in _templates) ...<Widget>[
+            TextField(controller: _c[t.$1], decoration: inputStyle(t.$2, helper: t.$3)),
+            _gap(),
+          ],
+          TextField(
+            controller: _c['template_otp'],
+            decoration: inputStyle('Sign-in code (OTP)', helper: 'An approved AUTHENTICATION template; {{1}} is the code. Leave blank to send codes by SMS.'),
           ),
           _gap(),
           Align(
             alignment: Alignment.centerRight,
-            child: FilledButton.icon(onPressed: _busy ? null : _save, icon: const Icon(Icons.save_outlined), label: const Text('Save BhashSMS Settings')),
+            child: FilledButton.icon(onPressed: _busy ? null : _save, icon: const Icon(Icons.save_outlined), label: const Text('Save WhatsApp settings')),
           ),
           const Divider(height: 32),
-          const Text('Test Delivery', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14)),
+          const Text('Send a test', style: TextStyle(fontWeight: FontWeight.w700)),
+          const SizedBox(height: 4),
+          const Text('Save first. The test uses the saved settings.', style: TextStyle(color: kMuted, fontSize: 12)),
           const SizedBox(height: 8),
-          Row(
+          TextField(controller: _testPhone, keyboardType: TextInputType.phone, decoration: inputStyle('Mobile number (10 digits)')),
+          _gap(),
+          Wrap(
+            alignment: WrapAlignment.end,
+            spacing: 8,
+            runSpacing: 8,
             children: <Widget>[
-              Expanded(
-                child: TextField(controller: _testPhone, keyboardType: TextInputType.phone, decoration: inputStyle('Mobile number (+91... / 10 digits)')),
-              ),
-              const SizedBox(width: 12),
-              OutlinedButton.icon(onPressed: _testing ? null : () => _sendTest('sms'), icon: const Icon(Icons.sms_outlined), label: const Text('Test SMS')),
-              const SizedBox(width: 8),
-              FilledButton.icon(
-                onPressed: _testing ? null : () => _sendTest('whatsapp'),
-                icon: const Icon(Icons.chat_outlined),
-                label: const Text('Test WhatsApp'),
-              ),
+              OutlinedButton.icon(onPressed: _busy ? null : () => _sendTest('otp'), icon: const Icon(Icons.lock_outline), label: const Text('Send sample OTP')),
+              FilledButton.icon(onPressed: _busy ? null : () => _sendTest('test'), icon: const Icon(Icons.chat_outlined), label: const Text('Send test message')),
             ],
           ),
-          if (_testResult != null) ...<Widget>[const SizedBox(height: 8), Notice(_testResult!, success: !_testResult!.startsWith('Failed'))],
+          if (_testResult != null) ...<Widget>[const SizedBox(height: 12), Notice(_testResult!, success: _testOk)],
         ],
       ),
     );

@@ -6,7 +6,9 @@
  * - Strict deduplication (never send same vehicle + document + threshold twice)
  * - Primary owner phone with automatic alternate phone fallback
  * - Grouped Road-tax alerts for fleet owners (> 2 vehicles)
- * - Band-based WhatsApp template mapping (veh_docs2109, veh_docexp219, veh_doc7re219, veh_doc15re219)
+ * - Band-based WhatsApp template mapping: expired (the day after expiry) veh_docs2109, 1-3 days veh_docexp219,
+ *   4-7 days veh_doc7re219, 8+ days veh_doc15ren09. Names come from Settings > Messaging > WhatsApp (BhashSMS).
+ * - One message per vehicle, channel and day: documents due the same day are listed together
  * - Monthly staff performance attribution (increments whatsapp_sent / sms_sent)
  * - Dry-run preview and live dispatch
  * - Automatic log pruning (older than configurable days, default 90)
@@ -29,6 +31,17 @@ export interface AlertPreviewItem {
   templateName: string;
   templateParams: string[];
   isFleetGrouped?: boolean;
+  /** Every document covered by this one message (for de-duplication records). */
+  documents?: string[];
+}
+
+/** Days value used for the "has EXPIRED" message: sent once, the day after the expiry date. */
+export const EXPIRED_NOTICE_DAY = -1;
+
+/** 2026-12-16 -> 16-12-2026, the way dates are written in the customer messages. */
+export function displayDate(iso: string): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(iso));
+  return m ? `${m[3]}-${m[2]}-${m[1]}` : String(iso);
 }
 
 export interface AlertEngineStats {
@@ -87,13 +100,13 @@ export async function getAlertSettings(): Promise<{
     expired: 'veh_docs2109',
     critical: 'veh_docexp219',
     urgent: 'veh_doc7re219',
-    warning: 'veh_doc15re219',
+    warning: 'veh_doc15ren09',
     test: 'veh_notif2109',
     ...(dict.alert_templates || {}),
   };
   // Template names the admin saved under Settings > Messaging (WhatsApp channel) take priority.
   const wa = (await pool.query("SELECT public_config FROM notification_channels WHERE channel = 'whatsapp'")).rows[0]?.public_config || {};
-  for (const band of ['expired', 'critical', 'urgent', 'warning'] as const) {
+  for (const band of ['expired', 'critical', 'urgent', 'warning', 'test'] as const) {
     const saved = typeof wa[`template_${band}`] === 'string' ? wa[`template_${band}`].trim() : '';
     if (saved) templateMap[band] = saved;
   }
@@ -104,11 +117,19 @@ export async function getAlertSettings(): Promise<{
   return { thresholds, channels, templateMap, sendTime, retentionDays };
 }
 
+/** Urgency band for a number of days left: expired (< 0), critical (0-3), urgent (4-7) or warning (8+). */
+export function alertBand(daysLeft: number): 'expired' | 'critical' | 'urgent' | 'warning' {
+  if (daysLeft < 0) return 'expired';
+  if (daysLeft <= 3) return 'critical';
+  if (daysLeft <= 7) return 'urgent';
+  return 'warning';
+}
+
+const TEMPLATE_DEFAULTS = { expired: 'veh_docs2109', critical: 'veh_docexp219', urgent: 'veh_doc7re219', warning: 'veh_doc15ren09' } as const;
+
 export function pickTemplateForThreshold(threshold: number, map: Record<string, string>): string {
-  if (threshold <= 0) return map.expired || 'veh_docs2109';
-  if (threshold <= 1) return map.critical || 'veh_docexp219';
-  if (threshold <= 7) return map.urgent || 'veh_doc7re219';
-  return map.warning || 'veh_doc15re219';
+  const band = alertBand(threshold);
+  return map[band] || TEMPLATE_DEFAULTS[band];
 }
 
 /**
@@ -152,7 +173,7 @@ export async function collectPendingAlerts(): Promise<{
     ORDER BY d.expires_on ASC, v.vehicle_number ASC
   `;
 
-  const { rows } = await pool.query(query, [thresholds]);
+  const { rows } = await pool.query(query, [[...new Set([...thresholds, EXPIRED_NOTICE_DAY])]]);
 
   // Check deduplication: load all existing reminders for these vehicles, documents, and thresholds
   const dedupeRes = await pool.query(`
@@ -166,6 +187,8 @@ export async function collectPendingAlerts(): Promise<{
 
   const rawTaxFleetMap = new Map<string, Map<number, any[]>>();
   const individualAlerts: AlertPreviewItem[] = [];
+  // Documents of one vehicle due on the same day go out as one message per channel ("Insurance & PUC certificate").
+  const perVehicle = new Map<string, { row: any; channel: string; days: number; docs: any[] }>();
 
   for (const row of rows) {
     const days = row.days_left;
@@ -185,27 +208,32 @@ export async function collectPendingAlerts(): Promise<{
         if (!byThreshold.has(days)) byThreshold.set(days, []);
         byThreshold.get(days)!.push(row);
       } else {
-        const tpl = pickTemplateForThreshold(days, templateMap);
-        const params = [
-          row.vehicle_number,
-          `${row.document} (expires ${String(row.expires_on).slice(0, 10)})`,
-        ];
-        individualAlerts.push({
-          vehicleId: row.id,
-          vehicleNumber: row.vehicle_number,
-          ownerName: row.owner_name || 'Vehicle Owner',
-          primaryPhone: row.owner_phone,
-          alternatePhone: row.alternate_phone,
-          email: row.email,
-          document: row.document,
-          expiresOn: String(row.expires_on).slice(0, 10),
-          daysLeft: days,
-          channel,
-          templateName: tpl,
-          templateParams: params,
-        });
+        const key = `${row.id}:${channel}:${days}`;
+        const group = perVehicle.get(key) ?? { row, channel, days, docs: [] as any[] };
+        group.docs.push(row);
+        perVehicle.set(key, group);
       }
     }
+  }
+
+  for (const { row, channel, days, docs } of perVehicle.values()) {
+    const names = docs.map((d: any) => String(d.document));
+    const expiresOn = String(docs[0].expires_on).slice(0, 10);
+    individualAlerts.push({
+      vehicleId: row.id,
+      vehicleNumber: row.vehicle_number,
+      ownerName: row.owner_name || 'Vehicle Owner',
+      primaryPhone: row.owner_phone,
+      alternatePhone: row.alternate_phone,
+      email: row.email,
+      document: names.join(' & '),
+      documents: names,
+      expiresOn,
+      daysLeft: days,
+      channel,
+      templateName: pickTemplateForThreshold(days, templateMap),
+      templateParams: [row.vehicle_number, `${names.join(' & ')} (${days < 0 ? 'expired' : 'expires'} ${displayDate(expiresOn)})`],
+    });
   }
 
   // Build grouped fleet tax alerts
@@ -229,14 +257,15 @@ export async function collectPendingAlerts(): Promise<{
             daysLeft: days,
             channel,
             templateName: tpl,
-            templateParams: [item.vehicle_number, `Road tax (expires ${String(item.expires_on).slice(0, 10)})`],
+            documents: ['Road tax'],
+            templateParams: [item.vehicle_number, `Road tax (${days < 0 ? 'expired' : 'expires'} ${displayDate(String(item.expires_on).slice(0, 10))})`],
           });
         }
       } else {
         // Group multiple tax alerts into ONE message
         const taxList = items
-          .map((it: any) => `${it.vehicle_number} (expires: ${String(it.expires_on).slice(0, 10)})`)
-          .join(', ');
+          .map((it: any) => `${it.vehicle_number} (${displayDate(String(it.expires_on).slice(0, 10))})`)
+          .join(' & ');
         const tpl = pickTemplateForThreshold(days, templateMap);
         fleetTaxAlerts.push({
           vehicleId: items.map((it: any) => it.id).join(','),
@@ -250,8 +279,9 @@ export async function collectPendingAlerts(): Promise<{
           daysLeft: days,
           channel,
           templateName: tpl,
-          templateParams: ['your fleet', `Road Tax renewals: ${taxList}`],
+          templateParams: ['your fleet', `Road tax for ${taxList}`],
           isFleetGrouped: true,
+          documents: ['Road tax'],
         });
       }
     }
@@ -274,14 +304,14 @@ export async function dispatchAlerts(): Promise<AlertEngineStats> {
   let staffAttributions = 0;
 
   // Message text per channel from Settings > Messaging > Expiry message templates.
-  const bodies = new Map<string, string>(
-    (await pool.query("SELECT channel, body FROM message_templates WHERE enabled = true AND template_key LIKE '%expiry%'")).rows
-      .map((r: any) => [String(r.channel), String(r.body)]));
+  const templateRows = (await pool.query("SELECT channel, title, body FROM message_templates WHERE enabled = true AND template_key LIKE '%expiry%'")).rows;
+  const bodies = new Map<string, string>(templateRows.map((r: any) => [String(r.channel), String(r.body)]));
+  const emailSubject = String(templateRows.find((r: any) => r.channel === 'email')?.title || 'Vehicle document expiry reminder');
   const render = (item: AlertPreviewItem) => {
-    if (item.isFleetGrouped) return `Dear ${item.ownerName}, Road tax renewals are due for ${String(item.templateParams[1] || '').replace(/^Road Tax renewals: /, '')}. Please renew promptly.`;
+    if (item.isFleetGrouped) return `Dear ${item.ownerName}, Road tax renewals are due for ${String(item.templateParams[1] || '').replace(/^Road tax for /, '')}. Please renew promptly.`;
     const body = bodies.get(item.channel) || 'Dear {{owner_name}}, {{document}} for {{vehicle_number}} expires on {{expires_on}}. Please renew promptly.';
     return body.replaceAll('{{owner_name}}', item.ownerName).replaceAll('{{vehicle_number}}', item.vehicleNumber)
-      .replaceAll('{{document}}', item.document).replaceAll('{{expires_on}}', item.expiresOn);
+      .replaceAll('{{document}}', item.document).replaceAll('{{expires_on}}', displayDate(item.expiresOn));
   };
 
   // Process alerts
@@ -302,7 +332,8 @@ export async function dispatchAlerts(): Promise<AlertEngineStats> {
         destination,
         messageText,
         item.templateName,
-        item.templateParams
+        item.templateParams,
+        item.channel === 'email' ? emailSubject : undefined
       );
       deliverySuccess = true;
       providerRef = res.providerReference;
@@ -344,13 +375,15 @@ export async function dispatchAlerts(): Promise<AlertEngineStats> {
 
       // Record in reminders table for deduplication and update vehicle last_alert_at
       for (const vId of vehicleIds) {
-        await pool.query(
-          `INSERT INTO reminders (vehicle_id, document_key, expires_on, threshold_days, channel, status, recipient, message_log_id, sent_at)
-           VALUES ($1, $2, $3::date, $4, $5, 'sent', $6, $7, NOW())
-           ON CONFLICT (vehicle_id, document_key, expires_on, threshold_days, channel)
-           DO UPDATE SET status = 'sent', sent_at = NOW(), message_log_id = EXCLUDED.message_log_id`,
-          [vId, item.document.includes('Grouped') ? 'Road tax' : item.document, item.expiresOn, item.daysLeft, item.channel, destination, logId]
-        );
+        for (const documentKey of item.documents?.length ? item.documents : [item.document]) {
+          await pool.query(
+            `INSERT INTO reminders (vehicle_id, document_key, expires_on, threshold_days, channel, status, recipient, message_log_id, sent_at)
+             VALUES ($1, $2, $3::date, $4, $5, 'sent', $6, $7, NOW())
+             ON CONFLICT (vehicle_id, document_key, expires_on, threshold_days, channel)
+             DO UPDATE SET status = 'sent', sent_at = NOW(), message_log_id = EXCLUDED.message_log_id`,
+            [vId, documentKey, item.expiresOn, item.daysLeft, item.channel, destination, logId]
+          );
+        }
         await pool.query("UPDATE vehicles SET last_alert_at = NOW() WHERE id = $1", [vId]);
 
         // Attribute performance to assigned staff member

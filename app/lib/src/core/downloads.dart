@@ -55,7 +55,7 @@ class DownloadButtons extends StatelessWidget {
   const DownloadButtons({super.key, required this.vehicle});
   final Json vehicle;
 
-  static const Map<String, IconData> _icons = <String, IconData>{'card': Icons.credit_card, 'licence': Icons.badge_outlined};
+  static const Map<String, IconData> _icons = <String, IconData>{'card': Icons.credit_card, 'licence': Icons.badge_outlined, 'rc_html': Icons.article_outlined, 'dl_html': Icons.assignment_ind_outlined};
 
   @override
   Widget build(BuildContext context) {

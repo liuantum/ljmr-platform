@@ -67,6 +67,14 @@ function checkRateLimits(ip: string, phone: string): { allowed: boolean; reason?
   return { allowed: true };
 }
 
+/** OTP template name: the WhatsApp settings form first, then the older stand-alone setting. */
+async function otpWhatsappTemplate(): Promise<string> {
+  const saved = (await pool.query("SELECT public_config->>'template_otp' AS name FROM notification_channels WHERE channel='whatsapp'")).rows[0]?.name;
+  if (typeof saved === 'string' && saved.trim()) return saved.trim();
+  const legacy = (await pool.query("SELECT value FROM settings WHERE key='otp_whatsapp_template'")).rows[0]?.value;
+  return typeof legacy === 'string' ? legacy.trim() : '';
+}
+
 export async function requestOtp(
   phoneInput: string,
   purpose: 'login' | 'register' | '2fa' | 'reset',
@@ -95,14 +103,13 @@ export async function requestOtp(
 
   let sentChannel: OtpRequestResult['channel'] = 'whatsapp';
   const messageText = `Your Lalitha JMR verification code is ${code}. It expires in 5 minutes. Do not share this OTP with anyone.`;
-  // WhatsApp only allows codes through an approved AUTHENTICATION template (setting: otp_whatsapp_template).
-  // Without one, codes go by SMS.
-  const tpl = (await pool.query("SELECT value FROM settings WHERE key='otp_whatsapp_template'")).rows[0]?.value;
-  const waTemplate = typeof tpl === 'string' ? tpl.trim() : '';
+  // WhatsApp only allows codes through an approved AUTHENTICATION template, sent with stype=auth
+  // (Settings > Messaging > WhatsApp > OTP template). Without one, codes go by SMS.
+  const waTemplate = await otpWhatsappTemplate();
 
   try {
     if (!waTemplate) throw new Error('No WhatsApp authentication template is configured.');
-    await sendNotification('whatsapp', phone, messageText, waTemplate, [code]);
+    await sendNotification('whatsapp', phone, messageText, waTemplate, [code], undefined, { auth: true });
     sentChannel = 'whatsapp';
   } catch (waError) {
     if (waTemplate) console.warn(`WhatsApp OTP failed for ${phone}, falling back to SMS:`, waError);
