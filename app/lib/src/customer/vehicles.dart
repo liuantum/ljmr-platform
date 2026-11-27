@@ -237,16 +237,34 @@ class VehicleDetailScreen extends StatelessWidget {
     final Json v = vehicle;
     final bool approved = '${v['approval_status']}' == 'approved';
     final String fuel = humanize('${v['fuel_type'] ?? ''}'.toLowerCase());
+    final Json activeRenewals = asMap(v['active_renewals']);
+    final bool hasActiveRenewals = activeRenewals.isNotEmpty;
+
     return Scaffold(
       appBar: redAppBar('Vehicle details'),
       bottomNavigationBar: SafeArea(
         child: Padding(
           padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
-          child: FilledButton.icon(
-            onPressed: () => renewVehicle(context, v, onDone: onChanged),
-            icon: const Icon(Icons.autorenew),
-            label: const Text('Renew now'),
-          ),
+          child: hasActiveRenewals
+              ? OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: const Color(0xFF0F766E),
+                    side: const BorderSide(color: Color(0xFF0F766E), width: 1.5),
+                    padding: const EdgeInsets.symmetric(vertical: 14),
+                  ),
+                  onPressed: () => renewVehicle(context, v, onDone: onChanged),
+                  icon: const SizedBox(
+                    width: 16,
+                    height: 16,
+                    child: CircularProgressIndicator(strokeWidth: 2, color: Color(0xFF0F766E)),
+                  ),
+                  label: Text('Renewal Processing (${activeRenewals.length}) · View/Add'),
+                )
+              : FilledButton.icon(
+                  onPressed: () => renewVehicle(context, v, onDone: onChanged),
+                  icon: const Icon(Icons.autorenew),
+                  label: const Text('Renew now'),
+                ),
         ),
       ),
       body: PageBody(
@@ -368,7 +386,11 @@ class _Timeline extends StatelessWidget {
               final dynamic raw = vehicle[d[1]];
               final int? days = daysUntil(raw);
               final bool lifetimeTax = d[1] == 'tax_valid_until' && days == null && taxText.isNotEmpty;
-              final Tone tone = lifetimeTax ? Tone.good('On record') : documentTone(days);
+              final Json activeRenewals = asMap(vehicle['active_renewals']);
+              final String? activeStatus = activeRenewals[d[2]] as String?;
+              final Tone tone = activeStatus != null
+                  ? Tone.good('Processing: ${humanize(activeStatus)}')
+                  : (lifetimeTax ? Tone.good('On record') : documentTone(days));
               final bool last = i == docs.length - 1;
               return InkWell(
                 onTap: () => onRenew(d[2]),
