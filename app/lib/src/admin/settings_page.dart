@@ -221,6 +221,7 @@ class _PaymentFormState extends State<_PaymentForm> {
   ];
   late final TextEditingController _fee = TextEditingController(text: '${widget.data['fee'] ?? 50}');
   late bool _feeOnAdd = widget.data['registration_fee_enabled'] != false;
+  late bool _manualEnabled = widget.data['manual_payments_enabled'] != false;
   late final Map<String, TextEditingController> _c = <String, TextEditingController>{
     for (final (String, String) k in _keys) k.$1: TextEditingController(text: '${asMap(widget.data['instructions'])[k.$1] ?? ''}'),
   };
@@ -242,6 +243,7 @@ class _PaymentFormState extends State<_PaymentForm> {
       () => ApiClient.instance.patch('/api/settings/payment-info', <String, dynamic>{
         'fee': num.tryParse(_fee.text.trim()) ?? -1,
         'registration_fee_enabled': _feeOnAdd,
+        'manual_payments_enabled': _manualEnabled,
         'instructions': <String, String>{for (final MapEntry<String, TextEditingController> e in _c.entries) e.key: e.value.text.trim()},
       }),
       success: 'Payment settings saved.',
@@ -268,6 +270,13 @@ class _PaymentFormState extends State<_PaymentForm> {
             subtitle: const Text('Vehicles added by staff or admin are never charged.'),
             value: _feeOnAdd,
             onChanged: (bool v) => setState(() => _feeOnAdd = v),
+          ),
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('Allow manual UPI / bank transfer payments'),
+            subtitle: const Text('Customers can pay manually and upload UTR reference + receipt screenshot.'),
+            value: _manualEnabled,
+            onChanged: (bool v) => setState(() => _manualEnabled = v),
           ),
           for (final (String, String) k in _keys) ...<Widget>[_gap(), TextField(controller: _c[k.$1], decoration: inputStyle(k.$2))],
           _gap(),

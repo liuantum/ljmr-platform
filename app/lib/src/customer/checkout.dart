@@ -36,8 +36,10 @@ class _CheckoutScreenState extends State<CheckoutScreen> with WidgetsBindingObse
 
   bool get _gateway => asMap(_info['gateway'])['enabled'] == true;
   bool get _manualReady {
+    final bool allowed = _info['manual_enabled'] != false;
     final Json i = asMap(_info['instructions']);
-    return '${i['upi_id'] ?? ''}'.isNotEmpty || '${i['account_number'] ?? ''}'.isNotEmpty;
+    final bool configured = '${i['upi_id'] ?? ''}'.isNotEmpty || '${i['account_number'] ?? ''}'.isNotEmpty;
+    return allowed && configured;
   }
 
   @override

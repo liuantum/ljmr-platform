@@ -1230,15 +1230,26 @@ app.patch('/api/settings/legal', requireAccount, requireRole('admin'), asyncRout
   res.json(payload);
 }));
 app.get('/api/settings/payment-info', asyncRoute(async (_req,res)=>{
-  const {rows}=await pool.query("SELECT key,value FROM settings WHERE key IN ('vehicle_registration_fee','payment_instructions')");
+  const {rows}=await pool.query("SELECT key,value FROM settings WHERE key IN ('vehicle_registration_fee','payment_instructions','manual_payments_enabled')");
   const values=Object.fromEntries(rows.map(row=>[row.key,row.value]));
   const gateway=await pool.query("SELECT enabled,gateway_provider FROM integration_configs WHERE service_key='payment_gateway'");
-  res.json({registration_fee:(await registrationFee()).enabled?(await registrationFee()).amount:0,fee:Number(values.vehicle_registration_fee??50),instructions:values.payment_instructions??{},gateway:{enabled:Boolean(gateway.rows[0]?.enabled),provider:gateway.rows[0]?.gateway_provider}});
+  res.json({
+    registration_fee:(await registrationFee()).enabled?(await registrationFee()).amount:0,
+    fee:Number(values.vehicle_registration_fee??50),
+    instructions:values.payment_instructions??{},
+    manual_enabled:values.manual_payments_enabled!==false,
+    gateway:{enabled:Boolean(gateway.rows[0]?.enabled),provider:gateway.rows[0]?.gateway_provider}
+  });
 }));
 app.get('/api/settings/payment-info/admin', requireAccount, requireRole('admin'), asyncRoute(async (_req,res)=>{
-  const {rows}=await pool.query("SELECT key,value FROM settings WHERE key IN ('vehicle_registration_fee','payment_instructions')");
+  const {rows}=await pool.query("SELECT key,value FROM settings WHERE key IN ('vehicle_registration_fee','payment_instructions','manual_payments_enabled')");
   const values=Object.fromEntries(rows.map(row=>[row.key,row.value]));
-  res.json({fee:Number(values.vehicle_registration_fee??50),instructions:values.payment_instructions??{},registration_fee_enabled:(await pool.query("SELECT value FROM settings WHERE key='registration_fee_enabled'")).rows[0]?.value!==false});
+  res.json({
+    fee:Number(values.vehicle_registration_fee??50),
+    instructions:values.payment_instructions??{},
+    registration_fee_enabled:(await pool.query("SELECT value FROM settings WHERE key='registration_fee_enabled'")).rows[0]?.value!==false,
+    manual_payments_enabled:values.manual_payments_enabled!==false
+  });
 }));
 app.patch('/api/settings/payment-info', requireAccount, requireRole('admin'), asyncRoute(async(req,res)=>{
   const fee=Number(req.body?.fee), input=req.body?.instructions||{};
@@ -1250,6 +1261,9 @@ app.patch('/api/settings/payment-info', requireAccount, requireRole('admin'), as
     ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value,updated_by=EXCLUDED.updated_by,updated_at=NOW()`,[JSON.stringify(instructions),req.account!.id]);
   if (typeof req.body?.registration_fee_enabled === 'boolean') {
     await pool.query("INSERT INTO settings(key,value,updated_by) VALUES('registration_fee_enabled',$1::jsonb,$2) ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value,updated_by=EXCLUDED.updated_by,updated_at=NOW()", [JSON.stringify(req.body.registration_fee_enabled), req.account!.id]);
+  }
+  if (typeof req.body?.manual_payments_enabled === 'boolean') {
+    await pool.query("INSERT INTO settings(key,value,updated_by) VALUES('manual_payments_enabled',$1::jsonb,$2) ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value,updated_by=EXCLUDED.updated_by,updated_at=NOW()", [JSON.stringify(req.body.manual_payments_enabled), req.account!.id]);
   }
   res.json({fee,instructions});
 }));
