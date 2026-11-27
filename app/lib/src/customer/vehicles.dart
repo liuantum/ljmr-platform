@@ -173,56 +173,134 @@ class _GarageCard extends StatelessWidget {
   }
 }
 
-/// Asks which document to renew (soonest first), opens a renewal request, then goes to checkout.
+/// Asks which document(s) to renew using checkboxes, calculates total amount, then goes directly to checkout.
 Future<void> renewVehicle(BuildContext context, Json vehicle, {String? document, VoidCallback? onDone}) async {
-  String? chosen = document;
-  if (chosen == null) {
+  List<String>? selectedDocs;
+  if (document != null) {
+    selectedDocs = <String>[document];
+  } else {
     final List<(String, String, int?)> docs =
         kCustomerDocuments.where((List<String> d) => showDocument(vehicle, d[1])).map((List<String> d) => (d[0], d[2], daysUntil(vehicle[d[1]]))).toList()
           ..sort(((String, String, int?) a, (String, String, int?) b) => (a.$3 ?? 99999).compareTo(b.$3 ?? 99999));
-    chosen = await showModalBottomSheet<String>(
+
+    // Fetch renewal fees for accurate live total calculation
+    Map<String, dynamic> fees = <String, dynamic>{};
+    try {
+      final Json info = await ApiClient.instance.getMap('/api/settings/payment-info');
+      fees = asMap(info['renewal_fees']);
+    } catch (_) {}
+
+    selectedDocs = await showModalBottomSheet<List<String>>(
       context: context,
+      isScrollControlled: true,
       showDragHandle: true,
       backgroundColor: Colors.white,
-      builder: (BuildContext sheet) => SafeArea(
-        child: ListView(
-          shrinkWrap: true,
-          padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-          children: <Widget>[
-            Text('Renew a document for ${text(vehicle['vehicle_number'])}', style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
-            const SizedBox(height: 4),
-            const Text('Our team handles the renewal after you pay the JMR service fee.', style: TextStyle(color: kMuted)),
-            const SizedBox(height: 8),
-            for (final (String, String, int?) d in docs)
-              ListTile(
-                contentPadding: EdgeInsets.zero,
-                leading: const Icon(Icons.description_outlined),
-                title: Text(d.$1),
-                subtitle: Text(d.$3 == null ? 'Date not on file' : expiryPhrase(d.$3!)),
-                trailing: Pill(documentTone(d.$3)),
-                onTap: () => Navigator.of(sheet).pop(d.$2),
+      builder: (BuildContext sheet) {
+        final Set<String> checked = <String>{};
+        // Auto-select expired or expiring documents by default
+        for (final (String, String, int?) d in docs) {
+          if (d.$3 != null && d.$3! <= 30) {
+            checked.add(d.$2);
+          }
+        }
+        if (checked.isEmpty && docs.isNotEmpty) {
+          checked.add(docs.first.$2);
+        }
+
+        return StatefulBuilder(
+          builder: (BuildContext context, StateSetter setModalState) {
+            num totalAmount = 0;
+            for (final String key in checked) {
+              totalAmount += num.tryParse('${fees[key]}') ?? 500;
+            }
+
+            return SafeArea(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: <Widget>[
+                    Text('Renew documents for ${text(vehicle['vehicle_number'])}', style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
+                    const SizedBox(height: 4),
+                    const Text('Select the documents you wish to renew and continue to payment.', style: TextStyle(color: kMuted, fontSize: 13)),
+                    const SizedBox(height: 12),
+                    ConstrainedBox(
+                      constraints: BoxConstraints(maxHeight: MediaQuery.of(context).size.height * 0.45),
+                      child: ListView(
+                        shrinkWrap: true,
+                        children: <Widget>[
+                          for (final (String, String, int?) d in docs)
+                            CheckboxListTile(
+                              value: checked.contains(d.$2),
+                              activeColor: kBrand,
+                              contentPadding: EdgeInsets.zero,
+                              onChanged: (bool? val) {
+                                setModalState(() {
+                                  if (val == true) {
+                                    checked.add(d.$2);
+                                  } else {
+                                    checked.remove(d.$2);
+                                  }
+                                });
+                              },
+                              title: Row(
+                                children: <Widget>[
+                                  Expanded(child: Text(d.$1, style: const TextStyle(fontWeight: FontWeight.w600))),
+                                  Text(formatMoney(fees[d.$2] ?? 500), style: const TextStyle(fontWeight: FontWeight.w700, color: kBrand, fontSize: 13)),
+                                ],
+                              ),
+                              subtitle: Row(
+                                children: <Widget>[
+                                  Text(d.$3 == null ? 'Date not on file' : expiryPhrase(d.$3!), style: const TextStyle(fontSize: 12, color: kMuted)),
+                                  const SizedBox(width: 8),
+                                  Pill(documentTone(d.$3)),
+                                ],
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                    const Divider(height: 24),
+                    Row(
+                      children: <Widget>[
+                        const Expanded(
+                          child: Text('Total Amount', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15)),
+                        ),
+                        Text(formatMoney(totalAmount), style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 18, color: kBrand)),
+                      ],
+                    ),
+                    const SizedBox(height: 14),
+                    FilledButton.icon(
+                      onPressed: checked.isEmpty
+                          ? null
+                          : () => Navigator.of(sheet).pop(checked.toList()),
+                      icon: const Icon(Icons.arrow_forward),
+                      label: Text(checked.isEmpty ? 'Select at least one document' : 'Renew now (${checked.length}) · ${formatMoney(totalAmount)}'),
+                    ),
+                  ],
+                ),
               ),
-          ],
-        ),
-      ),
+            );
+          },
+        );
+      },
     );
   }
-  if (chosen == null || !context.mounted) return;
-  try {
-    final Json r = asMap(
-      await ApiClient.instance.post('/api/customer/renewal-requests', <String, dynamic>{'vehicle_id': '${vehicle['id']}', 'document_key': chosen}),
-    );
-    if (!context.mounted) return;
-    final Json item = asMap(r['item']);
-    if (r['existing'] == true) showMessage(context, 'You already have an open $chosen renewal for this vehicle. Continue to payment.');
-    await Navigator.of(context).push(
-      MaterialPageRoute<bool>(
-        builder: (_) => CheckoutScreen(vehicle: vehicle, renewalRequestId: '${item['id']}', document: chosen),
+
+  if (selectedDocs == null || selectedDocs.isEmpty || !context.mounted) return;
+
+  final bool? paid = await Navigator.of(context).push<bool>(
+    MaterialPageRoute<bool>(
+      builder: (_) => CheckoutScreen(
+        vehicle: vehicle,
+        documents: selectedDocs,
+        document: selectedDocs!.length == 1 ? selectedDocs.first : null,
       ),
-    );
+    ),
+  );
+  if (paid == true) {
     onDone?.call();
-  } on ApiException catch (error) {
-    if (context.mounted) showMessage(context, error.message);
   }
 }
 

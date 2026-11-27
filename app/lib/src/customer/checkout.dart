@@ -15,11 +15,12 @@ import 'upi_apps.dart';
 /// Order summary and payment method for the JMR service fee, a renewal request, or a new vehicle's registration fee ([purpose] 'registration').
 /// Online payments open the provider's hosted page; the status is always read back from the provider.
 class CheckoutScreen extends StatefulWidget {
-  const CheckoutScreen({super.key, required this.vehicle, this.renewalRequestId, this.document, this.purpose});
+  const CheckoutScreen({super.key, required this.vehicle, this.renewalRequestId, this.document, this.documents, this.purpose});
   final Json vehicle;
   final String? renewalRequestId;
   final String? purpose;
   final String? document;
+  final List<String>? documents;
 
   @override
   State<CheckoutScreen> createState() => _CheckoutScreenState();
@@ -68,6 +69,7 @@ class _CheckoutScreenState extends State<CheckoutScreen> with WidgetsBindingObse
       final Json info = await ApiClient.instance.getMap(
         '/api/settings/payment-info',
         query: <String, String>{
+          if (widget.documents != null && widget.documents!.isNotEmpty) 'documents': widget.documents!.join(','),
           if (widget.document != null) 'document': widget.document!,
           if (widget.purpose != null) 'purpose': widget.purpose!,
         },
@@ -87,13 +89,20 @@ class _CheckoutScreenState extends State<CheckoutScreen> with WidgetsBindingObse
     'vehicle_id': '${widget.vehicle['id']}',
     'renewal_request_id': ?widget.renewalRequestId,
     'purpose': ?widget.purpose,
+    if (widget.documents != null && widget.documents!.isNotEmpty) 'documents': widget.documents,
   };
 
   Future<void> _proceed() async {
     if (!_online) {
       final bool? sent = await Navigator.of(context).push<bool>(
         MaterialPageRoute<bool>(
-          builder: (_) => ManualPaymentScreen(vehicle: widget.vehicle, renewalRequestId: widget.renewalRequestId, purpose: widget.purpose, info: _info),
+          builder: (_) => ManualPaymentScreen(
+            vehicle: widget.vehicle,
+            renewalRequestId: widget.renewalRequestId,
+            documents: widget.documents,
+            purpose: widget.purpose,
+            info: _info,
+          ),
         ),
       );
       if (sent == true && mounted) {
@@ -164,7 +173,11 @@ class _CheckoutScreenState extends State<CheckoutScreen> with WidgetsBindingObse
     final Json v = widget.vehicle;
     final Json? payment = _payment;
     final bool registration = widget.purpose == 'registration';
-    final String item = registration ? 'Vehicle registration fee' : (widget.document == null ? 'JMR service fee' : '${widget.document} renewal');
+    final String item = registration
+        ? 'Vehicle registration fee'
+        : (widget.documents != null && widget.documents!.isNotEmpty
+            ? '${widget.documents!.join(', ')} renewal'
+            : (widget.document == null ? 'JMR service fee' : '${widget.document} renewal'));
     return PopScope(
       canPop: false,
       onPopInvokedWithResult: (bool didPop, Object? _) {
@@ -339,10 +352,11 @@ class _PaymentStatus extends StatelessWidget {
 
 /// Pay to JMR's UPI ID or bank account, then send the UTR and a screenshot for review.
 class ManualPaymentScreen extends StatefulWidget {
-  const ManualPaymentScreen({super.key, required this.vehicle, required this.info, this.renewalRequestId, this.purpose});
+  const ManualPaymentScreen({super.key, required this.vehicle, required this.info, this.renewalRequestId, this.documents, this.purpose});
   final Json vehicle;
   final Json info;
   final String? renewalRequestId;
+  final List<String>? documents;
   final String? purpose;
 
   @override
@@ -404,6 +418,7 @@ class _ManualPaymentScreenState extends State<ManualPaymentScreen> {
         'vehicle_id': '${widget.vehicle['id']}',
         'renewal_request_id': ?widget.renewalRequestId,
         'purpose': ?widget.purpose,
+        if (widget.documents != null && widget.documents!.isNotEmpty) 'documents': widget.documents,
         'utr': _utr.text.trim(),
         'paid_on': isoDate(_paidOn),
         if (_proof != null && _proofMime != null)

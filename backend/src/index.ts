@@ -1247,13 +1247,20 @@ async function getRenewalFees(): Promise<Record<string, number>> {
   return { ...DEFAULT_RENEWAL_FEES, ...row.value };
 }
 
-async function resolvePaymentFee(purpose: string | undefined, renewalDocKey: string | undefined): Promise<number> {
+async function resolvePaymentFee(purpose: string | undefined, renewalDocKey: string | undefined, docKeys?: string[]): Promise<number> {
   if (purpose === 'registration') {
     const regFee = (await pool.query("SELECT value FROM settings WHERE key='vehicle_registration_fee'")).rows[0]?.value;
     return Number(regFee ?? 50);
   }
+  const fees = await getRenewalFees();
+  if (Array.isArray(docKeys) && docKeys.length > 0) {
+    let sum = 0;
+    for (const k of docKeys) {
+      sum += Number(fees[k] ?? 500);
+    }
+    return sum;
+  }
   if (renewalDocKey) {
-    const fees = await getRenewalFees();
     if (fees[renewalDocKey] !== undefined) return Number(fees[renewalDocKey]);
   }
   const defaultFee = (await pool.query("SELECT value FROM settings WHERE key='vehicle_registration_fee'")).rows[0]?.value;
@@ -1266,8 +1273,9 @@ app.get('/api/settings/payment-info', asyncRoute(async (req, res)=>{
   const gateway=await pool.query("SELECT enabled,gateway_provider FROM integration_configs WHERE service_key='payment_gateway'");
   const renewalFees = { ...DEFAULT_RENEWAL_FEES, ...(typeof values.document_renewal_fees === 'object' && values.document_renewal_fees ? values.document_renewal_fees : {}) };
   const doc = String(req.query.document || '');
+  const docsParam = req.query.documents ? String(req.query.documents).split(',').map(s=>s.trim()).filter(Boolean) : undefined;
   const purpose = String(req.query.purpose || '');
-  const applicableFee = await resolvePaymentFee(purpose || undefined, doc || undefined);
+  const applicableFee = await resolvePaymentFee(purpose || undefined, doc || undefined, docsParam);
   res.json({
     registration_fee:(await registrationFee()).enabled?(await registrationFee()).amount:0,
     fee: applicableFee,
@@ -1384,6 +1392,20 @@ async function onPaymentConfirmed(transactionId: string | number) {
       "UPDATE renewal_requests SET status = 'in_progress', staff_note = COALESCE(NULLIF(staff_note, '') || ' · ', '') || 'Payment confirmed (' || $1 || ')', updated_at = NOW() WHERE id = $2 AND status IN ('new','assigned')",
       [tx.reference, meta.renewal_request_id]);
   }
+  // If payment was made for multiple documents or new requests created on payment:
+  if (Array.isArray(meta.documents) && meta.documents.length > 0 && tx.vehicle_id) {
+    const custId = tx.customer_id;
+    for (const doc of meta.documents) {
+      const docName = String(doc);
+      await pool.query(
+        `INSERT INTO renewal_requests(vehicle_id, customer_id, document_key, status, staff_note)
+         VALUES($1, $2, $3, 'in_progress', 'Payment confirmed (' || $4 || ')')
+         ON CONFLICT (vehicle_id, document_key) WHERE status IN ('new','assigned','in_progress')
+         DO UPDATE SET status = 'in_progress', staff_note = COALESCE(NULLIF(renewal_requests.staff_note, '') || ' · ', '') || 'Payment confirmed (' || $4 || ')', updated_at = NOW()`,
+        [tx.vehicle_id, custId, docName, tx.reference]
+      );
+    }
+  }
 }
 
 /** True when a message channel is switched on in Settings > Messaging. */
@@ -1497,16 +1519,25 @@ app.post('/api/customer/payments/link', requireAccount, requireRole('customer'),
   }
   const gateway = await loadGateway();
   if (!gateway) return res.status(503).json({ error: 'Online payments are not available right now. Pay by UPI or bank transfer and upload the screenshot.' });
-  const fee = await resolvePaymentFee(forRegistration ? 'registration' : undefined, renewal ? renewal.document_key : undefined);
+  const docKeys: string[] = Array.isArray(req.body?.documents) ? req.body.documents.map((d: any) => String(d).trim()).filter(Boolean) : [];
+  const fee = await resolvePaymentFee(forRegistration ? 'registration' : undefined, renewal ? renewal.document_key : undefined, docKeys.length > 0 ? docKeys : undefined);
   if (!Number.isFinite(fee) || fee <= 0) return res.status(400).json({ error: 'The online payment amount is not valid.' });
   const customer = (await pool.query('SELECT full_name,email,phone FROM accounts WHERE id=$1', [req.account!.id])).rows[0];
   const reference = `JMR${Date.now().toString(36).toUpperCase()}${randomBytes(3).toString('hex').toUpperCase()}`;
+  const docSummary = docKeys.length > 0 ? docKeys.join(', ') : renewal ? renewal.document_key : '';
+  const metaObj = {
+    flow: 'payment_link',
+    gateway_environment: gateway.environment,
+    ...(forRegistration ? { purpose: 'registration' } : {}),
+    ...(renewal ? { renewal_request_id: String(renewal.id), document: renewal.document_key } : {}),
+    ...(docKeys.length > 0 ? { documents: docKeys } : {})
+  };
   const tx = (await pool.query(`INSERT INTO transactions(customer_id,vehicle_id,reference,gateway,payment_type,amount,currency,status,metadata)
-    VALUES($1,$2,$3,$4,'online',$5,'INR','pending',$6::jsonb) RETURNING id`, [req.account!.id, vehicleId, reference, gateway.provider, fee, JSON.stringify({ flow: 'payment_link', gateway_environment: gateway.environment, ...(forRegistration ? { purpose: 'registration' } : {}), ...(renewal ? { renewal_request_id: String(renewal.id), document: renewal.document_key } : {}) })])).rows[0];
+    VALUES($1,$2,$3,$4,'online',$5,'INR','pending',$6::jsonb) RETURNING id`, [req.account!.id, vehicleId, reference, gateway.provider, fee, JSON.stringify(metaObj)])).rows[0];
   const apiOrigin = (process.env.PUBLIC_SITE_URL || `${req.protocol}://${req.get('host')}`).replace(/\/+$/, '');
   try {
     const link = await createPaymentLink(gateway, {
-      reference, amount: fee, purpose: forRegistration ? `JMR vehicle registration fee for ${vehicle.vehicle_number}` : renewal ? `JMR ${renewal.document_key} renewal service for ${vehicle.vehicle_number}` : `JMR service fee for ${vehicle.vehicle_number}`,
+      reference, amount: fee, purpose: forRegistration ? `JMR vehicle registration fee for ${vehicle.vehicle_number}` : docSummary ? `JMR ${docSummary} renewal service for ${vehicle.vehicle_number}` : `JMR service fee for ${vehicle.vehicle_number}`,
       customer: { name: String(customer.full_name), email: String(customer.email), phone: String(customer.phone || '') },
       returnUrl: `${apiOrigin}/api/payments/return?ref=${encodeURIComponent(reference)}`,
     });
@@ -1646,9 +1677,15 @@ app.post('/api/customer/payments/manual', requireAccount, requireRole('customer'
     }
   }
 
-  const fee = await resolvePaymentFee(forRegistration ? 'registration' : undefined, renewal ? renewal.document_key : undefined);
+  const docKeys: string[] = Array.isArray(req.body?.documents) ? req.body.documents.map((d: any) => String(d).trim()).filter(Boolean) : [];
+  const fee = await resolvePaymentFee(forRegistration ? 'registration' : undefined, renewal ? renewal.document_key : undefined, docKeys.length > 0 ? docKeys : undefined);
   const reference=`JMR-${Date.now()}-${randomBytes(3).toString('hex').toUpperCase()}`;
-  const metadata={vehicle_number:vehicle.rows[0].vehicle_number,...(forRegistration?{purpose:'registration'}:{}),...(renewal?{renewal_request_id:String(renewal.id),document:renewal.document_key}:{})};
+  const metadata={
+    vehicle_number:vehicle.rows[0].vehicle_number,
+    ...(forRegistration?{purpose:'registration'}:{}),
+    ...(renewal?{renewal_request_id:String(renewal.id),document:renewal.document_key}:{}),
+    ...(docKeys.length > 0 ? { documents: docKeys } : {})
+  };
   const {rows}=await pool.query(`INSERT INTO transactions(customer_id,vehicle_id,reference,payment_type,amount,currency,status,method,manual_utr,manual_paid_on,manual_proof_data,manual_proof_type,metadata)
     VALUES($1,$2,$3,'manual',$4,'INR','pending','bank_transfer',$5,$6,$7,$8,$9::jsonb) RETURNING id,reference,amount,status,created_at`,[req.account!.id,vehicleId,reference,fee,utr,paidOn,proof,type,JSON.stringify(metadata)]);
   void alertAdminOfManualPayment(rows[0].id);
@@ -2181,7 +2218,19 @@ app.patch('/api/settings/branding',requireAccount,requireRole('admin'),asyncRout
 app.get('/api/customer/vehicles/:id/documents/vahan-qr',requireAccount,requireRole('customer'),asyncRoute(async(req,res)=>{
   const {rows}=await pool.query(`SELECT v.vahan_data FROM vehicles v WHERE v.id=$1 AND v.customer_id=$2 AND v.approval_status='approved'`,[req.params.id,req.account!.id]);if(!rows[0])return res.status(404).json({error:'Approved vehicle not found.'});const findQr=(value:any,depth=0):string|undefined=>{if(!value||typeof value!=='object'||depth>8)return;for(const [key,item] of Object.entries(value)){if(/qr|qrcode/i.test(key)&&typeof item==='string'&&item.length>80)return item;const found=findQr(item,depth+1);if(found)return found;}};const raw=findQr(rows[0].vahan_data);if(!raw)return res.status(404).json({error:'PeriOne did not return a QR image for this vehicle.'});if(/^https:\/\//i.test(raw)){const cfg=(await pool.query("SELECT base_url,headers_ciphertext FROM integration_configs WHERE service_key='vehicle_by_number'")).rows[0];let target:URL,base:URL;try{target=new URL(raw);base=new URL(cfg?.base_url||'');}catch{return res.status(404).json({error:'PeriOne QR link is invalid.'});}if(target.protocol!=='https:'||target.hostname!==base.hostname)return res.status(404).json({error:'The QR link is outside the configured PeriOne host.'});let headers:Record<string,string>={Accept:'image/png,image/jpeg,image/webp'};try{Object.assign(headers,JSON.parse(decryptIntegrationSecret(cfg.headers_ciphertext||'')));}catch{return res.status(503).json({error:'PeriOne credentials could not be read.'});}const fetched=await fetch(target,{headers,redirect:'manual',signal:AbortSignal.timeout(10000)});const type=fetched.headers.get('content-type')?.split(';')[0]||'';if(!fetched.ok||!['image/png','image/jpeg','image/webp'].includes(type)||Number(fetched.headers.get('content-length')||0)>5*1024*1024)return res.status(404).json({error:'PeriOne QR link did not return a supported image.'});const data=Buffer.from(await fetched.arrayBuffer());if(data.length>5*1024*1024)return res.status(404).json({error:'PeriOne QR image is too large.'});res.setHeader('Content-Type',type);res.setHeader('Content-Disposition',`attachment; filename="vahan-qr.${type.split('/')[1]}"`);return res.send(data);}const match=raw.match(/^data:image\/(png|jpeg|webp);base64,([A-Za-z0-9+/=]+)$/i);const payload=match?match[2]:raw.replace(/^data:[^,]+,/, '');if(!/^[A-Za-z0-9+/]+={0,2}$/.test(payload))return res.status(404).json({error:'No downloadable QR image was present in the PeriOne response.'});const data=Buffer.from(payload,'base64');let mime='';if(data.subarray(0,8).toString('hex')==='89504e470d0a1a0a')mime='image/png';else if(data.subarray(0,3).toString('hex')==='ffd8ff')mime='image/jpeg';else if(data.toString('ascii',0,4)==='RIFF'&&data.toString('ascii',8,12)==='WEBP')mime='image/webp';if(!mime)return res.status(404).json({error:'The PeriOne QR field is not an image file.'});res.setHeader('Content-Type',mime);res.setHeader('Content-Disposition','attachment; filename="vahan-qr.'+mime.split('/')[1]+'"');res.send(data);
 }));
-app.get('/api/renewal-requests',requireAccount,requireRole('admin','staff'),asyncRoute(async(req,res)=>{const {rows}=await pool.query(`SELECT r.*,v.vehicle_number,v.owner_name,c.full_name AS customer_name,c.phone AS customer_phone,s.full_name AS staff_name FROM renewal_requests r JOIN vehicles v ON v.id=r.vehicle_id JOIN accounts c ON c.id=r.customer_id LEFT JOIN accounts s ON s.id=r.assigned_staff_id WHERE ($1='admin' OR r.assigned_staff_id=$2) ORDER BY CASE WHEN r.status IN ('new','assigned','in_progress') THEN 0 ELSE 1 END,r.created_at DESC LIMIT 300`,[req.account!.role,req.account!.id]);res.json({items:rows});}));
+app.get('/api/renewal-requests',requireAccount,requireRole('admin','staff'),asyncRoute(async(req,res)=>{
+  const {rows}=await pool.query(
+    `SELECT r.*,v.vehicle_number,v.owner_name,c.full_name AS customer_name,c.phone AS customer_phone,s.full_name AS staff_name
+     FROM renewal_requests r
+     JOIN vehicles v ON v.id=r.vehicle_id
+     JOIN accounts c ON c.id=r.customer_id
+     LEFT JOIN accounts s ON s.id=r.assigned_staff_id
+     WHERE ($1='admin' OR r.assigned_staff_id IS NULL OR r.assigned_staff_id=$2)
+     ORDER BY CASE WHEN r.status IN ('new','assigned','in_progress') THEN 0 ELSE 1 END,r.created_at DESC LIMIT 300`,
+    [req.account!.role,req.account!.id]
+  );
+  res.json({items:rows});
+}));
 app.post('/api/customer/renewal-requests',requireAccount,requireRole('customer'),asyncRoute(async(req,res)=>{
   const vehicleId=String(req.body?.vehicle_id||''),document=String(req.body?.document_key||''),allowed=['Insurance','Fitness certificate','Road tax','PUC certificate','Permit','National permit','Transport certificate','LMV / MC / MG'];
   if(!allowed.includes(document))return res.status(400).json({error:'Choose a valid document type.'});
@@ -2199,7 +2248,49 @@ app.get('/api/customer/renewal-requests',requireAccount,requireRole('customer'),
   const {rows}=await pool.query(`SELECT r.id,r.vehicle_id,r.document_key,r.status,r.staff_note,r.created_at,r.updated_at,v.vehicle_number FROM renewal_requests r JOIN vehicles v ON v.id=r.vehicle_id WHERE r.customer_id=$1 ORDER BY r.created_at DESC LIMIT 100`,[req.account!.id]);
   res.json({items:rows});
 }));
-app.patch('/api/renewal-requests/:id',requireAccount,requireRole('admin','staff'),asyncRoute(async(req,res)=>{const status=String(req.body?.status||'');if(!['new','assigned','in_progress','completed','declined'].includes(status))return res.status(400).json({error:'Choose a valid renewal-request status.'});const staffId=req.body?.assigned_staff_id?String(req.body.assigned_staff_id):null;if(req.account!.role==='admin'&&staffId){const valid=await pool.query("SELECT id FROM accounts WHERE id=$1 AND role='staff' AND status='active'",[staffId]);if(!valid.rows[0])return res.status(400).json({error:'Choose an active staff member.'});}if(req.account!.role==='staff'&&req.body?.assigned_staff_id)return res.status(403).json({error:'Only an administrator can assign a renewal request.'});const {rows}=await pool.query(`UPDATE renewal_requests r SET status=$1,assigned_staff_id=CASE WHEN $2='admin' AND $3::bigint IS NOT NULL THEN $3 ELSE r.assigned_staff_id END,staff_note=COALESCE($4,r.staff_note),updated_at=NOW() FROM vehicles v WHERE r.id=$5 AND v.id=r.vehicle_id AND ($2='admin' OR r.assigned_staff_id=$6) RETURNING r.id,r.status,r.assigned_staff_id,r.staff_note,r.customer_id,r.document_key,v.vehicle_number`,[status,req.account!.role,staffId,String(req.body?.staff_note||'').slice(0,1000)||null,req.params.id,req.account!.id]);if(!rows[0])return res.status(404).json({error:'Renewal request not found or not assigned to your account.'});if(['in_progress','completed','declined'].includes(status)&&rows[0].customer_id)void notifyCustomer(rows[0].customer_id,'Renewal update',`${rows[0].document_key} for ${rows[0].vehicle_number}: ${status==='in_progress'?'our team is working on it':status}.`,{type:'renewal'});const {customer_id:_c,document_key:_d,vehicle_number:_v,...item}=rows[0];res.json({item});}));
+app.patch('/api/renewal-requests/:id',requireAccount,requireRole('admin','staff'),asyncRoute(async(req,res)=>{
+  const status=String(req.body?.status||'');
+  if(!['new','assigned','in_progress','completed','declined'].includes(status)) return res.status(400).json({error:'Choose a valid renewal-request status.'});
+  const staffId=req.body?.assigned_staff_id?String(req.body.assigned_staff_id):null;
+  if(req.account!.role==='admin'&&staffId){
+    const valid=await pool.query("SELECT id FROM accounts WHERE id=$1 AND role='staff' AND status='active'",[staffId]);
+    if(!valid.rows[0])return res.status(400).json({error:'Choose an active staff member.'});
+  }
+  if(req.account!.role==='staff'&&req.body?.assigned_staff_id)return res.status(403).json({error:'Only an administrator can assign a renewal request.'});
+  
+  // When staff updates/processes an unassigned request, automatically assign to them if unassigned:
+  const targetStaffId = req.account!.role==='admin' ? staffId : (req.account!.id);
+
+  const {rows}=await pool.query(
+    `UPDATE renewal_requests r
+     SET status=$1,
+         assigned_staff_id=CASE
+           WHEN $2='admin' AND $3::bigint IS NOT NULL THEN $3
+           WHEN $2='staff' AND r.assigned_staff_id IS NULL THEN $6
+           ELSE r.assigned_staff_id
+         END,
+         staff_note=COALESCE($4,r.staff_note),
+         updated_at=NOW()
+     FROM vehicles v
+     WHERE r.id=$5 AND v.id=r.vehicle_id AND ($2='admin' OR r.assigned_staff_id IS NULL OR r.assigned_staff_id=$6)
+     RETURNING r.id,r.status,r.assigned_staff_id,r.staff_note,r.customer_id,r.document_key,v.vehicle_number`,
+    [status,req.account!.role,staffId,String(req.body?.staff_note||'').slice(0,1000)||null,req.params.id,req.account!.id]
+  );
+  if(!rows[0])return res.status(404).json({error:'Renewal request not found or not accessible.'});
+  
+  // Log the activity with staff ID and name
+  const staffActor = (await pool.query('SELECT full_name FROM accounts WHERE id=$1', [req.account!.id])).rows[0];
+  const staffName = staffActor?.full_name || req.account!.name || 'Staff';
+  await pool.query(
+    `INSERT INTO activity_logs (account_id, action, description)
+     VALUES ($1, 'renewal_status_updated', $2)`,
+    [req.account!.id, `Renewal #${rows[0].id} (${rows[0].document_key} for ${rows[0].vehicle_number}) marked as ${status} by ${staffName} (ID: ${req.account!.id})`]
+  );
+
+  if(['in_progress','completed','declined'].includes(status)&&rows[0].customer_id)void notifyCustomer(rows[0].customer_id,'Renewal update',`${rows[0].document_key} for ${rows[0].vehicle_number}: ${status==='in_progress'?'our team is working on it':status}.`,{type:'renewal'});
+  const {customer_id:_c,document_key:_d,vehicle_number:_v,...item}=rows[0];
+  res.json({item});
+}));
 app.get('/api/challans',requireAccount,requireRole('admin','staff','customer'),asyncRoute(async(req,res)=>{
   const params:unknown[]=[];let where='v.deleted_at IS NULL';if(req.account!.role==='customer'){params.push(req.account!.id);where+=` AND v.customer_id=$${params.length}`;}if(req.account!.role==='staff'){params.push(req.account!.id);where+=` AND v.assigned_staff_id=$${params.length}`;}const {rows}=await pool.query(`SELECT c.*,v.vehicle_number,v.owner_name,a.full_name AS customer_name FROM challans c JOIN vehicles v ON v.id=c.vehicle_id LEFT JOIN accounts a ON a.id=v.customer_id WHERE ${where} AND c.data_source='perione' ORDER BY c.last_synced_at DESC NULLS LAST,c.created_at DESC LIMIT 300`,params);res.json({items:rows});
 }));
