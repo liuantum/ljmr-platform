@@ -1229,23 +1229,61 @@ app.patch('/api/settings/legal', requireAccount, requireRole('admin'), asyncRout
     ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value,updated_by=EXCLUDED.updated_by,updated_at=NOW()`,[key,JSON.stringify(payload[key]),req.account!.id]);
   res.json(payload);
 }));
-app.get('/api/settings/payment-info', asyncRoute(async (_req,res)=>{
-  const {rows}=await pool.query("SELECT key,value FROM settings WHERE key IN ('vehicle_registration_fee','payment_instructions','manual_payments_enabled')");
+export const DEFAULT_RENEWAL_FEES: Record<string, number> = {
+  'Insurance': 500,
+  'Fitness certificate': 1000,
+  'Road tax': 500,
+  'PUC certificate': 100,
+  'Permit': 1500,
+  'National permit': 2500,
+  'Transport certificate': 500,
+  'LMV / MC / MG': 500,
+};
+
+async function getRenewalFees(): Promise<Record<string, number>> {
+  const row = (await pool.query("SELECT value FROM settings WHERE key='document_renewal_fees'")).rows[0];
+  if (!row?.value || typeof row.value !== 'object') return { ...DEFAULT_RENEWAL_FEES };
+  return { ...DEFAULT_RENEWAL_FEES, ...row.value };
+}
+
+async function resolvePaymentFee(purpose: string | undefined, renewalDocKey: string | undefined): Promise<number> {
+  if (purpose === 'registration') {
+    const regFee = (await pool.query("SELECT value FROM settings WHERE key='vehicle_registration_fee'")).rows[0]?.value;
+    return Number(regFee ?? 50);
+  }
+  if (renewalDocKey) {
+    const fees = await getRenewalFees();
+    if (fees[renewalDocKey] !== undefined) return Number(fees[renewalDocKey]);
+  }
+  const defaultFee = (await pool.query("SELECT value FROM settings WHERE key='vehicle_registration_fee'")).rows[0]?.value;
+  return Number(defaultFee ?? 50);
+}
+
+app.get('/api/settings/payment-info', asyncRoute(async (req, res)=>{
+  const {rows}=await pool.query("SELECT key,value FROM settings WHERE key IN ('vehicle_registration_fee','payment_instructions','manual_payments_enabled','document_renewal_fees')");
   const values=Object.fromEntries(rows.map(row=>[row.key,row.value]));
   const gateway=await pool.query("SELECT enabled,gateway_provider FROM integration_configs WHERE service_key='payment_gateway'");
+  const renewalFees = { ...DEFAULT_RENEWAL_FEES, ...(typeof values.document_renewal_fees === 'object' && values.document_renewal_fees ? values.document_renewal_fees : {}) };
+  const doc = String(req.query.document || '');
+  const purpose = String(req.query.purpose || '');
+  const applicableFee = await resolvePaymentFee(purpose || undefined, doc || undefined);
   res.json({
     registration_fee:(await registrationFee()).enabled?(await registrationFee()).amount:0,
-    fee:Number(values.vehicle_registration_fee??50),
+    fee: applicableFee,
+    base_fee: Number(values.vehicle_registration_fee??50),
+    renewal_fees: renewalFees,
     instructions:values.payment_instructions??{},
     manual_enabled:values.manual_payments_enabled!==false,
     gateway:{enabled:Boolean(gateway.rows[0]?.enabled),provider:gateway.rows[0]?.gateway_provider}
   });
 }));
 app.get('/api/settings/payment-info/admin', requireAccount, requireRole('admin'), asyncRoute(async (_req,res)=>{
-  const {rows}=await pool.query("SELECT key,value FROM settings WHERE key IN ('vehicle_registration_fee','payment_instructions','manual_payments_enabled')");
+  const {rows}=await pool.query("SELECT key,value FROM settings WHERE key IN ('vehicle_registration_fee','payment_instructions','manual_payments_enabled','document_renewal_fees')");
   const values=Object.fromEntries(rows.map(row=>[row.key,row.value]));
+  const renewalFees = { ...DEFAULT_RENEWAL_FEES, ...(typeof values.document_renewal_fees === 'object' && values.document_renewal_fees ? values.document_renewal_fees : {}) };
   res.json({
     fee:Number(values.vehicle_registration_fee??50),
+    renewal_fees: renewalFees,
     instructions:values.payment_instructions??{},
     registration_fee_enabled:(await pool.query("SELECT value FROM settings WHERE key='registration_fee_enabled'")).rows[0]?.value!==false,
     manual_payments_enabled:values.manual_payments_enabled!==false
@@ -1264,6 +1302,14 @@ app.patch('/api/settings/payment-info', requireAccount, requireRole('admin'), as
   }
   if (typeof req.body?.manual_payments_enabled === 'boolean') {
     await pool.query("INSERT INTO settings(key,value,updated_by) VALUES('manual_payments_enabled',$1::jsonb,$2) ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value,updated_by=EXCLUDED.updated_by,updated_at=NOW()", [JSON.stringify(req.body.manual_payments_enabled), req.account!.id]);
+  }
+  if (req.body?.renewal_fees && typeof req.body.renewal_fees === 'object') {
+    const cleanFees: Record<string, number> = {};
+    for (const [k, v] of Object.entries(req.body.renewal_fees)) {
+      const num = Number(v);
+      if (Number.isFinite(num) && num >= 0) cleanFees[k] = Math.round(num);
+    }
+    await pool.query("INSERT INTO settings(key,value,updated_by) VALUES('document_renewal_fees',$1::jsonb,$2) ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value,updated_by=EXCLUDED.updated_by,updated_at=NOW()", [JSON.stringify(cleanFees), req.account!.id]);
   }
   res.json({fee,instructions});
 }));
@@ -1450,7 +1496,7 @@ app.post('/api/customer/payments/link', requireAccount, requireRole('customer'),
   }
   const gateway = await loadGateway();
   if (!gateway) return res.status(503).json({ error: 'Online payments are not available right now. Pay by UPI or bank transfer and upload the screenshot.' });
-  const fee = Number((await pool.query("SELECT value FROM settings WHERE key='vehicle_registration_fee'")).rows[0]?.value ?? 50);
+  const fee = await resolvePaymentFee(forRegistration ? 'registration' : undefined, renewal ? renewal.document_key : undefined);
   if (!Number.isFinite(fee) || fee <= 0) return res.status(400).json({ error: 'The online payment amount is not valid.' });
   const customer = (await pool.query('SELECT full_name,email,phone FROM accounts WHERE id=$1', [req.account!.id])).rows[0];
   const reference = `JMR${Date.now().toString(36).toUpperCase()}${randomBytes(3).toString('hex').toUpperCase()}`;
@@ -1599,8 +1645,7 @@ app.post('/api/customer/payments/manual', requireAccount, requireRole('customer'
     }
   }
 
-  const feeResult=await pool.query("SELECT value FROM settings WHERE key='vehicle_registration_fee'");
-  const fee=Number(feeResult.rows[0]?.value??50);
+  const fee = await resolvePaymentFee(forRegistration ? 'registration' : undefined, renewal ? renewal.document_key : undefined);
   const reference=`JMR-${Date.now()}-${randomBytes(3).toString('hex').toUpperCase()}`;
   const metadata={vehicle_number:vehicle.rows[0].vehicle_number,...(forRegistration?{purpose:'registration'}:{}),...(renewal?{renewal_request_id:String(renewal.id),document:renewal.document_key}:{})};
   const {rows}=await pool.query(`INSERT INTO transactions(customer_id,vehicle_id,reference,payment_type,amount,currency,status,method,manual_utr,manual_paid_on,manual_proof_data,manual_proof_type,metadata)

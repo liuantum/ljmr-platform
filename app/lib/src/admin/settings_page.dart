@@ -219,11 +219,25 @@ class _PaymentFormState extends State<_PaymentForm> {
     ('account_number', 'Account number'),
     ('ifsc', 'IFSC'),
   ];
+  static const List<(String, String)> _renewalDocKeys = <(String, String)>[
+    ('Insurance', 'Insurance Renewal (INR)'),
+    ('Fitness certificate', 'Fitness Certificate (FC) Renewal (INR)'),
+    ('Road tax', 'Road Tax Payment (INR)'),
+    ('PUC certificate', 'PUC Certificate Renewal (INR)'),
+    ('Permit', 'State Permit Renewal (INR)'),
+    ('National permit', 'National Permit Renewal (INR)'),
+    ('Transport certificate', 'Transport Certificate Renewal (INR)'),
+    ('LMV / MC / MG', 'Driving Licence (DL) Renewal (INR)'),
+  ];
   late final TextEditingController _fee = TextEditingController(text: '${widget.data['fee'] ?? 50}');
   late bool _feeOnAdd = widget.data['registration_fee_enabled'] != false;
   late bool _manualEnabled = widget.data['manual_payments_enabled'] != false;
   late final Map<String, TextEditingController> _c = <String, TextEditingController>{
     for (final (String, String) k in _keys) k.$1: TextEditingController(text: '${asMap(widget.data['instructions'])[k.$1] ?? ''}'),
+  };
+  late final Map<String, TextEditingController> _renewalFeeControllers = <String, TextEditingController>{
+    for (final (String, String) k in _renewalDocKeys)
+      k.$1: TextEditingController(text: '${asMap(widget.data['renewal_fees'])[k.$1] ?? (k.$1 == 'PUC certificate' ? 100 : (k.$1 == 'Fitness certificate' ? 1000 : (k.$1 == 'National permit' ? 2500 : (k.$1 == 'Permit' ? 1500 : 500))))}'),
   };
   bool _busy = false;
 
@@ -231,6 +245,9 @@ class _PaymentFormState extends State<_PaymentForm> {
   void dispose() {
     _fee.dispose();
     for (final TextEditingController c in _c.values) {
+      c.dispose();
+    }
+    for (final TextEditingController c in _renewalFeeControllers.values) {
       c.dispose();
     }
     super.dispose();
@@ -245,8 +262,12 @@ class _PaymentFormState extends State<_PaymentForm> {
         'registration_fee_enabled': _feeOnAdd,
         'manual_payments_enabled': _manualEnabled,
         'instructions': <String, String>{for (final MapEntry<String, TextEditingController> e in _c.entries) e.key: e.value.text.trim()},
+        'renewal_fees': <String, num>{
+          for (final MapEntry<String, TextEditingController> e in _renewalFeeControllers.entries)
+            e.key: num.tryParse(e.value.text.trim()) ?? 0,
+        },
       }),
-      success: 'Payment settings saved.',
+      success: 'Payment and renewal pricing settings saved.',
     );
     if (mounted) setState(() => _busy = false);
   }
@@ -254,15 +275,15 @@ class _PaymentFormState extends State<_PaymentForm> {
   @override
   Widget build(BuildContext context) {
     return Panel(
-      title: 'Service fee and payment details',
-      subtitle: 'Shown to customers when they pay by UPI or bank transfer.',
+      title: 'Service fee, renewal amounts and payment details',
+      subtitle: 'Configured fees charged when customers add vehicles or renew documents.',
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
           TextField(
             controller: _fee,
             keyboardType: const TextInputType.numberWithOptions(decimal: true),
-            decoration: inputStyle('Fee (INR)', helper: 'Charged when a customer adds a vehicle, and as the JMR service fee for renewals.'),
+            decoration: inputStyle('Vehicle Registration Fee (INR)', helper: 'Charged when a customer adds a vehicle to their account.'),
           ),
           SwitchListTile(
             contentPadding: EdgeInsets.zero,
@@ -274,10 +295,25 @@ class _PaymentFormState extends State<_PaymentForm> {
           SwitchListTile(
             contentPadding: EdgeInsets.zero,
             title: const Text('Allow manual UPI / bank transfer payments'),
-            subtitle: const Text('Customers can pay manually and upload UTR reference + receipt screenshot.'),
+            subtitle: const Text('Customers can pay manually and enter their transaction UTR reference.'),
             value: _manualEnabled,
             onChanged: (bool v) => setState(() => _manualEnabled = v),
           ),
+          const SizedBox(height: 16),
+          const Text('Document Renewal Service Amounts', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700)),
+          const Text('Set the fee for each specific document renewal request.', style: TextStyle(color: kMuted, fontSize: 13)),
+          const SizedBox(height: 8),
+          for (final (String, String) doc in _renewalDocKeys) ...<Widget>[
+            _gap(),
+            TextField(
+              controller: _renewalFeeControllers[doc.$1],
+              keyboardType: const TextInputType.numberWithOptions(decimal: true),
+              decoration: inputStyle(doc.$2),
+            ),
+          ],
+          const SizedBox(height: 16),
+          const Text('Bank & UPI Account Instructions', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700)),
+          const Text('Details displayed to customers when paying manually via UPI or bank transfer.', style: TextStyle(color: kMuted, fontSize: 13)),
           for (final (String, String) k in _keys) ...<Widget>[_gap(), TextField(controller: _c[k.$1], decoration: inputStyle(k.$2))],
           _gap(),
           Align(

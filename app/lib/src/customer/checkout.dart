@@ -65,7 +65,13 @@ class _CheckoutScreenState extends State<CheckoutScreen> with WidgetsBindingObse
 
   Future<void> _load() async {
     try {
-      final Json info = await ApiClient.instance.getMap('/api/settings/payment-info');
+      final Json info = await ApiClient.instance.getMap(
+        '/api/settings/payment-info',
+        query: <String, String>{
+          if (widget.document != null) 'document': widget.document!,
+          if (widget.purpose != null) 'purpose': widget.purpose!,
+        },
+      );
       setState(() {
         _info = info;
         _online = asMap(info['gateway'])['enabled'] == true;

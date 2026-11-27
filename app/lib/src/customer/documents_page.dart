@@ -28,17 +28,15 @@ class _DocumentsScreenState extends State<DocumentsScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: redAppBar('Documents'),
-      body: Loader<(List<Json>, List<Json>)>(
+      body: Loader<List<Json>>(
         reloadKey: _reload,
-        load: () async => (await loadMyVehicles(), await ApiClient.instance.items('/api/customer/payments')),
-        builder: (BuildContext context, (List<Json>, List<Json>) data, Future<void> Function() reload) {
-          final List<Json> vehicles = data.$1;
+        load: loadMyVehicles,
+        builder: (BuildContext context, List<Json> vehicles, Future<void> Function() reload) {
           if (vehicles.isEmpty) {
             return ListView(children: const <Widget>[EmptyState('Add a vehicle to see its documents here.', icon: Icons.folder_open)]);
           }
           final Json v = vehicles.firstWhere((Json x) => '${x['id']}' == _selected, orElse: () => vehicles.first);
           final String id = '${v['id']}';
-          final List<Json> receipts = data.$2.where((Json p) => '${p['vehicle_id']}' == id && p['status'] == 'success').toList();
           return PageBody(
             maxWidth: 760,
             children: <Widget>[
