@@ -3,9 +3,6 @@
   "private": true,
   "version": "1.0.0",
   "type": "module",
-  "scripts": {
-    "build": "echo 'Frontend static ready'"
-  },
   "dependencies": {
     "bcryptjs": "^3.0.3",
     "cors": "^2.8.5",
