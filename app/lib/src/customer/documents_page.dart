@@ -5,7 +5,6 @@ import '../core/downloads.dart';
 import '../core/format.dart';
 import '../core/widgets.dart';
 import 'checkout.dart';
-import 'licence_page.dart';
 import 'ui.dart';
 
 /// Official sources for the real RC and driving licence. JMR never makes copies of government documents.
@@ -64,23 +63,13 @@ class _DocumentsScreenState extends State<DocumentsScreen> {
               ),
               const SizedBox(height: 8),
               _status(v),
-              SoftCard(
-                child: ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  leading: const Icon(Icons.badge_outlined, color: kBrand),
-                  title: const Text('My driving licence', style: TextStyle(fontWeight: FontWeight.w700)),
-                  subtitle: const Text('Your licence is kept separately from your vehicles. Add your photo and signature for the JMR Licence Card.'),
-                  trailing: const Icon(Icons.chevron_right),
-                  onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const MyLicenceScreen())),
-                ),
-              ),
               const SectionTitle('Official Documents'),
               SoftCard(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: <Widget>[
                     const Text(
-                      'Official government-format digital RC and DL cards generated from your verified vehicle records.',
+                      'Official government-format digital RC card generated from your verified vehicle records.',
                       style: TextStyle(color: kMuted, fontSize: 13),
                     ),
                     const SizedBox(height: 16),
@@ -99,17 +88,6 @@ class _DocumentsScreenState extends State<DocumentsScreen> {
                             label: const Text('RC Document (Govt Format)'),
                             onPressed: () => openVehicleDocument(context, id, 'rc_html'),
                           ),
-                          if ('${v['driving_license'] ?? ''}'.trim().isNotEmpty)
-                            FilledButton.icon(
-                              style: FilledButton.styleFrom(
-                                backgroundColor: const Color(0xFF0F766E),
-                                foregroundColor: Colors.white,
-                                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-                              ),
-                              icon: const Icon(Icons.assignment_ind_outlined, size: 20),
-                              label: const Text('DL Document (Govt Format)'),
-                              onPressed: () => openVehicleDocument(context, id, 'dl_html'),
-                            ),
                         ],
                       ),
                     ] else

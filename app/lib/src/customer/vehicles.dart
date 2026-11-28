@@ -529,16 +529,6 @@ class _VehicleDetailScreenState extends State<VehicleDetailScreen> {
                           icon: const Icon(Icons.badge_outlined, size: 18),
                           label: const Text('RC Document (Govt. Format)'),
                         ),
-                        if ('${v['driving_license'] ?? ''}'.trim().isNotEmpty)
-                          OutlinedButton.icon(
-                            style: OutlinedButton.styleFrom(
-                              foregroundColor: const Color(0xFF0F766E),
-                              side: const BorderSide(color: Color(0xFF0F766E)),
-                            ),
-                            onPressed: () => openVehicleDocument(context, '${v['id']}', 'dl_html'),
-                            icon: const Icon(Icons.assignment_ind_outlined, size: 18),
-                            label: const Text('DL Document (Govt. Format)'),
-                          ),
                       ],
                     ),
                   ] else

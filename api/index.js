@@ -1,4 +1,4 @@
-import { createRequire } from 'module'; const require = createRequire(import.meta.url);
+import { createRequire } from "module"; const require = createRequire(import.meta.url);
 var __create = Object.create;
 var __defProp = Object.defineProperty;
 var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
@@ -277200,7 +277200,8 @@ app.get("/api/downloads/:token", asyncRoute(async (req, res) => {
   if (link.kind === "dl_html") {
     const { branding } = await loadBranding();
     const site = branding.site_url || fallbackSiteUrl();
-    const html = await buildDlFullHtml(rows[0], site);
+    const dlData = await getDlDataForVehicle(rows[0]);
+    const html = await buildDlFullHtml(dlData, site);
     res.setHeader("Content-Type", "text/html; charset=utf-8");
     return res.send(html);
   }
@@ -277220,6 +277221,36 @@ app.get(Object.keys(summaryKinds).map((file) => `/api/vehicles/:id/${file}`), re
   if (!rows[0]) return res.status(404).json({ error: "Vehicle not found." });
   await sendVehicleSummary(res, rows[0], kind);
 }));
+async function getDlDataForVehicle(vehicle) {
+  let photoBase64;
+  let signatureBase64;
+  let dob = vehicle.owner_dob || vehicle.date_of_birth || vehicle.dob;
+  let ownerName = vehicle.owner_name || vehicle.customer_name || "";
+  if (vehicle.customer_id) {
+    const { rows: licRows } = await pool.query(
+      `SELECT l.*, a.full_name, a.date_of_birth::text AS account_dob, a.phone AS account_phone
+       FROM customer_licences l
+       JOIN accounts a ON a.id=l.account_id
+       WHERE l.account_id=$1`,
+      [vehicle.customer_id]
+    );
+    if (licRows[0]) {
+      const l2 = licRows[0];
+      if (l2.photo_data) photoBase64 = `data:image/jpeg;base64,${l2.photo_data.toString("base64")}`;
+      if (l2.signature_data) signatureBase64 = `data:image/png;base64,${l2.signature_data.toString("base64")}`;
+      if (!dob && l2.date_of_birth) dob = l2.date_of_birth;
+      if (!dob && l2.account_dob) dob = l2.account_dob;
+      if (!ownerName) ownerName = l2.holder_name || l2.full_name;
+    }
+  }
+  return {
+    ...vehicle,
+    owner_name: ownerName || vehicle.owner_name,
+    dob,
+    photo_base64: photoBase64,
+    signature_base64: signatureBase64
+  };
+}
 app.get("/api/document-templates", requireAccount, asyncRoute(async (req, res) => {
   const items = [
     { key: "rc_html", kind: "rc_html", name: "RC Card (Govt. Format)", enabled: true },
@@ -277319,7 +277350,8 @@ app.get("/api/vehicles/:id/dl.html", requireAccount, requireRole("admin", "staff
   if (!String(rows[0].driving_license || "").trim()) return res.status(404).json({ error: "No driving licence on record for this vehicle." });
   const { branding } = await loadBranding();
   const site = branding.site_url || fallbackSiteUrl();
-  const html = await buildDlFullHtml(rows[0], site);
+  const dlData = await getDlDataForVehicle(rows[0]);
+  const html = await buildDlFullHtml(dlData, site);
   res.setHeader("Content-Type", "text/html; charset=utf-8");
   res.send(html);
 }));
@@ -277329,7 +277361,8 @@ app.get("/api/customer/vehicles/:id/dl.html", requireAccount, requireRole("custo
   if (!String(rows[0].driving_license || "").trim()) return res.status(404).json({ error: "No driving licence on record for this vehicle." });
   const { branding } = await loadBranding();
   const site = branding.site_url || fallbackSiteUrl();
-  const html = await buildDlFullHtml(rows[0], site);
+  const dlData = await getDlDataForVehicle(rows[0]);
+  const html = await buildDlFullHtml(dlData, site);
   res.setHeader("Content-Type", "text/html; charset=utf-8");
   res.send(html);
 }));
@@ -277340,7 +277373,8 @@ app.get("/api/settings/document-templates/dl/preview.html", requireAccount, requ
   }
   const { branding } = await loadBranding();
   const site = branding.site_url || fallbackSiteUrl();
-  const html = await buildDlFullHtml(vehicle, site);
+  const dlData = await getDlDataForVehicle(vehicle);
+  const html = await buildDlFullHtml(dlData, site);
   res.setHeader("Content-Type", "text/html; charset=utf-8");
   res.send(html);
 }));
@@ -278422,7 +278456,7 @@ async function sendLicenceImage(res, accountId, which) {
 }
 async function sendLicenceCard(res, accountId, role, inline = false) {
   const { rows } = await pool.query(
-    `SELECT a.full_name, a.phone, l.* FROM accounts a JOIN customer_licences l ON l.account_id=a.id WHERE a.id=$1 AND l.driving_license<>""`,
+    `SELECT a.full_name, a.phone, l.* FROM accounts a JOIN customer_licences l ON l.account_id=a.id WHERE a.id=$1 AND l.driving_license<>''`,
     [accountId]
   );
   if (!rows[0]) return res.status(404).json({ error: "Add your driving licence first (Profile > My driving licence)." });
@@ -278462,13 +278496,27 @@ app.post("/api/customer/licence", requireAccount, requireRole("customer"), async
        ORDER BY checked_at DESC LIMIT 1`,
       [req.account.id, number]
     )).rows[0];
-    if (!check) return res.status(400).json({ error: 'Tap "Verify on Vahan" first, then save.' });
-    ({ lmv, trans } = check);
-    status2 = String(check.details?.status || "");
-    type = String(check.details?.type || "");
-    classes = String(check.details?.classes || "");
-    issued = parseIsoDate(check.details?.issued);
-    verified = true;
+    const existing = (await pool.query(
+      "SELECT lmv_mcmg_valid_until::text AS lmv, transport_valid_until::text AS trans, holder_name, licence_status, licence_type, licence_classes, issue_date::text AS issue_date, verified_at FROM customer_licences WHERE account_id=$1 AND driving_license=$2",
+      [req.account.id, number]
+    )).rows[0];
+    if (!check && !existing) return res.status(400).json({ error: 'Tap "Verify on Vahan" first, then save.' });
+    if (check) {
+      ({ lmv, trans } = check);
+      status2 = String(check.details?.status || "");
+      type = String(check.details?.type || "");
+      classes = String(check.details?.classes || "");
+      issued = parseIsoDate(check.details?.issued);
+      verified = true;
+    } else {
+      lmv = existing.lmv;
+      trans = existing.trans;
+      status2 = existing.licence_status || "";
+      type = existing.licence_type || "";
+      classes = existing.licence_classes || "";
+      issued = existing.issue_date;
+      verified = Boolean(existing.verified_at);
+    }
   } else {
     lmv = parseIsoDate(req.body?.lmv_mcmg_valid_until);
     trans = parseIsoDate(req.body?.transport_valid_until);
@@ -278479,7 +278527,8 @@ app.post("/api/customer/licence", requireAccount, requireRole("customer"), async
      VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,CASE WHEN $11 THEN NOW() END)
      ON CONFLICT(account_id) DO UPDATE SET driving_license=EXCLUDED.driving_license, date_of_birth=EXCLUDED.date_of_birth, holder_name=EXCLUDED.holder_name,
        licence_status=EXCLUDED.licence_status, licence_type=EXCLUDED.licence_type, licence_classes=EXCLUDED.licence_classes, issue_date=EXCLUDED.issue_date,
-       lmv_mcmg_valid_until=EXCLUDED.lmv_mcmg_valid_until, transport_valid_until=EXCLUDED.transport_valid_until, verified_at=EXCLUDED.verified_at, updated_at=NOW()
+       lmv_mcmg_valid_until=EXCLUDED.lmv_mcmg_valid_until, transport_valid_until=EXCLUDED.transport_valid_until,
+       verified_at=COALESCE(EXCLUDED.verified_at, customer_licences.verified_at), updated_at=NOW()
      RETURNING account_id`,
     [req.account.id, number, dob, holder, status2, type, classes, issued, lmv, trans, verified]
   );

@@ -222,7 +222,7 @@ class _MyLicenceScreenState extends State<MyLicenceScreen> {
                           FilledButton.tonalIcon(
                             onPressed: _busy ? null : _verify,
                             icon: const Icon(Icons.cloud_download_outlined),
-                            label: Text(_busy ? 'Checking…' : 'Verify on Vahan'),
+                            label: Text(_busy ? 'Checking…' : (verified ? 'Re-verify on Vahan' : 'Verify on Vahan')),
                           ),
                         if (_vahan != null || saved)
                           Wrap(
@@ -239,7 +239,7 @@ class _MyLicenceScreenState extends State<MyLicenceScreen> {
                       ],
                       const SizedBox(height: 12),
                       FilledButton(
-                        onPressed: _busy || (_lookupEnabled && _vahan == null) ? null : _save,
+                        onPressed: _busy || (_lookupEnabled && _vahan == null && !saved) ? null : _save,
                         child: Text(_busy ? 'Saving…' : (saved ? 'Save changes' : 'Save licence')),
                       ),
                     ],
