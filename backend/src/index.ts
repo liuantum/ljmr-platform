@@ -3257,7 +3257,7 @@ app.use((error: unknown, _req: Request, res: Response, _next: NextFunction) => {
 });
 const host = process.env.HOST || '127.0.0.1';
 let server: any;
-const isServerless = Boolean(process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME);
+const isServerless = Boolean(process.env.VERCEL || process.env.VERCEL_ENV || process.env.AWS_LAMBDA_FUNCTION_NAME || process.env.LAMBDA_TASK_ROOT || process.env.VERCEL_REGION || process.env.IS_SERVERLESS);
 if (process.env.NODE_ENV !== 'test' && !isServerless) {
   server = app.listen(port, host, () => {
     console.log(`LJMR API listening at http://${host}:${port}`);
