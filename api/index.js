@@ -274947,8 +274947,12 @@ var cookieName = process.env.SESSION_COOKIE_NAME || "jmr_session";
 var ttlDays = Number(process.env.SESSION_TTL_DAYS || 14);
 var loginAttempts = /* @__PURE__ */ new Map();
 var publicSubmissions = /* @__PURE__ */ new Map();
-var allowedOrigins = (process.env.CLIENT_ORIGIN || "http://localhost:5173").split(",").map((value) => value.trim()).filter(Boolean);
-app.use((0, import_cors.default)({ origin: (origin, callback) => callback(null, !origin || allowedOrigins.includes(origin) || process.env.NODE_ENV !== "production" && /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin)), credentials: true }));
+var allowedOrigins = (process.env.CLIENT_ORIGIN || process.env.PUBLIC_SITE_URL || "http://localhost:5173").split(",").map((value) => value.trim()).filter(Boolean);
+app.use((0, import_cors.default)({
+  origin: (origin, callback) => callback(null, !origin || allowedOrigins.includes(origin) || typeof origin === "string" && origin.endsWith(".vercel.app") || process.env.NODE_ENV !== "production" && /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin)),
+  credentials: true
+}));
+app.get("/", (_req, res) => res.json({ status: "ok", name: "LJMR API" }));
 var jsonBody = import_express.default.json({ limit: "8mb" });
 var adUploadBody = import_express.default.json({ limit: "36mb" });
 app.use((req, res, next) => (/^\/api\/promotions(\/\d+)?$/.test(req.path) && (req.method === "POST" || req.method === "PATCH") ? adUploadBody : jsonBody)(req, res, next));

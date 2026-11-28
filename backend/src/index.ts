@@ -30,8 +30,12 @@ const loginAttempts = new Map<string, { count: number; resetAt: number }>();
 const publicSubmissions = new Map<string, { count: number; resetAt: number }>();
 // CLIENT_ORIGIN may list several origins separated by commas (React site, Flutter web build).
 // Outside production any localhost origin is accepted so `flutter run -d chrome` works on its random port.
-const allowedOrigins = (process.env.CLIENT_ORIGIN || 'http://localhost:5173').split(',').map(value => value.trim()).filter(Boolean);
-app.use(cors({ origin: (origin, callback) => callback(null, !origin || allowedOrigins.includes(origin) || (process.env.NODE_ENV !== 'production' && /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin))), credentials: true }));
+const allowedOrigins = (process.env.CLIENT_ORIGIN || process.env.PUBLIC_SITE_URL || 'http://localhost:5173').split(',').map(value => value.trim()).filter(Boolean);
+app.use(cors({
+  origin: (origin, callback) => callback(null, !origin || allowedOrigins.includes(origin) || (typeof origin === 'string' && origin.endsWith('.vercel.app')) || (process.env.NODE_ENV !== 'production' && /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin))),
+  credentials: true
+}));
+app.get('/', (_req, res) => res.json({ status: 'ok', name: 'LJMR API' }));
 // Ad uploads can carry a short video (up to 25 MB, sent as base64), so they get a larger body limit.
 const jsonBody = express.json({ limit: '8mb' }), adUploadBody = express.json({ limit: '36mb' });
 app.use((req, res, next) => (/^\/api\/promotions(\/\d+)?$/.test(req.path) && (req.method === 'POST' || req.method === 'PATCH') ? adUploadBody : jsonBody)(req, res, next));

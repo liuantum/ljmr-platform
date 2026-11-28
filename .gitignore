@@ -19,3 +19,5 @@ app/.dart_tool/
 # Large demo media (kept locally, not in the repository)
 demo-video/
 /.env
+
+.vercel/
