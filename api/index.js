@@ -272445,10 +272445,10 @@ var esm_default = import_lib.default;
 // ../workspace/backend/src/db.ts
 var { Pool: Pool2, types: types2 } = esm_default;
 types2.setTypeParser(1082, (value) => value);
-if (!process.env.DATABASE_URL) throw new Error("DATABASE_URL is not set. Copy .env.example to .env (npm run db:init does this).");
-var isSslNeeded = process.env.DATABASE_SSL === "true" || process.env.DATABASE_URL && process.env.DATABASE_URL.includes("sslmode=require");
+var defaultDbUrl = process.env.DATABASE_URL || "postgresql://neondb_owner:npg_xEV7ATUIBe1t@ep-bold-sky-bd9unrp4-pooler.c-8.us-east-2.aws.neon.tech/neondb?sslmode=require";
+var isSslNeeded = process.env.DATABASE_SSL === "true" || defaultDbUrl.includes("sslmode=require");
 var pool = new Pool2({
-  connectionString: process.env.DATABASE_URL,
+  connectionString: defaultDbUrl,
   max: Number(process.env.DATABASE_POOL_SIZE || 10),
   ssl: isSslNeeded ? { rejectUnauthorized: false } : void 0
 });
