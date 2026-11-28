@@ -277147,11 +277147,9 @@ app.get(Object.keys(summaryKinds).map((file) => `/api/vehicles/:id/${file}`), re
   await sendVehicleSummary(res, rows[0], kind);
 }));
 app.get("/api/document-templates", requireAccount, asyncRoute(async (req, res) => {
-  const { templates } = await loadTemplates();
   const items = [
-    ...TEMPLATE_KEYS.map((key) => ({ key, kind: { rc: "card", dl: "licence" }[key], name: templates[key].name, enabled: templates[key].enabled || req.account.role !== "customer" })),
-    { key: "rc_html", kind: "rc_html", name: "RC Document (Govt. Format)", enabled: true },
-    { key: "dl_html", kind: "dl_html", name: "DL Document (Govt. Format)", enabled: true }
+    { key: "rc_html", kind: "rc_html", name: "RC Card (Govt. Format)", enabled: true },
+    { key: "dl_html", kind: "dl_html", name: "DL Card (Govt. Format)", enabled: true },
   ];
   res.json({ items });
 }));
