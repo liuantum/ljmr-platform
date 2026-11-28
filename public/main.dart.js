@@ -93887,7 +93887,7 @@ k=A.a([A.cY(!1,B.m,j,B.UJ,j,j,B.ajA,j,j,j,new A.aTc(i),j,j)],r)
 if(p.ga8(s))i=B.SH
 else{i=p.fG(s,new A.aTd(i),t.Tp)
 i=A.W(i,i.$ti.i("ak.E"))
-i=new A.hw(B.Z5,i,j,j)}return new A.c2(A.a([B.a5d,new A.ab(B.cU,q,j),A.c8(k,i,j,""+o+" ad"+l)],r),1100,j)},
+i=new A.hw(B.Z5,i,j,j)}return new A.c2(A.a([B.a5c,new A.ab(B.cU,q,j),A.c8(k,i,j,""+o+" ad"+l)],r),1100,j)},
 $S:43}
 A.aTa.prototype={
 $1(a){return J.c(a.h(0,"placement"),this.a.e)},
@@ -100164,7 +100164,7 @@ j=k.length===0?"-":k
 i=m.h(0,"customer_phone")
 k=B.d.W(A.e(i==null?"":i))
 i=k.length===0?"-":k
-n.push(new A.JT(m,c,l+" \xb7 "+j+" \xb7 "+i,h))}s=A.a2(n,B.o,B.f,B.i,0,B.l)}return new A.c2(A.a([B.a5c,f,B.y,A.c8(B.a8,s,h,""+p+" photo"+o)],g),1100,h)},
+n.push(new A.JT(m,c,l+" \xb7 "+j+" \xb7 "+i,h))}s=A.a2(n,B.o,B.f,B.i,0,B.l)}return new A.c2(A.a([B.a5e,f,B.y,A.c8(B.a8,s,h,""+p+" photo"+o)],g),1100,h)},
 $S:43}
 A.aRE.prototype={
 $1(a){var s=this.a
@@ -100392,7 +100392,7 @@ if(k)s=b
 else{r=J.ix(b,new A.aMO(l))
 s=A.W(r,r.$ti.i("G.E"))}r=t.p
 q=A.a([],r)
-if(m.a.d.length===0)q.push(B.a5e)
+if(m.a.d.length===0)q.push(B.a5d)
 p=A.aK(A.b8(n,B.H,!1,n,!0,B.q,n,A.ba(),m.gOK(),n,n,n,n,n,2,A.be(n,B.R,n,n,n,n,n,n,!0,n,n,n,n,n,n,n,n,n,n,n,n,n,n,n,n,n,n,n,n,n,n,n,n,n,n,n,n,!0,n,n,"Registration number",n,!0,!0,!1,n,n,n,n,n,n,n,n,n,n,n,n,n,n,n),B.r,!0,n,n,!0,n,!1,n,B.I,n,n,n,n,n,n,n,n,1,n,n,!1,"\u2022",n,n,n,new A.aMP(m),n,!1,n,n,!1,n,!0,n,B.L,n,n,n,n,n,n,n,n,n,n,n,n,!0,B.x,n,B.ee,n,n,n,n),n,280)
 o=m.f
 m=o?n:m.gawK()
@@ -100417,9 +100417,9 @@ return r},
 ar6(a){var s=B.b.aa8(this.gPA(),new A.aN8(a))
 if(s>=0)this.q(new A.aN9(this,s))},
 al3(){var s=this.a.c
-return A.a([new A.dx("Dashboard",B.x2,new A.aMS(this,s)),new A.dx("Vehicles",B.cn,new A.aMT(s)),new A.dx("Reminders",B.pU,new A.aMU()),new A.dx("Renewal requests",B.fu,new A.aN0(s)),new A.dx("Photo checks",B.lw,new A.aN1(s)),new A.dx("Customers",B.pN,new A.aN2(s)),new A.dx("Payments",B.fw,new A.aN3()),new A.dx("Fines",B.pV,new A.aN4(s)),new A.dx("Messaging",B.lv,new A.aN5(s)),new A.dx("Ads",B.iU,new A.aN6()),new A.dx("Contact inbox",B.lq,new A.aN7()),new A.dx("Reviews",B.wO,new A.aMV()),new A.dx("Reports",B.pT,new A.aMW(s)),new A.dx("Audit logs",B.lp,new A.aMX()),new A.dx("Team",B.dF,new A.aMY(s)),new A.dx("Settings",B.x1,new A.aMZ()),new A.dx("My profile",B.lr,new A.aN_())],t.IY)},
+return A.a([new A.dx("Dashboard",B.x2,new A.aMS(this,s)),new A.dx("Vehicles",B.cn,new A.aMT(s)),new A.dx("Reminders",B.pU,new A.aMU()),new A.dx("Renewal requests",B.fu,new A.aN0(s)),new A.dx("Uploads verify",B.lw,new A.aN1(s)),new A.dx("Customers",B.pN,new A.aN2(s)),new A.dx("Payments",B.fw,new A.aN3()),new A.dx("Fines",B.pV,new A.aN4(s)),new A.dx("Messaging",B.lv,new A.aN5(s)),new A.dx("Ads",B.iU,new A.aN6()),new A.dx("Contact inbox",B.lq,new A.aN7()),new A.dx("Reviews",B.wO,new A.aMV()),new A.dx("Reports",B.pT,new A.aMW(s)),new A.dx("Audit logs",B.lp,new A.aMX()),new A.dx("Team",B.dF,new A.aMY(s)),new A.dx("Settings",B.x1,new A.aMZ()),new A.dx("My profile",B.lr,new A.aN_())],t.IY)},
 aCT(){var s=this.a.c
-return A.a([new A.dx("Dashboard",B.x2,new A.aNc(this,s)),new A.dx("Vehicles",B.cn,new A.aNd(s)),new A.dx("Reminders",B.pU,new A.aNe()),new A.dx("Renewal requests",B.fu,new A.aNf(s)),new A.dx("Photo checks",B.lw,new A.aNg(s)),new A.dx("Customers",B.pN,new A.aNh(s)),new A.dx("Fines",B.pV,new A.aNi(s)),new A.dx("Messaging",B.lv,new A.aNj(s)),new A.dx("Reports",B.pT,new A.aNk(s)),new A.dx("My performance",B.Uc,new A.aNl()),new A.dx("My profile",B.lr,new A.aNm())],t.IY)},
+return A.a([new A.dx("Dashboard",B.x2,new A.aNc(this,s)),new A.dx("Vehicles",B.cn,new A.aNd(s)),new A.dx("Reminders",B.pU,new A.aNe()),new A.dx("Renewal requests",B.fu,new A.aNf(s)),new A.dx("Uploads verify",B.lw,new A.aNg(s)),new A.dx("Customers",B.pN,new A.aNh(s)),new A.dx("Fines",B.pV,new A.aNi(s)),new A.dx("Messaging",B.lv,new A.aNj(s)),new A.dx("Reports",B.pT,new A.aNk(s)),new A.dx("My performance",B.Uc,new A.aNl()),new A.dx("My profile",B.lr,new A.aNm())],t.IY)},
 a1q(a){var s,r,q,p,o=this,n=null,m=A.a([B.a4K,new A.ab(B.S3,A.t((o.a.c.d==="admin"?"ADMIN":"STAFF")+" PORTAL",n,n,n,n,n,B.ah3,n,n,n),n)],t.p)
 for(s=0;r=o.gPA(),s<r.length;++s){q=o.d
 p=B.a4.b8(0.08)
@@ -132583,9 +132583,9 @@ B.a58=new A.fS("Payments","Review manual payment proofs and see online payments.
 B.a59=new A.fS("Contact inbox","Messages sent from the contact form.",null)
 B.a5a=new A.fS("Reviews","Approve reviews before they appear on the public site.",null)
 B.a5b=new A.fS("Renewal reminders","Document dates from 30 days ago to 60 days ahead.",null)
-B.a5c=new A.fS("Photo checks","C-book (RC book) and vehicle front photos customers uploaded. PUC renewals need both; road tax needs the C-book.",null)
-B.a5d=new A.fS("Ads","Banner slider on the home pages, a floating ad customers can close, and a full-screen image or video ad. Only the newest live floating ad and the newest live full-screen ad are shown.",null)
-B.a5e=new A.fS("Traffic fines","Look up e-Challan fines from PeriOne Vahan. Results are saved and shown to the customer.",null)
+B.a5c=new A.fS("Ads","Banner slider on the home pages, a floating ad customers can close, and a full-screen image or video ad. Only the newest live floating ad and the newest live full-screen ad are shown.",null)
+B.a5d=new A.fS("Traffic fines","Look up e-Challan fines from PeriOne Vahan. Results are saved and shown to the customer.",null)
+B.a5e=new A.fS("Uploads verify","C-book (RC book) and vehicle front photos customers uploaded. PUC renewals need both; road tax needs the C-book.",null)
 B.dp=new A.Wv(0,"fill")
 B.bf=new A.Wv(1,"stroke")
 B.aqR=new A.aqI(3,"free")

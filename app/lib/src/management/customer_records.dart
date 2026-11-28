@@ -141,7 +141,7 @@ class _PhotoChecksPageState extends State<PhotoChecksPage> {
       load: () => ApiClient.instance.items('/api/vehicle-uploads', query: <String, String>{'status': _status}),
       builder: (BuildContext context, List<Json> items, Future<void> Function() reload) => PageBody(
         children: <Widget>[
-          const PageTitle('Photo checks', subtitle: 'C-book (RC book) and vehicle front photos customers uploaded. PUC renewals need both; road tax needs the C-book.'),
+          const PageTitle('Uploads verify', subtitle: 'C-book (RC book) and vehicle front photos customers uploaded. PUC renewals need both; road tax needs the C-book.'),
           Wrap(
             spacing: 8,
             children: <Widget>[
