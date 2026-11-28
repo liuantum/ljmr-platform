@@ -1,11 +1,16 @@
+import { createRequire } from 'module'; const require = createRequire(import.meta.url);
 var __create = Object.create;
 var __defProp = Object.defineProperty;
 var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
 var __getOwnPropNames = Object.getOwnPropertyNames;
 var __getProtoOf = Object.getPrototypeOf;
 var __hasOwnProp = Object.prototype.hasOwnProperty;
-import { createRequire as __createRequire } from 'node:module';
-var __require = __createRequire(import.meta.url);
+var __require = /* @__PURE__ */ ((x) => typeof require !== "undefined" ? require : typeof Proxy !== "undefined" ? new Proxy(x, {
+  get: (a, b) => (typeof require !== "undefined" ? require : a)[b]
+}) : x)(function(x) {
+  if (typeof require !== "undefined") return require.apply(this, arguments);
+  throw Error('Dynamic require of "' + x + '" is not supported');
+});
 var __esm = (fn, res, err) => function __init() {
   if (err) throw err[0];
   try {
@@ -270692,7 +270697,7 @@ var require_excel = __commonJS({
   );
 })();
 
-// ../workspace/backend/src/index.ts
+// src/index.ts
 var import_express = __toESM(require_express2(), 1);
 var import_cors = __toESM(require_lib3(), 1);
 
@@ -272419,7 +272424,7 @@ var bcryptjs_default = {
   decodeBase64
 };
 
-// ../workspace/backend/src/index.ts
+// src/index.ts
 var import_nodemailer = __toESM(require_nodemailer(), 1);
 import { createHash as createHash2, createHmac, randomBytes as randomBytes3, randomUUID } from "node:crypto";
 
@@ -272438,7 +272443,7 @@ var TypeOverrides = import_lib.default.TypeOverrides;
 var defaults = import_lib.default.defaults;
 var esm_default = import_lib.default;
 
-// ../workspace/backend/src/db.ts
+// src/db.ts
 var { Pool: Pool2, types: types2 } = esm_default;
 types2.setTypeParser(1082, (value) => value);
 var defaultDbUrl = process.env.DATABASE_URL || "postgresql://neondb_owner:npg_xEV7ATUIBe1t@ep-bold-sky-bd9unrp4-pooler.c-8.us-east-2.aws.neon.tech/neondb?sslmode=require";
@@ -272449,7 +272454,7 @@ var pool = new Pool2({
   ssl: isSslNeeded ? { rejectUnauthorized: false } : void 0
 });
 
-// ../workspace/backend/src/integration-secrets.ts
+// src/integration-secrets.ts
 import { createCipheriv, createDecipheriv, createHash, randomBytes as randomBytes2, timingSafeEqual } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
@@ -272486,7 +272491,7 @@ function secretEqualHex(left, right) {
   return a.length === b.length && timingSafeEqual(a, b);
 }
 
-// ../workspace/backend/src/payment-links.ts
+// src/payment-links.ts
 var razorpayBase = () => (process.env.RAZORPAY_API_BASE || "https://api.razorpay.com").replace(/\/+$/, "");
 var cashfreeBase = (env2) => (process.env.CASHFREE_API_BASE || (env2 === "live" ? "https://api.cashfree.com/pg" : "https://sandbox.cashfree.com/pg")).replace(/\/+$/, "");
 async function call(url, init) {
@@ -272570,7 +272575,7 @@ async function fetchPaymentLinkStatus(g, linkId) {
   return { state: "pending", raw: body };
 }
 
-// ../workspace/backend/src/notify.ts
+// src/notify.ts
 var inboxKinds = /* @__PURE__ */ new Set(["reminder", "payment", "renewal", "vehicle", "promotion", "update"]);
 var instantKinds = /* @__PURE__ */ new Set(["payment", "renewal", "vehicle", "update"]);
 var EVENT_ALERT_CHANNELS = ["sms", "email"];
@@ -272619,7 +272624,7 @@ async function notifyCustomer(accountId, title, body, data = {}) {
   }
 }
 
-// ../workspace/backend/src/vehicle-summary.ts
+// src/vehicle-summary.ts
 var import_pdfkit = __toESM(require_pdfkit(), 1);
 var import_qrcode = __toESM(require_lib7(), 1);
 import { readFile } from "node:fs/promises";
@@ -272679,7 +272684,7 @@ async function loadBranding() {
   return { branding, logo, customLogo };
 }
 
-// ../workspace/backend/src/document-templates.ts
+// src/document-templates.ts
 var import_pdfkit2 = __toESM(require_pdfkit(), 1);
 var import_qrcode2 = __toESM(require_lib7(), 1);
 var TEMPLATE_KEYS = ["rc", "dl"];
@@ -272711,11 +272716,16 @@ var FIELD_CATALOGUE = {
   permanent_address: "Permanent address",
   driving_license: "Licence number",
   lmv_mcmg_valid_until: "LMV / MCWG valid until",
-  transport_valid_until: "TRANS valid until"
+  transport_valid_until: "TRANS valid until",
+  date_of_birth: "Date of birth",
+  licence_classes: "Vehicle classes",
+  licence_status: "Licence status",
+  issue_date: "Licence issued on"
 };
+var LICENCE_ONLY = ["driving_license", "lmv_mcmg_valid_until", "transport_valid_until", "date_of_birth", "licence_classes", "licence_status", "issue_date"];
 var TEMPLATE_FIELDS = {
-  rc: Object.keys(FIELD_CATALOGUE).filter((k) => !["driving_license", "lmv_mcmg_valid_until", "transport_valid_until"].includes(k)),
-  dl: ["owner_name", "owner_phone", "driving_license", "lmv_mcmg_valid_until", "transport_valid_until", "registering_authority"]
+  rc: Object.keys(FIELD_CATALOGUE).filter((k) => !LICENCE_ONLY.includes(k)),
+  dl: ["owner_name", "owner_phone", "driving_license", "date_of_birth", "licence_classes", "licence_status", "issue_date", "lmv_mcmg_valid_until", "transport_valid_until", "registering_authority"]
 };
 var DEFAULT_TEMPLATES = {
   rc: {
@@ -272740,7 +272750,7 @@ var DEFAULT_TEMPLATES = {
     color: "#D92D20",
     show_qr: true,
     show_validity: true,
-    fields: ["owner_name", "driving_license", "owner_phone", "lmv_mcmg_valid_until", "transport_valid_until"],
+    fields: ["owner_name", "date_of_birth", "licence_classes", "lmv_mcmg_valid_until", "transport_valid_until", "owner_phone"],
     footer: "",
     statement: "",
     signatory_name: "",
@@ -272802,7 +272812,7 @@ var fmtDate = (value) => {
 var isLtt = (v) => latin(v.tax_valid_until_text).toUpperCase() === "LTT" && !toDate(v.tax_valid_until);
 function fieldValue(v, key) {
   const raw = latin(v[key]);
-  if (key.endsWith("_date") || key.endsWith("_until")) return fmtDate(v[key]);
+  if (key.endsWith("_date") || key.endsWith("_until") || key === "date_of_birth") return fmtDate(v[key]);
   if (key === "sale_amount") return raw ? `Rs ${Number(raw).toLocaleString("en-IN", { maximumFractionDigits: 0 })}` : "-";
   if (["unladen_weight", "wheelbase", "seat_capacity", "cylinder_count"].includes(key)) return raw ? raw.replace(/\.0+$/, "") : "-";
   if (key === "vehicle_type") return { T: "Transport", N: "Non-transport" }[raw.toUpperCase()] || raw || "-";
@@ -272855,7 +272865,7 @@ PUC: ${fmtDate(v.pucc_valid_until)}`;
 }
 function documentNumber(key, v, now = /* @__PURE__ */ new Date()) {
   const ymd = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, "0")}${String(now.getDate()).padStart(2, "0")}`;
-  return `JMR-${{ rc: "RC", dl: "DL" }[key]}-${latin(v.vehicle_number).toUpperCase().replace(/[^A-Z0-9]/g, "")}-${ymd}`;
+  return `JMR-${{ rc: "RC", dl: "DL" }[key]}-${latin(key === "dl" && v.driving_license ? v.driving_license : v.vehicle_number).toUpperCase().replace(/[^A-Z0-9]/g, "")}-${ymd}`;
 }
 var CARD = [242.65, 153.07];
 function cardHeader(doc, t, branding, logo) {
@@ -272908,8 +272918,12 @@ function cardBack(doc, v, t, branding, site, now, key) {
     }
   }
   if (t.show_qr) {
-    drawQr(doc, qrTarget(v, branding, site), W - 58, 18, 50);
-    doc.fillColor("#6B7280").font("Helvetica").fontSize(3.8).text(site ? "Scan to check status" : "Scan for a text copy", W - 62, 70, { width: 58, align: "center" });
+    const qr = key === "dl" ? `${latin(branding.business_name)} (JMR information document)
+Licence: ${latin(v.driving_license).toUpperCase()}
+LMV / MCWG: ${fmtDate(v.lmv_mcmg_valid_until)}
+TRANS: ${fmtDate(v.transport_valid_until)}` : qrTarget(v, branding, site);
+    drawQr(doc, qr, W - 58, 18, 50);
+    doc.fillColor("#6B7280").font("Helvetica").fontSize(3.8).text(site && key !== "dl" ? "Scan to check status" : "Scan for a text copy", W - 62, 70, { width: 58, align: "center" });
   }
   const foot = [latin(t.footer), latin(branding.contact_line)].filter(Boolean).join("  |  ");
   if (foot) doc.fillColor("#374151").font("Helvetica").fontSize(4.6).text(foot, 8, H - 32, { width: W - 16, align: "center", lineBreak: false, ellipsis: true });
@@ -272934,10 +272948,30 @@ async function buildDlCardPdf(v, branding, t, logo, site) {
   const licence = latin(v.driving_license).toUpperCase();
   const { doc, done } = startDoc(CARD, `${licence || latin(v.vehicle_number)} ${t.name}`, latin(branding.business_name));
   cardHeader(doc, t, branding, logo);
+  const photo = Buffer.isBuffer(v.holder_photo) ? v.holder_photo : null, signature = Buffer.isBuffer(v.holder_signature) ? v.holder_signature : null;
+  const side = photo || signature ? 50 : 0, textW = W - 16 - side;
+  if (side) {
+    const x = W - 8 - 44;
+    if (photo) {
+      doc.roundedRect(x, 34, 44, 54, 2).lineWidth(0.5).strokeColor("#D0D5DD").stroke();
+      try {
+        doc.image(photo, x + 1, 35, { fit: [42, 52], align: "center", valign: "center" });
+      } catch {
+      }
+    }
+    if (signature) {
+      doc.rect(x, 91, 44, 17).fill("#FFFFFF");
+      try {
+        doc.image(signature, x + 1, 92, { fit: [42, 15], align: "center", valign: "center" });
+      } catch {
+      }
+      doc.fillColor("#6B7280").font("Helvetica").fontSize(3.6).text("Holder signature", x, 109.5, { width: 44, align: "center", lineBreak: false });
+    }
+  }
   doc.fillColor("#6B7280").font("Helvetica").fontSize(4.6).text("LICENCE NUMBER", 8, 35, { characterSpacing: 0.4 });
-  doc.fillColor("#111827").font("Helvetica-Bold").fontSize(12).text(licence || "-", 8, 41, { width: W - 16, lineBreak: false, ellipsis: true });
-  if (t.subtitle) doc.fillColor("#6B7280").font("Helvetica").fontSize(4.8).text(latin(t.subtitle), 8, 55, { width: W - 16, lineBreak: false, ellipsis: true });
-  cardFields(doc, v, t.fields.filter((k) => k !== "driving_license"), 8, 64, W - 16, H - 34);
+  doc.fillColor("#111827").font("Helvetica-Bold").fontSize(12).text(licence || "-", 8, 41, { width: textW, lineBreak: false, ellipsis: true });
+  if (t.subtitle) doc.fillColor("#6B7280").font("Helvetica").fontSize(4.8).text(latin(t.subtitle), 8, 55, { width: textW, lineBreak: false, ellipsis: true });
+  cardFields(doc, v, t.fields.filter((k) => k !== "driving_license"), 8, 64, textW, H - 34);
   cardNotice(doc);
   cardBack(doc, v, t, branding, site, now, "dl");
   doc.end();
@@ -273055,10 +273089,14 @@ var SAMPLE_VEHICLE = {
   permanent_address: "****************",
   driving_license: "GJ1220100012345",
   lmv_mcmg_valid_until: "2030-05-14",
-  transport_valid_until: "2027-01-31"
+  transport_valid_until: "2027-01-31",
+  date_of_birth: "1990-01-01",
+  licence_classes: "MCWG, LMV, TRANS",
+  licence_status: "ACTIVE",
+  issue_date: "2010-05-15"
 };
 
-// ../workspace/backend/src/rc-html-template.ts
+// src/rc-html-template.ts
 var import_qrcode3 = __toESM(require_lib7(), 1);
 import fs from "node:fs";
 import path from "node:path";
@@ -273183,7 +273221,7 @@ async function buildRcFullHtml(v, siteUrl, customLogo) {
   return result;
 }
 
-// ../workspace/backend/src/dl-html-template.ts
+// src/dl-html-template.ts
 var import_qrcode4 = __toESM(require_lib7(), 1);
 import fs2 from "node:fs";
 import path2 from "node:path";
@@ -273303,7 +273341,7 @@ async function buildDlFullHtml(v, siteUrl) {
   return result;
 }
 
-// ../workspace/backend/src/otp.ts
+// src/otp.ts
 import crypto2 from "node:crypto";
 var ipRequestHistory = /* @__PURE__ */ new Map();
 var phoneRequestHistory = /* @__PURE__ */ new Map();
@@ -273431,7 +273469,68 @@ async function verifyOtp(phoneInput, code, purpose) {
   };
 }
 
-// ../workspace/backend/src/alerts-engine.ts
+// src/customer-records.ts
+function parseIsoDate(value) {
+  const s = String(value ?? "").trim();
+  let y, m, d;
+  let match = s.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (match) [y, m, d] = [Number(match[1]), Number(match[2]), Number(match[3])];
+  else if (match = s.match(/^(\d{2})[-/](\d{2})[-/](\d{4})$/)) [d, m, y] = [Number(match[1]), Number(match[2]), Number(match[3])];
+  else return null;
+  const date = new Date(Date.UTC(y, m - 1, d));
+  if (date.getUTCFullYear() !== y || date.getUTCMonth() !== m - 1 || date.getUTCDate() !== d) return null;
+  return `${String(y).padStart(4, "0")}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+}
+function validDateOfBirth(value, now = /* @__PURE__ */ new Date()) {
+  const iso = parseIsoDate(value);
+  if (!iso) return null;
+  const [y, m, d] = iso.split("-").map(Number);
+  let age = now.getFullYear() - y;
+  if (now.getMonth() + 1 < m || now.getMonth() + 1 === m && now.getDate() < d) age--;
+  return age >= 16 && age <= 100 ? iso : null;
+}
+var normalizeId = (value) => String(value ?? "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+function recoveryMatches(onFile, given) {
+  const dobs = onFile.dobs.map((v) => parseIsoDate(String(v ?? "").slice(0, 10))).filter((v) => Boolean(v));
+  if (!given.dob || dobs.length === 0 || !dobs.includes(given.dob)) return false;
+  const proofs = onFile.proofs.map(normalizeId).filter((p) => p.length >= 4);
+  if (proofs.length === 0) return true;
+  const proof = normalizeId(given.proof);
+  return proof.length >= 4 && proofs.includes(proof);
+}
+var IMAGE_LIMITS = {
+  licence_photo: { maxBytes: 400 * 1024, label: "Passport-size photo" },
+  licence_signature: { maxBytes: 300 * 1024, label: "Signature" },
+  rc_book: { maxBytes: 3 * 1024 * 1024, label: "C-book (RC book) photo" },
+  vehicle_front: { maxBytes: 3 * 1024 * 1024, label: "Vehicle front photo" }
+};
+function imageMime(data) {
+  if (data.length > 3 && data[0] === 255 && data[1] === 216 && data[2] === 255) return "image/jpeg";
+  if (data.length > 8 && data.subarray(0, 8).toString("hex") === "89504e470d0a1a0a") return "image/png";
+  return null;
+}
+function checkImage(base64, kind) {
+  const { maxBytes, label } = IMAGE_LIMITS[kind];
+  const raw = String(base64 ?? "").replace(/^data:[^,]*,/, "").replace(/\s+/g, "");
+  if (!raw || !/^[A-Za-z0-9+/]+={0,2}$/.test(raw)) return { ok: false, error: `Choose a ${label.toLowerCase()} (JPG).` };
+  const data = Buffer.from(raw, "base64");
+  const mime = imageMime(data);
+  if (!mime) return { ok: false, error: `${label} must be a JPG image.` };
+  if (data.length > maxBytes) return { ok: false, error: `${label} is too large (${Math.ceil(data.length / 1024)} KB). The limit is ${Math.round(maxBytes / 1024)} KB.` };
+  return { ok: true, data, mime };
+}
+var UPLOAD_LABELS = { rc_book: "C-book (RC book)", vehicle_front: "Vehicle front photo" };
+var RENEWAL_UPLOADS = {
+  "PUC certificate": ["rc_book", "vehicle_front"],
+  "Road tax": ["rc_book"]
+};
+function missingUploads(documents, uploads) {
+  const have = new Set(uploads.filter((u) => u.status !== "rejected").map((u) => u.kind));
+  const needed = new Set(documents.flatMap((d) => RENEWAL_UPLOADS[d] || []));
+  return [...needed].filter((k) => !have.has(k));
+}
+
+// src/alerts-engine.ts
 var EXPIRED_NOTICE_DAY = -1;
 function displayDate(iso) {
   const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(iso));
@@ -273734,7 +273833,7 @@ async function pruneOldMessageLogs() {
   return { prunedCount: rowCount || 0 };
 }
 
-// ../workspace/backend/src/perione.ts
+// src/perione.ts
 var RC_FIELDS = {
   vehicle_number: { path: "rcRegnNo", label: "Registration number" },
   owner_name: { path: "rcOwnerName", label: "Owner name" },
@@ -273843,8 +273942,21 @@ function mapRcRecord(raw) {
       out[field] = field === "vehicle_number" ? text.toUpperCase().replace(/\s+/g, "") : text;
     }
   }
+  for (const [field, paths] of Object.entries(PERMIT_PATHS)) {
+    for (const path3 of paths) {
+      const date = normalizeDateStr(rc[path3]);
+      if (date) {
+        out[field] = date;
+        break;
+      }
+    }
+  }
   return out;
 }
+var PERMIT_PATHS = {
+  permit_valid_until: ["rcPermitValidUpto", "rcPermitValidUpTo", "rcPermitUpto", "rcStatePermitUpto", "rcStatePermitValidUpto", "statePermitValidUpto", "permitValidUpto"],
+  national_permit_valid_until: ["rcNpUpto", "rcNpValidUpto", "rcNationalPermitUpto", "rcNationalPermitValidUpto", "nationalPermitValidUpto", "npValidUpto"]
+};
 function mapDlRecord(raw) {
   const find = (value, depth = 0) => {
     if (!value || typeof value !== "object" || depth > 6) return null;
@@ -274145,7 +274257,8 @@ async function runWeeklyReVerification(limit = 20) {
   const api = (await pool.query("SELECT enabled FROM perione_api_configs WHERE api_key = 'vehicledetailsbynumber'")).rows[0];
   if (!isConfigured || !api?.enabled) return { checkedCount: 0, updatedCount: 0, notifiedCount: 0 };
   const { rows: vehicles } = await pool.query(
-    `SELECT id, vehicle_number, customer_id, assigned_staff_id, insurance_valid_until, fitness_valid_until, tax_valid_until, pucc_valid_until
+    `SELECT id, vehicle_number, customer_id, assigned_staff_id, insurance_valid_until, fitness_valid_until, tax_valid_until, pucc_valid_until,
+            permit_valid_until, national_permit_valid_until
      FROM vehicles
      WHERE approval_status = 'approved' AND deleted_at IS NULL
      ORDER BY vahan_checked_at ASC NULLS FIRST
@@ -274159,7 +274272,9 @@ async function runWeeklyReVerification(limit = 20) {
     insurance_valid_until: "Insurance",
     fitness_valid_until: "Fitness",
     tax_valid_until: "Road tax",
-    pucc_valid_until: "PUC"
+    pucc_valid_until: "PUC",
+    permit_valid_until: "State permit",
+    national_permit_valid_until: "National permit"
   };
   for (const v of vehicles) {
     let mapped;
@@ -274206,7 +274321,7 @@ async function runWeeklyReVerification(limit = 20) {
   return { checkedCount, updatedCount, notifiedCount };
 }
 
-// ../workspace/backend/src/reports.ts
+// src/reports.ts
 var import_pdfkit3 = __toESM(require_pdfkit(), 1);
 var COMPLIANCE_DOCUMENTS = [
   ["PUC", "pucc"],
@@ -274751,7 +274866,7 @@ async function generateComplianceXlsx(data) {
   return Buffer.from(await wb.xlsx.writeBuffer());
 }
 
-// ../workspace/backend/src/receipt-pdf.ts
+// src/receipt-pdf.ts
 var import_pdfkit4 = __toESM(require_pdfkit(), 1);
 async function generateReceiptPdf(data) {
   return new Promise((resolve2, reject) => {
@@ -274813,7 +274928,7 @@ async function generateReceiptPdf(data) {
   });
 }
 
-// ../workspace/backend/src/bhashsms.ts
+// src/bhashsms.ts
 var BHASHSMS_ENDPOINT = "https://bhashsms.com/api/sendmsg.php";
 var BHASHSMS_DEFAULTS = {
   sender_id: "BUZWAP",
@@ -274848,7 +274963,7 @@ function bhashsmsUrl(config, password, destination) {
 }
 var TEMPLATE_NAME = /^[A-Za-z0-9_.-]{1,100}$/;
 
-// ../workspace/backend/src/ads.ts
+// src/ads.ts
 var AD_PLACEMENTS = ["banner", "floating", "fullscreen"];
 var AD_FREQUENCIES = ["session", "daily", "always"];
 var MAX_AD_IMAGE_BYTES = 5 * 1024 * 1024;
@@ -274936,7 +275051,7 @@ function forgetMedia(prefix) {
   for (const key of [...mediaCache.keys()]) if (key.startsWith(prefix)) mediaCache.delete(key);
 }
 
-// ../workspace/backend/src/index.ts
+// src/index.ts
 var app = (0, import_express.default)();
 var port = Number(process.env.PORT || 4e3);
 var cookieName = process.env.SESSION_COOKIE_NAME || "jmr_session";
@@ -275006,11 +275121,6 @@ async function sendOtpOrFail(res, phone, purpose, ip) {
     res.status(/wait|too many/i.test(message) ? 429 : 503).json({ error: message });
     return null;
   }
-}
-async function registrationOpen() {
-  const { rows } = await pool.query("SELECT key,value FROM settings WHERE key IN ('terms_conditions','privacy_policy')");
-  const v = Object.fromEntries(rows.map((r) => [r.key, r.value]));
-  return Boolean(v.terms_conditions && v.privacy_policy);
 }
 function verifyInBackground(vehicleId) {
   void (async () => {
@@ -275341,108 +275451,58 @@ app.post("/api/auth/2fa/verify", asyncRoute(async (req, res) => {
   await logActivity(req, account.id, "user_login_2fa", `Signed in with 2FA`);
   res.json({ account: { id: account.id, full_name: account.full_name, email: account.email, role: account.role }, ...isMobileClient(req) ? { token } : {} });
 }));
-app.post("/api/auth/otp/request", asyncRoute(async (req, res) => {
-  const phone = String(req.body?.phone || req.body?.mobile || "").trim();
-  const purpose = String(req.body?.purpose || "login");
-  if (!["login", "register", "reset"].includes(purpose)) {
-    return res.status(400).json({ error: "Invalid purpose." });
+var recoveryAttempts = /* @__PURE__ */ new Map();
+function recoveryAllowed(key, max) {
+  const now = Date.now(), entry = recoveryAttempts.get(key);
+  if (!entry || entry.resetAt <= now) {
+    recoveryAttempts.set(key, { count: 0, resetAt: now + 60 * 6e4 });
+    return true;
   }
-  const normalized = normalizeMobile2(phone);
-  if (!normalized) return res.status(400).json({ error: "Enter a valid 10-digit mobile number." });
-  if (purpose === "login" || purpose === "reset") {
-    const found = await pool.query("SELECT id FROM accounts WHERE right(regexp_replace(COALESCE(phone,''),'\\D','','g'),10) = $1 AND role = 'customer' AND status = 'active'", [normalized]);
-    if (!found.rows[0]) {
-      return res.status(404).json({ error: "No active customer account found with this mobile number. Please register." });
-    }
-  } else {
-    const taken = await pool.query("SELECT 1 FROM accounts WHERE right(regexp_replace(COALESCE(phone,''),'\\D','','g'),10) = $1 LIMIT 1", [normalized]);
-    if (taken.rows[0]) return res.status(409).json({ error: "This mobile number is already registered. Sign in instead." });
-    if (!await registrationOpen()) return res.status(403).json({ error: "Customer registration is paused until the terms and privacy policy are configured." });
+  return entry.count < max;
+}
+function recoveryFailed(...keys) {
+  for (const key of keys) {
+    const entry = recoveryAttempts.get(key);
+    if (entry) entry.count += 1;
   }
-  const result = await sendOtpOrFail(res, `+91${normalized}`, purpose, req.ip || "local");
-  if (result) res.json(result);
-}));
-app.post("/api/auth/otp/verify", asyncRoute(async (req, res) => {
-  const phone = String(req.body?.phone || req.body?.mobile || "").trim();
-  const code = String(req.body?.code || "").trim();
-  const purpose = String(req.body?.purpose || "login");
-  const normalized = normalizeMobile2(phone);
-  if (!normalized) return res.status(400).json({ error: "Enter a valid 10-digit mobile number." });
-  const result = await verifyOtp(`+91${normalized}`, code, purpose);
-  if (!result.valid) {
-    return res.status(400).json({ error: result.error || "Invalid verification code." });
-  }
-  if (purpose === "login") {
-    const { rows } = await pool.query(
-      "SELECT id, full_name, email, role, status FROM accounts WHERE right(regexp_replace(COALESCE(phone,''),'\\D','','g'),10) = $1 AND role = 'customer'",
-      [normalized]
-    );
-    const account = rows[0];
-    if (!account) return res.status(404).json({ error: "Account not found." });
-    if (account.status !== "active") return res.status(403).json({ error: "This account has been suspended or blocked." });
-    const token = randomBytes3(32).toString("base64url");
-    const expiresAt = new Date(Date.now() + ttlDays * 864e5);
-    await pool.query("INSERT INTO auth_sessions (account_id, token_hash, expires_at) VALUES ($1, $2, $3)", [account.id, hash2(token), expiresAt]);
-    await pool.query("UPDATE accounts SET last_login_at = NOW() WHERE id = $1", [account.id]);
-    setSessionCookie(res, token, ttlDays * 86400);
-    await logActivity(req, account.id, "customer_login_otp", "Customer signed in via WhatsApp/SMS OTP");
-    return res.json({ account: { id: account.id, full_name: account.full_name, email: account.email, role: account.role }, ...isMobileClient(req) ? { token } : {} });
-  }
-  if (purpose === "register") {
-    const fullName = String(req.body?.full_name || "").trim();
-    const rawEmail = String(req.body?.email || "").trim().toLowerCase();
-    if (fullName.length < 2 || fullName.length > 180) return res.status(400).json({ error: "Enter your full name." });
-    if (!/^\S+@\S+\.\S+$/.test(rawEmail)) return res.status(400).json({ error: "Enter a valid email address." });
-    if (req.body?.accept_terms !== true) return res.status(400).json({ error: "Accept the terms and privacy notice to continue." });
-    if (!await registrationOpen()) return res.status(403).json({ error: "Customer registration is paused until the terms and privacy policy are configured." });
-    const taken = await pool.query(
-      "SELECT 1 FROM accounts WHERE right(regexp_replace(COALESCE(phone,''),'\\D','','g'),10) = $1 OR ($2::text IS NOT NULL AND lower(COALESCE(email,'')) = $2) LIMIT 1",
-      [normalized, rawEmail || null]
-    );
-    if (taken.rows[0]) return res.status(409).json({ error: "An account with this mobile number or email already exists. Sign in instead." });
-    const unusablePasswordHash = await bcryptjs_default.hash(randomBytes3(16).toString("hex"), 12);
-    const { rows } = await pool.query(
-      `INSERT INTO accounts (full_name, email, phone, password_hash, role, status, terms_accepted_at, whatsapp_opt_in, whatsapp_opt_in_updated_at)
-       VALUES ($1, $2, $3, $4, 'customer', 'active', NOW(), $5, NOW())
-       RETURNING id, full_name, email, role`,
-      [fullName, rawEmail || null, `+91${normalized}`, unusablePasswordHash, req.body?.whatsapp_opt_in !== false]
-    );
-    const account = rows[0];
-    await logActivity(req, account.id, "customer_registered_otp", "Customer registered via WhatsApp OTP");
-    const token = randomBytes3(32).toString("base64url");
-    const expiresAt = new Date(Date.now() + ttlDays * 864e5);
-    await pool.query("INSERT INTO auth_sessions (account_id, token_hash, expires_at) VALUES ($1, $2, $3)", [account.id, hash2(token), expiresAt]);
-    await pool.query("UPDATE accounts SET last_login_at = NOW() WHERE id = $1", [account.id]);
-    setSessionCookie(res, token, ttlDays * 86400);
-    return res.status(201).json({ account, ...isMobileClient(req) ? { token } : {} });
-  }
-  res.json({ ok: true });
-}));
-app.post("/api/auth/reset-password-otp", asyncRoute(async (req, res) => {
-  const phone = String(req.body?.phone || req.body?.mobile || "").trim();
-  const code = String(req.body?.code || "").trim();
-  const newPassword = String(req.body?.new_password || req.body?.password || "");
-  if (newPassword.length < minPasswordLength("customer") || newPassword.length > 200) return res.status(400).json({ error: `Password must be at least ${minPasswordLength("customer")} characters long.` });
-  const normalized = normalizeMobile2(phone);
-  if (!normalized) return res.status(400).json({ error: "Enter a valid 10-digit mobile number." });
-  const verify = await verifyOtp(`+91${normalized}`, code, "reset");
-  if (!verify.valid) return res.status(400).json({ error: verify.error || "Invalid or expired code." });
-  const { rows: owners } = await pool.query(
-    "SELECT id FROM accounts WHERE right(regexp_replace(COALESCE(phone,''),'\\D','','g'),10) = $1 AND role = 'customer' AND status = 'active' LIMIT 2",
-    [normalized]
+}
+app.post("/api/auth/recover-password", asyncRoute(async (req, res) => {
+  const mobile = normalizeMobile2(String(req.body?.phone || ""));
+  const dob = parseIsoDate(req.body?.date_of_birth);
+  const proof = String(req.body?.proof || "");
+  const password = String(req.body?.new_password || "");
+  if (!mobile) return res.status(400).json({ error: "Enter the 10-digit mobile number on your account." });
+  if (!dob) return res.status(400).json({ error: "Choose your date of birth." });
+  if (password.length < minPasswordLength("customer") || password.length > 200) return res.status(400).json({ error: `Choose a new password with at least ${minPasswordLength("customer")} characters.` });
+  const phoneKey = `phone:${mobile}`, ipKey = `ip:${req.ip || "local"}`;
+  if (!recoveryAllowed(phoneKey, 5) || !recoveryAllowed(ipKey, 20)) return res.status(429).json({ error: "Too many attempts. Try again in an hour, or ask JMR to reset your password." });
+  const fail = () => {
+    recoveryFailed(phoneKey, ipKey);
+    return res.status(400).json({ error: "Those details do not match our records. Check your date of birth and licence / vehicle number." });
+  };
+  const { rows } = await pool.query(
+    `SELECT a.id, a.date_of_birth::text AS dob, l.date_of_birth::text AS licence_dob, l.driving_license
+     FROM accounts a LEFT JOIN customer_licences l ON l.account_id = a.id
+     WHERE right(regexp_replace(COALESCE(a.phone,''),'\\D','','g'),10) = $1 AND a.role = 'customer' AND a.status = 'active' LIMIT 2`,
+    [mobile]
   );
-  if (owners.length !== 1) return res.status(owners.length ? 409 : 404).json({ error: owners.length ? "More than one account uses this number. Reset by email or contact JMR." : "Account not found." });
-  await pool.query("UPDATE accounts SET password_hash = $1, updated_at = NOW() WHERE id = $2", [await bcryptjs_default.hash(newPassword, 12), owners[0].id]);
-  await pool.query("DELETE FROM auth_sessions WHERE account_id = $1", [owners[0].id]);
-  await logActivity(req, owners[0].id, "password_reset_otp", "Password reset with a phone code");
-  res.json({ ok: true, message: "Password reset successfully. Sign in with your new password." });
+  if (rows.length !== 1) return fail();
+  const account = rows[0];
+  const plates = (await pool.query("SELECT vehicle_number FROM vehicles WHERE customer_id = $1 AND deleted_at IS NULL", [account.id])).rows.map((r) => r.vehicle_number);
+  if (!recoveryMatches({ dobs: [account.dob, account.licence_dob], proofs: [account.driving_license, ...plates] }, { dob, proof })) return fail();
+  await pool.query("UPDATE accounts SET password_hash = $1, updated_at = NOW() WHERE id = $2", [await bcryptjs_default.hash(password, 12), account.id]);
+  await pool.query("DELETE FROM auth_sessions WHERE account_id = $1", [account.id]);
+  recoveryAttempts.delete(phoneKey);
+  await logActivity(req, account.id, "password_recovered", "Password reset with date of birth check");
+  void notifyCustomer(account.id, "Password changed", "Your JMR password was just reset. If this was not you, contact JMR right away.", { type: "update" });
+  res.json({ ok: true, message: "Password changed. Sign in with your new password." });
 }));
 app.post("/api/auth/register", asyncRoute(async (req, res) => {
   const fullName = String(req.body?.full_name || "").trim();
   const rawEmail = String(req.body?.email || "").trim().toLowerCase();
   const phone = String(req.body?.phone || "").trim();
   const password = String(req.body?.password || "");
-  const otpCode = String(req.body?.otp_code || "").trim();
+  const dateOfBirth = validDateOfBirth(req.body?.date_of_birth);
   if (fullName.length < 2 || fullName.length > 180) {
     return res.status(400).json({ error: "Enter your full name." });
   }
@@ -275455,12 +275515,7 @@ app.post("/api/auth/register", asyncRoute(async (req, res) => {
   }
   const mobileNorm = normalizeMobile2(phone);
   if (!mobileNorm) return res.status(400).json({ error: "Enter a valid 10-digit mobile number." });
-  if (otpCode) {
-    const verifyResult = await verifyOtp(phone, otpCode, "register");
-    if (!verifyResult.valid) {
-      return res.status(400).json({ error: verifyResult.error || "Invalid or expired WhatsApp verification code." });
-    }
-  }
+  if (!dateOfBirth) return res.status(400).json({ error: "Choose your date of birth (you must be at least 16)." });
   if (req.body?.accept_terms !== true) return res.status(400).json({ error: "Accept the terms and privacy notice to continue." });
   const taken = await pool.query(
     `SELECT 1 FROM accounts WHERE ($1::text IS NOT NULL AND lower(COALESCE(email,'')) = lower($1)) OR right(regexp_replace(COALESCE(phone,''),'\\D','','g'),10) = $2 LIMIT 1`,
@@ -275484,10 +275539,10 @@ app.post("/api/auth/register", asyncRoute(async (req, res) => {
   try {
     await client.query("BEGIN");
     const { rows } = await client.query(
-      `INSERT INTO accounts(full_name, email, phone, password_hash, role, status, terms_accepted_at, whatsapp_opt_in, whatsapp_opt_in_updated_at)
-       VALUES($1, $2, $3, $4, 'customer', 'active', NOW(), $5, CASE WHEN $5 THEN NOW() ELSE NULL END)
+      `INSERT INTO accounts(full_name, email, phone, password_hash, role, status, terms_accepted_at, whatsapp_opt_in, whatsapp_opt_in_updated_at, date_of_birth)
+       VALUES($1, $2, $3, $4, 'customer', 'active', NOW(), $5, CASE WHEN $5 THEN NOW() ELSE NULL END, $6)
        RETURNING id, full_name, email, role`,
-      [fullName, email, `+91${mobileNorm}`, passwordHash, req.body?.whatsapp_opt_in !== false]
+      [fullName, email, `+91${mobileNorm}`, passwordHash, req.body?.whatsapp_opt_in !== false, dateOfBirth]
     );
     account = rows[0];
     if (initialPlate) {
@@ -275584,7 +275639,7 @@ app.post("/api/auth/logout", asyncRoute(async (req, res) => {
   res.json({ ok: true });
 }));
 app.get("/api/profile", requireAccount, asyncRoute(async (req, res) => {
-  const { rows } = await pool.query(`SELECT id,full_name,email,phone,address,city,state,postal_code,role,status,whatsapp_opt_in,created_at
+  const { rows } = await pool.query(`SELECT id,full_name,email,phone,address,city,state,postal_code,role,status,whatsapp_opt_in,created_at,date_of_birth::text AS date_of_birth
     FROM accounts WHERE id=$1`, [req.account.id]);
   res.json({ profile: rows[0] });
 }));
@@ -275607,8 +275662,14 @@ app.patch("/api/profile", requireAccount, asyncRoute(async (req, res) => {
     values.push(String(req.body[key] || "").trim() || null);
     sets.push(`${key}=$${values.length}`);
   }
+  if (req.account.role === "customer" && Object.hasOwn(req.body || {}, "date_of_birth")) {
+    const dob = validDateOfBirth(req.body.date_of_birth);
+    if (!dob) return res.status(400).json({ error: "Choose a valid date of birth (you must be at least 16)." });
+    values.push(dob);
+    sets.push(`date_of_birth=$${values.length}`);
+  }
   values.push(req.account.id);
-  const { rows } = await pool.query(`UPDATE accounts SET ${sets.join(",")},updated_at=NOW() WHERE id=$${values.length} RETURNING id,full_name,email,phone,address,city,state,postal_code,role,status,whatsapp_opt_in`, values);
+  const { rows } = await pool.query(`UPDATE accounts SET ${sets.join(",")},updated_at=NOW() WHERE id=$${values.length} RETURNING id,full_name,email,phone,address,city,state,postal_code,role,status,whatsapp_opt_in,date_of_birth::text AS date_of_birth`, values);
   res.json({ profile: rows[0] });
 }));
 app.patch("/api/profile/password", requireAccount, asyncRoute(async (req, res) => {
@@ -275749,14 +275810,8 @@ app.post("/api/customer/vehicles", requireAccount, requireRole("customer"), asyn
   const columns = ["customer_id", "created_by", "vehicle_number", "owner_name", "owner_phone", "approval_status", "registration_fee_status"];
   const ownerName = String(req.body?.owner_name || customer.rows[0].full_name).trim(), ownerPhone = String(req.body?.owner_phone || customer.rows[0].phone || "").trim();
   if (ownerName.length < 2 || ownerName.length > 180) return res.status(400).json({ error: "Enter a valid registered owner name." });
-  const licence = String(req.body?.driving_license || "").trim().toUpperCase().replace(/\s+/g, "");
-  if (licence.length < 6) return res.status(400).json({ error: "Enter your driving licence number." });
-  const dlLookup = (await pool.query("SELECT enabled FROM perione_api_configs WHERE api_key='vahan_dl'")).rows[0]?.enabled === true && (await getPeriOneBaseConfig()).isConfigured;
-  if (dlLookup) {
-    const check = (await pool.query("SELECT lmv_mcmg_valid_until::text AS lmv, transport_valid_until::text AS trans FROM licence_checks WHERE account_id=$1 AND driving_license=$2 AND checked_at > NOW() - INTERVAL '1 day' ORDER BY checked_at DESC LIMIT 1", [req.account.id, licence])).rows[0];
-    if (!check) return res.status(400).json({ error: 'Fetch your driving licence from Vahan first (enter the number and your date of birth, then tap "Fill from my licence").' });
-    req.body = { ...req.body, driving_license: licence, lmv_mcmg_valid_until: check.lmv, transport_valid_until: check.trans };
-  } else req.body = { ...req.body, driving_license: licence };
+  const own = (await pool.query("SELECT driving_license, lmv_mcmg_valid_until::text AS lmv, transport_valid_until::text AS trans FROM customer_licences WHERE account_id=$1 AND driving_license<>''", [req.account.id])).rows[0];
+  req.body = { ...req.body, driving_license: own?.driving_license || null, lmv_mcmg_valid_until: own?.lmv || null, transport_valid_until: own?.trans || null };
   const fee = await registrationFee();
   const values = [customer.rows[0].id, customer.rows[0].id, plate, ownerName, ownerPhone || null, "pending", fee.enabled ? "unpaid" : "not_required"];
   for (const key of fields) {
@@ -276416,6 +276471,11 @@ async function upsertRenewalRequestsForPayment(transactionId, stage) {
     void notifyCustomer(tx.customer_id, "Renewal in process", `Payment received. ${docs.join(", ")} renewal for ${tx.vehicle_number} is now being processed by our team.`, { type: "renewal", vehicle_id: String(tx.vehicle_id) });
   }
 }
+async function uploadsMissingFor(vehicleId, docs) {
+  if (!docs.some((d) => RENEWAL_UPLOADS[d])) return [];
+  const { rows } = await pool.query("SELECT kind, status FROM vehicle_uploads WHERE vehicle_id = $1", [vehicleId]);
+  return missingUploads(docs, rows);
+}
 async function documentsAlreadyInRenewal(vehicleId, docs) {
   if (docs.length === 0) return [];
   const { rows } = await pool.query(
@@ -276546,6 +276606,8 @@ app.post("/api/customer/payments/link", requireAccount, requireRole("customer"),
   if (docKeys.some((d) => !(d in RENEWAL_DOCUMENT_COLUMNS))) return res.status(400).json({ error: "Choose valid documents to renew." });
   const busy = await documentsAlreadyInRenewal(vehicle.id, docKeys.length > 0 ? docKeys : renewal ? [renewal.document_key] : []);
   if (busy.length > 0) return res.status(409).json({ error: `${busy.join(", ")} renewal is already being processed for this vehicle.`, documents: busy });
+  const needUploads = await uploadsMissingFor(vehicle.id, docKeys.length > 0 ? docKeys : renewal ? [renewal.document_key] : []);
+  if (needUploads.length > 0) return res.status(409).json({ error: `Upload the ${needUploads.map((k) => UPLOAD_LABELS[k]).join(" and ")} for this vehicle first. Our team checks them before renewing.`, missing_uploads: needUploads });
   const fee = await resolvePaymentFee(forRegistration ? "registration" : void 0, renewal ? renewal.document_key : void 0, docKeys.length > 0 ? docKeys : void 0);
   if (!Number.isFinite(fee) || fee <= 0) return res.status(400).json({ error: "The online payment amount is not valid." });
   const customer = (await pool.query("SELECT full_name,email,phone FROM accounts WHERE id=$1", [req.account.id])).rows[0];
@@ -276748,6 +276810,8 @@ app.post("/api/customer/payments/manual", requireAccount, requireRole("customer"
   if (docKeys.some((d) => !(d in RENEWAL_DOCUMENT_COLUMNS))) return res.status(400).json({ error: "Choose valid documents to renew." });
   const busy = await documentsAlreadyInRenewal(vehicleId, docKeys.length > 0 ? docKeys : renewal ? [renewal.document_key] : []);
   if (busy.length > 0) return res.status(409).json({ error: `${busy.join(", ")} renewal is already being processed for this vehicle.`, documents: busy });
+  const needUploads = await uploadsMissingFor(vehicleId, docKeys.length > 0 ? docKeys : renewal ? [renewal.document_key] : []);
+  if (needUploads.length > 0) return res.status(409).json({ error: `Upload the ${needUploads.map((k) => UPLOAD_LABELS[k]).join(" and ")} for this vehicle first. Our team checks them before renewing.`, missing_uploads: needUploads });
   const fee = await resolvePaymentFee(forRegistration ? "registration" : void 0, renewal ? renewal.document_key : void 0, docKeys.length > 0 ? docKeys : void 0);
   const reference = `JMR-${Date.now()}-${randomBytes3(3).toString("hex").toUpperCase()}`;
   const metadata = {
@@ -277076,6 +277140,15 @@ var downloadLinks = /* @__PURE__ */ new Map();
 var vehicleForAccount = (vehicleId, accountId, role) => pool.query(`SELECT v.* FROM vehicles v WHERE v.id=$1 AND ($2='admin' OR ($2='staff' AND v.assigned_staff_id=$3) OR ($2='customer' AND v.customer_id=$3 AND v.approval_status='approved'))`, [vehicleId, role, accountId]);
 app.post("/api/download-links", requireAccount, asyncRoute(async (req, res) => {
   const kind = String(req.body?.kind || ""), vehicleId = String(req.body?.vehicle_id || "");
+  if (kind === "my_licence") {
+    const customerId = req.account.role === "customer" ? String(req.account.id) : String(req.body?.customer_id || "");
+    if (req.account.role !== "customer" && !await canSeeCustomer(req, customerId)) return res.status(404).json({ error: "Customer not found." });
+    const has = (await pool.query("SELECT 1 FROM customer_licences WHERE account_id=$1 AND driving_license<>''", [customerId])).rows[0];
+    if (!has) return res.status(404).json({ error: "Add your driving licence first (Profile > My driving licence)." });
+    const token2 = randomBytes3(24).toString("base64url");
+    downloadLinks.set(token2, { accountId: String(req.account.id), role: req.account.role, vehicleId: "", kind, customerId, expires: Date.now() + 12e4 });
+    return res.status(201).json({ path: `/api/downloads/${token2}`, expires_in: 120 });
+  }
   if (kind === "file" || kind === "receipt") {
     const id = String(req.body?.[kind === "file" ? "document_id" : "transaction_id"] || "");
     if (!/^\d+$/.test(id)) return res.status(400).json({ error: "Choose a document to download." });
@@ -277106,6 +277179,7 @@ app.get("/api/downloads/:token", asyncRoute(async (req, res) => {
     res.setHeader("Content-Disposition", `inline; filename="${String(rows2[0].file_name).replace(/["\\\r\n]/g, "_")}"`);
     return res.send(rows2[0].file_data);
   }
+  if (link.kind === "my_licence") return sendLicenceCard(res, String(link.customerId), link.role);
   if (link.kind === "receipt") {
     const receipt = await buildReceipt(String(link.transactionId), link.role, link.accountId);
     if (!receipt) return res.status(404).send("Receipt not found.");
@@ -277149,7 +277223,7 @@ app.get(Object.keys(summaryKinds).map((file) => `/api/vehicles/:id/${file}`), re
 app.get("/api/document-templates", requireAccount, asyncRoute(async (req, res) => {
   const items = [
     { key: "rc_html", kind: "rc_html", name: "RC Card (Govt. Format)", enabled: true },
-    { key: "dl_html", kind: "dl_html", name: "DL Card (Govt. Format)", enabled: true },
+    { key: "dl_html", kind: "dl_html", name: "DL Card (Govt. Format)", enabled: true }
   ];
   res.json({ items });
 }));
@@ -278322,6 +278396,208 @@ app.post("/api/integrations/perione/dl", requireAccount, asyncRoute(async (req, 
     res.status(424).json({ error: err.message || "PeriOne DL lookup failed." });
   }
 }));
+var LICENCE_COLUMNS = `l.account_id, l.driving_license, l.date_of_birth::text AS date_of_birth, l.holder_name, l.licence_status, l.licence_type,
+  l.licence_classes, l.issue_date::text AS issue_date, l.lmv_mcmg_valid_until::text AS lmv_mcmg_valid_until,
+  l.transport_valid_until::text AS transport_valid_until, l.verified_at, (l.photo_data IS NOT NULL) AS has_photo, l.photo_updated_at,
+  (l.signature_data IS NOT NULL) AS has_signature, l.signature_updated_at, l.updated_at`;
+async function licenceLookupEnabled() {
+  return (await pool.query("SELECT enabled FROM perione_api_configs WHERE api_key='vahan_dl'")).rows[0]?.enabled === true && (await getPeriOneBaseConfig()).isConfigured;
+}
+function licenceJson(row, base) {
+  if (!row) return null;
+  const v = (at) => at ? new Date(at).getTime() : 0;
+  return { ...row, photo_url: row.has_photo ? `${base}/photo?v=${v(row.photo_updated_at)}` : null, signature_url: row.has_signature ? `${base}/signature?v=${v(row.signature_updated_at)}` : null };
+}
+async function canSeeCustomer(req, customerId) {
+  if (!/^\d+$/.test(customerId)) return false;
+  if (req.account.role === "admin") return true;
+  return Boolean((await pool.query("SELECT 1 FROM vehicles WHERE customer_id=$1 AND assigned_staff_id=$2 AND deleted_at IS NULL LIMIT 1", [customerId, req.account.id])).rows[0]);
+}
+async function sendLicenceImage(res, accountId, which) {
+  const { rows } = await pool.query(`SELECT ${which}_data AS data, ${which}_mime AS mime FROM customer_licences WHERE account_id=$1 AND ${which}_data IS NOT NULL`, [accountId]);
+  if (!rows[0]) return res.status(404).json({ error: which === "photo" ? "No photo uploaded yet." : "No signature uploaded yet." });
+  res.setHeader("Content-Type", rows[0].mime || "image/jpeg");
+  res.setHeader("Cache-Control", "private, max-age=86400");
+  res.send(rows[0].data);
+}
+async function sendLicenceCard(res, accountId, role, inline = false) {
+  const { rows } = await pool.query(
+    `SELECT a.full_name, a.phone, l.* FROM accounts a JOIN customer_licences l ON l.account_id=a.id WHERE a.id=$1 AND l.driving_license<>""`,
+    [accountId]
+  );
+  if (!rows[0]) return res.status(404).json({ error: "Add your driving licence first (Profile > My driving licence)." });
+  const l2 = rows[0];
+  const { branding } = await loadBranding();
+  const site = branding.site_url || fallbackSiteUrl();
+  const dlData = {
+    driving_license: l2.driving_license,
+    owner_name: l2.holder_name || l2.full_name,
+    dob: l2.date_of_birth,
+    owner_phone: l2.phone,
+    lmv_mcmg_valid_until: l2.lmv_mcmg_valid_until,
+    transport_valid_until: l2.transport_valid_until,
+    photo_base64: l2.photo_data ? `data:image/jpeg;base64,${l2.photo_data.toString("base64")}` : void 0,
+    signature_base64: l2.signature_data ? `data:image/png;base64,${l2.signature_data.toString("base64")}` : void 0
+  };
+  const html = await buildDlFullHtml(dlData, site);
+  res.setHeader("Content-Type", "text/html; charset=utf-8");
+  res.send(html);
+}
+app.get("/api/customer/licence", requireAccount, requireRole("customer"), asyncRoute(async (req, res) => {
+  const { rows } = await pool.query(`SELECT ${LICENCE_COLUMNS} FROM customer_licences l WHERE l.account_id=$1`, [req.account.id]);
+  const account = (await pool.query("SELECT full_name, date_of_birth::text AS date_of_birth FROM accounts WHERE id=$1", [req.account.id])).rows[0];
+  res.json({ licence: licenceJson(rows[0], "/api/customer/licence"), lookup_enabled: await licenceLookupEnabled(), account_name: account?.full_name || "", account_dob: account?.date_of_birth || null });
+}));
+app.post("/api/customer/licence", requireAccount, requireRole("customer"), asyncRoute(async (req, res) => {
+  const number = normalizeId(req.body?.driving_license);
+  if (number.length < 8 || number.length > 20) return res.status(400).json({ error: "Enter your driving licence number, for example AP0920110012345." });
+  const dob = validDateOfBirth(req.body?.date_of_birth);
+  if (!dob) return res.status(400).json({ error: "Choose your date of birth as printed on the licence." });
+  const holder = String(req.body?.holder_name || "").trim().slice(0, 180);
+  let lmv, trans, status2 = "", type = "", classes = "", issued = null, verified = false;
+  if (await licenceLookupEnabled()) {
+    const check = (await pool.query(
+      `SELECT lmv_mcmg_valid_until::text AS lmv, transport_valid_until::text AS trans, details FROM licence_checks
+       WHERE account_id=$1 AND regexp_replace(upper(driving_license),'[^A-Z0-9]','','g')=$2 AND checked_at > NOW() - INTERVAL '1 day'
+       ORDER BY checked_at DESC LIMIT 1`,
+      [req.account.id, number]
+    )).rows[0];
+    if (!check) return res.status(400).json({ error: 'Tap "Verify on Vahan" first, then save.' });
+    ({ lmv, trans } = check);
+    status2 = String(check.details?.status || "");
+    type = String(check.details?.type || "");
+    classes = String(check.details?.classes || "");
+    issued = parseIsoDate(check.details?.issued);
+    verified = true;
+  } else {
+    lmv = parseIsoDate(req.body?.lmv_mcmg_valid_until);
+    trans = parseIsoDate(req.body?.transport_valid_until);
+  }
+  const { rows } = await pool.query(
+    `INSERT INTO customer_licences(account_id, driving_license, date_of_birth, holder_name, licence_status, licence_type, licence_classes, issue_date,
+       lmv_mcmg_valid_until, transport_valid_until, verified_at)
+     VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,CASE WHEN $11 THEN NOW() END)
+     ON CONFLICT(account_id) DO UPDATE SET driving_license=EXCLUDED.driving_license, date_of_birth=EXCLUDED.date_of_birth, holder_name=EXCLUDED.holder_name,
+       licence_status=EXCLUDED.licence_status, licence_type=EXCLUDED.licence_type, licence_classes=EXCLUDED.licence_classes, issue_date=EXCLUDED.issue_date,
+       lmv_mcmg_valid_until=EXCLUDED.lmv_mcmg_valid_until, transport_valid_until=EXCLUDED.transport_valid_until, verified_at=EXCLUDED.verified_at, updated_at=NOW()
+     RETURNING account_id`,
+    [req.account.id, number, dob, holder, status2, type, classes, issued, lmv, trans, verified]
+  );
+  await pool.query("UPDATE accounts SET date_of_birth=COALESCE(date_of_birth,$2), updated_at=NOW() WHERE id=$1", [req.account.id, dob]);
+  await pool.query("UPDATE vehicles SET driving_license=$2, lmv_mcmg_valid_until=$3, transport_valid_until=$4, updated_at=NOW() WHERE customer_id=$1 AND deleted_at IS NULL", [req.account.id, number, lmv, trans]);
+  await logActivity(req, req.account.id, "licence_saved", `Saved driving licence ${number}${verified ? " (verified on Vahan)" : ""}`);
+  const saved = (await pool.query(`SELECT ${LICENCE_COLUMNS} FROM customer_licences l WHERE l.account_id=$1`, [rows[0].account_id])).rows[0];
+  res.json({ licence: licenceJson(saved, "/api/customer/licence") });
+}));
+for (const which of ["photo", "signature"]) {
+  app.post(`/api/customer/licence/${which}`, requireAccount, requireRole("customer"), asyncRoute(async (req, res) => {
+    const image = checkImage(req.body?.image, which === "photo" ? "licence_photo" : "licence_signature");
+    if (!image.ok) return res.status(400).json({ error: image.error });
+    await pool.query(
+      `INSERT INTO customer_licences(account_id, ${which}_data, ${which}_mime, ${which}_updated_at) VALUES($1,$2,$3,NOW())
+       ON CONFLICT(account_id) DO UPDATE SET ${which}_data=EXCLUDED.${which}_data, ${which}_mime=EXCLUDED.${which}_mime, ${which}_updated_at=NOW(), updated_at=NOW()`,
+      [req.account.id, image.data, image.mime]
+    );
+    await logActivity(req, req.account.id, `licence_${which}_uploaded`, which === "photo" ? "Uploaded passport-size photo" : "Uploaded signature");
+    res.json({ ok: true, url: `/api/customer/licence/${which}?v=${Date.now()}`, size_bytes: image.data.length });
+  }));
+  app.get(`/api/customer/licence/${which}`, requireAccount, requireRole("customer"), asyncRoute(async (req, res) => sendLicenceImage(res, String(req.account.id), which)));
+  app.get(`/api/customers/:id/licence/${which}`, requireAccount, requireRole("admin", "staff"), asyncRoute(async (req, res) => {
+    if (!await canSeeCustomer(req, String(req.params.id))) return res.status(404).json({ error: "Customer not found." });
+    await sendLicenceImage(res, String(req.params.id), which);
+  }));
+}
+app.get("/api/customer/licence/card.pdf", requireAccount, requireRole("customer"), asyncRoute(async (req, res) => sendLicenceCard(res, String(req.account.id), "customer")));
+app.get("/api/customers/:id/licence", requireAccount, requireRole("admin", "staff"), asyncRoute(async (req, res) => {
+  if (!await canSeeCustomer(req, String(req.params.id))) return res.status(404).json({ error: "Customer not found." });
+  const { rows } = await pool.query(`SELECT ${LICENCE_COLUMNS} FROM customer_licences l WHERE l.account_id=$1`, [req.params.id]);
+  res.json({ licence: licenceJson(rows[0], `/api/customers/${req.params.id}/licence`) });
+}));
+app.get("/api/customers/:id/licence/card.pdf", requireAccount, requireRole("admin", "staff"), asyncRoute(async (req, res) => {
+  if (!await canSeeCustomer(req, String(req.params.id))) return res.status(404).json({ error: "Customer not found." });
+  await sendLicenceCard(res, String(req.params.id), req.account.role, true);
+}));
+var UPLOAD_COLUMNS = `u.id, u.vehicle_id, u.kind, u.mime, u.size_bytes, u.status, u.review_note, u.reviewed_at, u.created_at, rv.full_name AS reviewed_by_name`;
+var uploadJson = (row) => ({ ...row, label: UPLOAD_LABELS[row.kind] || row.kind, image_url: `/api/vehicle-uploads/${row.id}/image?v=${new Date(row.created_at).getTime()}` });
+async function listUploads(vehicleId) {
+  const { rows } = await pool.query(`SELECT ${UPLOAD_COLUMNS} FROM vehicle_uploads u LEFT JOIN accounts rv ON rv.id=u.reviewed_by WHERE u.vehicle_id=$1 ORDER BY u.kind`, [vehicleId]);
+  return rows.map(uploadJson);
+}
+app.get("/api/customer/vehicles/:id/uploads", requireAccount, requireRole("customer"), asyncRoute(async (req, res) => {
+  const owned = (await pool.query("SELECT id FROM vehicles WHERE id=$1 AND customer_id=$2 AND deleted_at IS NULL", [req.params.id, req.account.id])).rows[0];
+  if (!owned) return res.status(404).json({ error: "Vehicle not found in your account." });
+  res.json({ items: await listUploads(String(req.params.id)), required: RENEWAL_UPLOADS });
+}));
+app.post("/api/customer/vehicles/:id/uploads", requireAccount, requireRole("customer"), asyncRoute(async (req, res) => {
+  const kind = String(req.body?.kind || "");
+  if (!(kind in UPLOAD_LABELS)) return res.status(400).json({ error: "Choose what you are uploading: C-book or vehicle front photo." });
+  const vehicle = (await pool.query("SELECT id, vehicle_number FROM vehicles WHERE id=$1 AND customer_id=$2 AND deleted_at IS NULL", [req.params.id, req.account.id])).rows[0];
+  if (!vehicle) return res.status(404).json({ error: "Vehicle not found in your account." });
+  const image = checkImage(req.body?.image, kind);
+  if (!image.ok) return res.status(400).json({ error: image.error });
+  await pool.query(
+    `INSERT INTO vehicle_uploads(vehicle_id, kind, file_data, mime, size_bytes, uploaded_by) VALUES($1,$2,$3,$4,$5,$6)
+     ON CONFLICT(vehicle_id, kind) DO UPDATE SET file_data=EXCLUDED.file_data, mime=EXCLUDED.mime, size_bytes=EXCLUDED.size_bytes, uploaded_by=EXCLUDED.uploaded_by,
+       status='pending', review_note='', reviewed_by=NULL, reviewed_at=NULL, created_at=NOW()`,
+    [vehicle.id, kind, image.data, image.mime, image.data.length, req.account.id]
+  );
+  await logActivity(req, req.account.id, "vehicle_upload", `Uploaded ${UPLOAD_LABELS[kind]} for ${vehicle.vehicle_number}`);
+  res.status(201).json({ items: await listUploads(String(vehicle.id)) });
+}));
+app.get("/api/vehicles/:id/uploads", requireAccount, requireRole("admin", "staff"), asyncRoute(async (req, res) => {
+  if (!await canManageVehicle(req, req.params.id)) return res.status(404).json({ error: "Vehicle not found." });
+  res.json({ items: await listUploads(String(req.params.id)) });
+}));
+app.get("/api/vehicle-uploads", requireAccount, requireRole("admin", "staff"), asyncRoute(async (req, res) => {
+  const status2 = String(req.query.status || "pending");
+  const values = [req.account.role, req.account.id];
+  let where = `v.deleted_at IS NULL AND ($1='admin' OR v.assigned_staff_id=$2)`;
+  if (["pending", "verified", "rejected"].includes(status2)) {
+    values.push(status2);
+    where += ` AND u.status=$${values.length}`;
+  }
+  const { rows } = await pool.query(
+    `SELECT ${UPLOAD_COLUMNS}, v.vehicle_number, v.customer_id, c.full_name AS customer_name, c.phone AS customer_phone
+     FROM vehicle_uploads u JOIN vehicles v ON v.id=u.vehicle_id LEFT JOIN accounts c ON c.id=v.customer_id LEFT JOIN accounts rv ON rv.id=u.reviewed_by
+     WHERE ${where} ORDER BY u.created_at DESC LIMIT 300`,
+    values
+  );
+  res.json({ items: rows.map(uploadJson) });
+}));
+app.get("/api/vehicle-uploads/:id/image", requireAccount, asyncRoute(async (req, res) => {
+  if (!/^\d+$/.test(String(req.params.id))) return res.status(404).json({ error: "Photo not found." });
+  const { rows } = await pool.query(
+    `SELECT u.file_data, u.mime FROM vehicle_uploads u JOIN vehicles v ON v.id=u.vehicle_id
+     WHERE u.id=$1 AND ($2='admin' OR ($2='staff' AND v.assigned_staff_id=$3) OR ($2='customer' AND v.customer_id=$3))`,
+    [req.params.id, req.account.role, req.account.id]
+  );
+  if (!rows[0]) return res.status(404).json({ error: "Photo not found." });
+  res.setHeader("Content-Type", rows[0].mime);
+  res.setHeader("Cache-Control", "private, max-age=3600");
+  res.send(rows[0].file_data);
+}));
+app.patch("/api/vehicle-uploads/:id", requireAccount, requireRole("admin", "staff"), asyncRoute(async (req, res) => {
+  const status2 = String(req.body?.status || ""), note = String(req.body?.note || "").trim().slice(0, 500);
+  if (!["verified", "rejected"].includes(status2)) return res.status(400).json({ error: "Choose Verify or Reject." });
+  if (status2 === "rejected" && !note) return res.status(400).json({ error: "Tell the customer why (for example: photo is blurred)." });
+  if (!/^\d+$/.test(String(req.params.id))) return res.status(404).json({ error: "Upload not found." });
+  const { rows } = await pool.query(
+    `UPDATE vehicle_uploads u SET status=$1, review_note=$2, reviewed_by=$3, reviewed_at=NOW() FROM vehicles v
+     WHERE u.id=$4 AND v.id=u.vehicle_id AND v.deleted_at IS NULL AND ($5='admin' OR v.assigned_staff_id=$3)
+     RETURNING u.id, u.kind, v.id AS vehicle_id, v.vehicle_number, v.customer_id`,
+    [status2, note, req.account.id, req.params.id, req.account.role]
+  );
+  if (!rows[0]) return res.status(404).json({ error: "Upload not found or not assigned to you." });
+  const r = rows[0], label = UPLOAD_LABELS[r.kind];
+  await logActivity(req, req.account.id, `vehicle_upload_${status2}`, `${label} for ${r.vehicle_number} ${status2}${note ? `: ${note}` : ""}`);
+  if (r.customer_id) void notifyCustomer(
+    r.customer_id,
+    status2 === "verified" ? `${label} verified` : `${label} needs a new photo`,
+    status2 === "verified" ? `Your ${label.toLowerCase()} for ${r.vehicle_number} is verified.` : `Please upload your ${label.toLowerCase()} for ${r.vehicle_number} again. ${note}`,
+    { type: "update", vehicle_id: String(r.vehicle_id) }
+  );
+  res.json({ items: await listUploads(String(r.vehicle_id)) });
+}));
 app.post("/api/settings/notifications/sms/test", requireAccount, requireRole("admin"), asyncRoute(async (req, res) => {
   const destination = String(req.body?.destination || "").trim();
   if (String(destination).replace(/\D/g, "").length < 10) return res.status(400).json({ error: "Enter the 10-digit mobile number to send the test SMS to." });
@@ -278518,7 +278794,7 @@ app.use((error, _req, res, _next) => {
 });
 var host = process.env.HOST || "127.0.0.1";
 var server;
-var isServerless = Boolean(process.env.VERCEL || process.env.VERCEL_ENV || process.env.AWS_LAMBDA_FUNCTION_NAME || process.env.LAMBDA_TASK_ROOT || process.env.VERCEL_REGION || true);
+var isServerless = Boolean(process.env.VERCEL || process.env.VERCEL_ENV || process.env.AWS_LAMBDA_FUNCTION_NAME || process.env.LAMBDA_TASK_ROOT || process.env.VERCEL_REGION || process.env.IS_SERVERLESS);
 if (process.env.NODE_ENV !== "test" && !isServerless) {
   server = app.listen(port, host, () => {
     console.log(`LJMR API listening at http://${host}:${port}`);
@@ -278972,5 +279248,4 @@ tmp/lib/tmp.js:
    * MIT Licensed
    *)
 */
-
-export default function handler(req, res) { return app(req, res); }
+export default app;
