@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "254444070262",
+    "project_id": "ljmr-fb414",
+    "storage_bucket": "ljmr-fb414.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:254444070262:android:8d2655f5deb7c3c28a0657",
+        "android_client_info": {
+          "package_name": "in.ljmr.ljmr"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDzA_r75NnvfnVa5mBDJBGKmnS-J81BdTE"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

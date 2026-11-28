@@ -21,3 +21,7 @@ demo-video/
 /.env
 
 .vercel/
+
+backend/firebase-service-account.json
+ljmr-release.apk
+*.apk

@@ -2618,6 +2618,29 @@ async function alertSettingsResponse() {
     channel_status: channelStatus,
   };
 }
+
+// Push notification device token registration (FCM)
+app.post('/api/device-tokens', requireAccount, asyncRoute(async (req, res) => {
+  const token = String(req.body?.token || '').trim();
+  const platform = String(req.body?.platform || 'android').toLowerCase();
+  if (!token || token.length < 10) return res.status(400).json({ error: 'Valid device token is required.' });
+  if (!['android', 'ios', 'web'].includes(platform)) return res.status(400).json({ error: 'Invalid platform.' });
+  await pool.query(
+    `INSERT INTO device_push_tokens(account_id, device_token, platform, updated_at)
+     VALUES($1, $2, $3, NOW())
+     ON CONFLICT(device_token) DO UPDATE SET account_id=EXCLUDED.account_id, platform=EXCLUDED.platform, updated_at=NOW()`,
+    [req.account!.id, token, platform]
+  );
+  res.json({ ok: true });
+}));
+
+app.delete('/api/device-tokens', requireAccount, asyncRoute(async (req, res) => {
+  const token = String(req.body?.token || '').trim();
+  if (token) {
+    await pool.query('DELETE FROM device_push_tokens WHERE device_token=$1 AND account_id=$2', [token, req.account!.id]);
+  }
+  res.json({ ok: true });
+}));
 // The customer app schedules expiry reminders on the phone from the same days and time as the server's alerts.
 app.get('/api/reminder-schedule', requireAccount, asyncRoute(async (_req, res) => {
   const { thresholds, sendTime } = await getAlertSettings();

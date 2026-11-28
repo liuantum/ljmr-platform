@@ -4,6 +4,7 @@
 // and sent by SMS/WhatsApp/email from alerts-engine.ts.
 import { pool } from './db.js';
 import { sendNotification } from './index.js';
+import { sendPushNotification } from './fcm.js';
 
 const inboxKinds = new Set(['reminder', 'payment', 'renewal', 'vehicle', 'promotion', 'update']);
 /** Kinds worth an instant message. Expiry reminders and promotions are not: they have their own schedule. */
@@ -49,6 +50,9 @@ export async function notifyCustomer(accountId: string | number, title: string, 
     console.error('Saving notification failed:', error instanceof Error ? error.message : error);
   }
   // Sending can take a few seconds; do not hold up the request that caused it.
+  void sendPushNotification(accountId, title.slice(0, 120), body.slice(0, 500), data).catch(error =>
+    console.error('Push notification failed:', error instanceof Error ? error.message : error));
+
   if (instantKinds.has(kind)) {
     void sendInstant(accountId, title.slice(0, 120), body.slice(0, 300)).catch(error =>
       console.error('Instant alert failed:', error instanceof Error ? error.message : error));

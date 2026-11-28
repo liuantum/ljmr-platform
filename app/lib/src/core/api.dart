@@ -133,7 +133,7 @@ class ApiClient {
       _send('GET', path, query: query, notifyUnauthorized: notifyUnauthorized);
   Future<dynamic> post(String path, [Object? body]) => _send('POST', path, body: body);
   Future<dynamic> patch(String path, [Object? body]) => _send('PATCH', path, body: body);
-  Future<dynamic> delete(String path) => _send('DELETE', path);
+  Future<dynamic> delete(String path, [Object? body]) => _send('DELETE', path, body: body);
 
   /// Downloads binary content (images) with the session attached.
   Future<Uint8List> getBytes(String path) async {

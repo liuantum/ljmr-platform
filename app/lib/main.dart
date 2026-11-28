@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'src/auth/auth_screens.dart';
 import 'src/core/brand.dart';
 import 'src/core/config.dart';
+import 'src/core/fcm.dart';
 import 'src/core/reminders.dart';
 import 'src/core/session.dart';
 import 'src/core/widgets.dart';
@@ -19,6 +20,8 @@ void main() {
   };
   AppSession.instance.restore();
   BrandStore.instance.refresh();
+  // Initializes Firebase Cloud Messaging for instant mobile push notifications.
+  PushNotifications.instance.init();
   // Keeps expiry reminders up to date in the background (Android and iOS).
   initBackgroundReminders();
   runApp(const LjmrApp());

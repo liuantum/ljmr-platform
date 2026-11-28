@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 
 import 'api.dart';
 import 'downloads.dart' show clearDocumentTemplateCache;
+import 'fcm.dart';
 import 'reminders.dart';
 
 class TwoFactorChallenge {
@@ -51,6 +52,9 @@ class AppSession extends ChangeNotifier {
       account = null;
     }
     ready = true;
+    if (account != null) {
+      PushNotifications.instance.requestPermissionAndRegister();
+    }
     notifyListeners();
   }
 
@@ -74,6 +78,7 @@ class AppSession extends ChangeNotifier {
     }
     if (data is Map && data['token'] is String) await _api.saveToken(data['token'] as String, persist: remember);
     _accept(data);
+    PushNotifications.instance.requestPermissionAndRegister();
     notifyListeners();
     return null;
   }
@@ -82,6 +87,7 @@ class AppSession extends ChangeNotifier {
     final dynamic data = await _api.post('/api/auth/2fa/verify', <String, dynamic>{'temp_token': tempToken, 'code': code});
     if (data is Map && data['token'] is String) await _api.saveToken(data['token'] as String, persist: remember);
     _accept(data);
+    PushNotifications.instance.requestPermissionAndRegister();
     notifyListeners();
   }
 
@@ -89,6 +95,7 @@ class AppSession extends ChangeNotifier {
     final dynamic data = await _api.post('/api/auth/register', payload);
     if (data is Map && data['token'] is String) await _api.saveToken(data['token'] as String);
     _accept(data);
+    PushNotifications.instance.requestPermissionAndRegister();
     notifyListeners();
   }
 
@@ -104,6 +111,7 @@ class AppSession extends ChangeNotifier {
   /// Clears the local session after the server ended it (expiry, password change, blocked account).
   Future<void> expire() async {
     clearDocumentTemplateCache();
+    await PushNotifications.instance.unregisterToken();
     await LocalReminders.instance.clear();
     await _api.saveToken(null);
     account = null;
