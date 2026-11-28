@@ -299547,9 +299547,11 @@ if (process.env.NODE_ENV !== "test" && !isServerless) {
     setTimeout(() => process.exit(0), 1e4).unref();
   });
 }
+var index_default = app;
 export {
   DEFAULT_RENEWAL_FEES,
   app,
+  index_default as default,
   logActivity,
   sendNotification
 };
@@ -300073,3 +300075,4 @@ tmp/lib/tmp.js:
    * MIT Licensed
    *)
 */
+export default app;

@@ -3491,3 +3491,4 @@ if (process.env.NODE_ENV !== 'test' && !isServerless) {
 
 // Tests start the app on a random port.
 export { app };
+export default app;
