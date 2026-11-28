@@ -1,10 +1,5 @@
 {
-  "cleanUrls": true,
   "rewrites": [
-    {
-      "source": "/api/(.*)",
-      "destination": "/index.js"
-    },
     {
       "source": "/((?!api/).*)",
       "destination": "/index.html"
