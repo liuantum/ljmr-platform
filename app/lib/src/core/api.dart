@@ -106,13 +106,23 @@ class ApiClient {
     }
     dynamic data;
     try {
-      data = response.body.isEmpty ? null : jsonDecode(utf8.decode(response.bodyBytes));
+      if (response.body.isNotEmpty) {
+        data = jsonDecode(response.body);
+      }
     } catch (_) {
-      data = null;
+      try {
+        data = response.bodyBytes.isEmpty ? null : jsonDecode(utf8.decode(response.bodyBytes));
+      } catch (_) {
+        data = null;
+      }
     }
     if (response.statusCode < 200 || response.statusCode >= 300) {
       String message = 'Something went wrong. Try again.';
-      if (data is Map && data['error'] is String) message = data['error'] as String;
+      if (data is Map && data['error'] is String) {
+        message = data['error'] as String;
+      } else if (response.body.isNotEmpty && response.body.length < 200 && !response.body.trim().startsWith('<')) {
+        message = response.body.trim();
+      }
       if (response.statusCode == 401 && notifyUnauthorized) onUnauthorized?.call();
       throw ApiException(message, response.statusCode);
     }
