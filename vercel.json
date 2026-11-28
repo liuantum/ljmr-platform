@@ -1,6 +1,10 @@
 {
   "rewrites": [
     {
+      "source": "/api/setup-admin",
+      "destination": "/api/setup-admin.js"
+    },
+    {
       "source": "/api/(.*)",
       "destination": "/api/[...all].js"
     },
