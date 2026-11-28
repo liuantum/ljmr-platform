@@ -76,6 +76,7 @@ class Tone {
   static Tone warn(String label) => Tone(label, _amber, _amberBg);
   static Tone bad(String label) => Tone(label, _red, _redBg);
   static Tone neutral(String label) => Tone(label, _grey, _greyBg);
+  static Tone info(String label) => Tone(label, const Color(0xFF175CD3), const Color(0xFFD1E9FF));
 }
 
 Tone validityOf(dynamic value) {

@@ -22,12 +22,68 @@ const Set<String> kOptionalDocFields = <String>{'permit_valid_until', 'national_
 /// Whether to list a document for this vehicle: RC dates always, optional ones only when a date is on file.
 bool showDocument(Json vehicle, String field) => !kOptionalDocFields.contains(field) || parseDate(vehicle[field]) != null;
 
+/// Renewal statuses that mean a document is already paid for / being worked on, so it cannot be renewed again yet.
+const Set<String> kOpenRenewalStatuses = <String>{'payment_pending', 'new', 'assigned', 'in_progress'};
+
+/// The latest renewal status for [documentKey] on [vehicle] (e.g. 'in_progress', 'completed'), or null when none.
+String? renewalStatusOf(Json vehicle, String documentKey) {
+  final dynamic status = asMap(vehicle['active_renewals'])[documentKey];
+  return status == null || '$status'.isEmpty ? null : '$status';
+}
+
+/// Whether [documentKey] on [vehicle] already has a paid or pending renewal in progress.
+bool renewalIsOpen(Json vehicle, String documentKey) => kOpenRenewalStatuses.contains(renewalStatusOf(vehicle, documentKey));
+
+/// Document keys on [vehicle] with an open renewal.
+List<String> openRenewals(Json vehicle) =>
+    asMap(vehicle['active_renewals']).entries.where((MapEntry<String, dynamic> e) => kOpenRenewalStatuses.contains('${e.value}')).map((MapEntry<String, dynamic> e) => e.key).toList();
+
+/// Customer-facing label and colour for a renewal status.
+Tone renewalTone(String? status) {
+  switch (status) {
+    case 'payment_pending':
+      return Tone.warn('Payment verifying');
+    case 'new':
+    case 'assigned':
+      return Tone.info('Processing');
+    case 'in_progress':
+      return Tone.info('In progress');
+    case 'completed':
+      return Tone.good('Renewed');
+    case 'declined':
+      return Tone.bad('Declined');
+    default:
+      return Tone.neutral(humanize(status ?? ''));
+  }
+}
+
+/// One line explaining a renewal status to the customer.
+String renewalMessage(String? status) {
+  switch (status) {
+    case 'payment_pending':
+      return 'We received your payment proof and are verifying it.';
+    case 'new':
+    case 'assigned':
+      return 'Payment received. Your renewal is queued with our team.';
+    case 'in_progress':
+      return 'Payment received. Our team is processing this renewal.';
+    case 'completed':
+      return 'This renewal is complete.';
+    case 'declined':
+      return 'This renewal was declined. You can request it again.';
+    default:
+      return '';
+  }
+}
+
 Future<List<Json>> loadMyVehicles() => ApiClient.instance.items('/api/vehicles', query: <String, String>{'limit': '100'});
 
 /// The document on [vehicle] that expires soonest: (label, renewal name, days left), or null when no dates are on file.
 (String, String, int)? soonestDocument(Json vehicle) {
   (String, String, int)? best;
   for (final List<String> d in kCustomerDocuments) {
+    // A document already paid for and being renewed is not "due" any more.
+    if (renewalIsOpen(vehicle, d[2])) continue;
     final int? days = daysUntil(vehicle[d[1]]);
     if (days != null && (best == null || days < best.$3)) best = (d[0], d[2], days);
   }
@@ -41,6 +97,8 @@ Tone vehicleTone(Json vehicle) {
   if (approval == 'pending') return Tone.warn('Pending approval');
   if (approval == 'rejected') return Tone.bad('Not approved');
   final (String, String, int)? soonest = soonestDocument(vehicle);
+  final bool processing = openRenewals(vehicle).isNotEmpty;
+  if (processing && (soonest == null || soonest.$3 > 30)) return Tone.info('Renewal processing');
   if (soonest == null) return Tone.neutral('No dates');
   if (soonest.$3 < 0) return Tone.bad('Expired');
   if (soonest.$3 <= 30) return Tone.warn('Expiring (${soonest.$3} day${soonest.$3 == 1 ? '' : 's'})');

@@ -9,6 +9,8 @@ backend/.local/
 # Dependencies and builds
 node_modules/
 app/build/
+# Android APKs built by deploy/build-android.sh
+/build/
 app/.dart_tool/
 
 # Local Claude settings

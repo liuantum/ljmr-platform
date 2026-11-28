@@ -668,13 +668,17 @@ class PaymentsPage extends StatelessWidget {
                           children: <Widget>[
                             Text('${text(r['document_key'])} · ${text(r['vehicle_number'])}', style: const TextStyle(fontWeight: FontWeight.w700)),
                             Text(
-                              <String>[formatDate(r['created_at']), if ('${r['staff_note'] ?? ''}'.isNotEmpty) '${r['staff_note']}'].join(' · '),
+                              <String>[
+                                renewalMessage('${r['status']}'),
+                                'Requested ${formatDate(r['created_at'])}',
+                                if (r['payment_reference'] != null) 'Payment ${r['payment_reference']}',
+                              ].where((String x) => x.isNotEmpty).join(' · '),
                               style: const TextStyle(color: kMuted, fontSize: 13),
                             ),
                           ],
                         ),
                       ),
-                      Pill(statusTone(r['status'])),
+                      Pill(renewalTone('${r['status']}')),
                     ],
                   ),
                 ),

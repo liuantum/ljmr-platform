@@ -174,9 +174,16 @@ class _GarageCard extends StatelessWidget {
 }
 
 /// Asks which document(s) to renew using checkboxes, calculates total amount, then goes directly to checkout.
-Future<void> renewVehicle(BuildContext context, Json vehicle, {String? document, VoidCallback? onDone}) async {
+/// Documents already paid for (renewal processing) are shown with their status and cannot be picked again.
+/// Returns true when the customer went through checkout, so callers can reload the vehicle.
+Future<bool> renewVehicle(BuildContext context, Json vehicle, {String? document, VoidCallback? onDone}) async {
   List<String>? selectedDocs;
   if (document != null) {
+    final String? status = renewalStatusOf(vehicle, document);
+    if (kOpenRenewalStatuses.contains(status)) {
+      await showRenewalStatus(context, vehicle, document);
+      return false;
+    }
     selectedDocs = <String>[document];
   } else {
     final List<(String, String, int?)> docs =
@@ -189,6 +196,7 @@ Future<void> renewVehicle(BuildContext context, Json vehicle, {String? document,
       final Json info = await ApiClient.instance.getMap('/api/settings/payment-info');
       fees = asMap(info['renewal_fees']);
     } catch (_) {}
+    if (!context.mounted) return false;
 
     selectedDocs = await showModalBottomSheet<List<String>>(
       context: context,
@@ -197,15 +205,13 @@ Future<void> renewVehicle(BuildContext context, Json vehicle, {String? document,
       backgroundColor: Colors.white,
       builder: (BuildContext sheet) {
         final Set<String> checked = <String>{};
-        // Auto-select expired or expiring documents by default
+        // Auto-select expired or expiring documents that are not already being renewed.
         for (final (String, String, int?) d in docs) {
-          if (d.$3 != null && d.$3! <= 30) {
+          if (d.$3 != null && d.$3! <= 30 && !renewalIsOpen(vehicle, d.$2)) {
             checked.add(d.$2);
           }
         }
-        if (checked.isEmpty && docs.isNotEmpty) {
-          checked.add(docs.first.$2);
-        }
+        final int processing = docs.where(((String, String, int?) d) => renewalIsOpen(vehicle, d.$2)).length;
 
         return StatefulBuilder(
           builder: (BuildContext context, StateSetter setModalState) {
@@ -223,7 +229,12 @@ Future<void> renewVehicle(BuildContext context, Json vehicle, {String? document,
                   children: <Widget>[
                     Text('Renew documents for ${text(vehicle['vehicle_number'])}', style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
                     const SizedBox(height: 4),
-                    const Text('Select the documents you wish to renew and continue to payment.', style: TextStyle(color: kMuted, fontSize: 13)),
+                    Text(
+                      processing > 0
+                          ? 'Documents marked Processing are already paid for and with our team. Select others to renew.'
+                          : 'Select the documents you wish to renew and continue to payment.',
+                      style: const TextStyle(color: kMuted, fontSize: 13),
+                    ),
                     const SizedBox(height: 12),
                     ConstrainedBox(
                       constraints: BoxConstraints(maxHeight: MediaQuery.of(context).size.height * 0.45),
@@ -231,32 +242,46 @@ Future<void> renewVehicle(BuildContext context, Json vehicle, {String? document,
                         shrinkWrap: true,
                         children: <Widget>[
                           for (final (String, String, int?) d in docs)
-                            CheckboxListTile(
-                              value: checked.contains(d.$2),
-                              activeColor: kBrand,
-                              contentPadding: EdgeInsets.zero,
-                              onChanged: (bool? val) {
-                                setModalState(() {
-                                  if (val == true) {
-                                    checked.add(d.$2);
-                                  } else {
-                                    checked.remove(d.$2);
-                                  }
-                                });
+                            Builder(
+                              builder: (BuildContext context) {
+                                final String? status = renewalStatusOf(vehicle, d.$2);
+                                final bool open = kOpenRenewalStatuses.contains(status);
+                                return CheckboxListTile(
+                                  value: open ? true : checked.contains(d.$2),
+                                  activeColor: open ? const Color(0xFF98A2B3) : kBrand,
+                                  contentPadding: EdgeInsets.zero,
+                                  enabled: !open,
+                                  onChanged: open
+                                      ? null
+                                      : (bool? val) {
+                                          setModalState(() {
+                                            if (val == true) {
+                                              checked.add(d.$2);
+                                            } else {
+                                              checked.remove(d.$2);
+                                            }
+                                          });
+                                        },
+                                  title: Row(
+                                    children: <Widget>[
+                                      Expanded(child: Text(d.$1, style: const TextStyle(fontWeight: FontWeight.w600))),
+                                      if (open)
+                                        const Text('Paid', style: TextStyle(fontWeight: FontWeight.w700, color: Color(0xFF067647), fontSize: 13))
+                                      else
+                                        Text(formatMoney(fees[d.$2] ?? 500), style: const TextStyle(fontWeight: FontWeight.w700, color: kBrand, fontSize: 13)),
+                                    ],
+                                  ),
+                                  subtitle: Wrap(
+                                    spacing: 8,
+                                    runSpacing: 4,
+                                    crossAxisAlignment: WrapCrossAlignment.center,
+                                    children: <Widget>[
+                                      Text(d.$3 == null ? 'Date not on file' : expiryPhrase(d.$3!), style: const TextStyle(fontSize: 12, color: kMuted)),
+                                      Pill(open ? renewalTone(status) : documentTone(d.$3)),
+                                    ],
+                                  ),
+                                );
                               },
-                              title: Row(
-                                children: <Widget>[
-                                  Expanded(child: Text(d.$1, style: const TextStyle(fontWeight: FontWeight.w600))),
-                                  Text(formatMoney(fees[d.$2] ?? 500), style: const TextStyle(fontWeight: FontWeight.w700, color: kBrand, fontSize: 13)),
-                                ],
-                              ),
-                              subtitle: Row(
-                                children: <Widget>[
-                                  Text(d.$3 == null ? 'Date not on file' : expiryPhrase(d.$3!), style: const TextStyle(fontSize: 12, color: kMuted)),
-                                  const SizedBox(width: 8),
-                                  Pill(documentTone(d.$3)),
-                                ],
-                              ),
                             ),
                         ],
                       ),
@@ -272,9 +297,7 @@ Future<void> renewVehicle(BuildContext context, Json vehicle, {String? document,
                     ),
                     const SizedBox(height: 14),
                     FilledButton.icon(
-                      onPressed: checked.isEmpty
-                          ? null
-                          : () => Navigator.of(sheet).pop(checked.toList()),
+                      onPressed: checked.isEmpty ? null : () => Navigator.of(sheet).pop(checked.toList()),
                       icon: const Icon(Icons.arrow_forward),
                       label: Text(checked.isEmpty ? 'Select at least one document' : 'Renew now (${checked.length}) · ${formatMoney(totalAmount)}'),
                     ),
@@ -288,9 +311,9 @@ Future<void> renewVehicle(BuildContext context, Json vehicle, {String? document,
     );
   }
 
-  if (selectedDocs == null || selectedDocs.isEmpty || !context.mounted) return;
+  if (selectedDocs == null || selectedDocs.isEmpty || !context.mounted) return false;
 
-  final bool? paid = await Navigator.of(context).push<bool>(
+  await Navigator.of(context).push<bool>(
     MaterialPageRoute<bool>(
       builder: (_) => CheckoutScreen(
         vehicle: vehicle,
@@ -299,171 +322,251 @@ Future<void> renewVehicle(BuildContext context, Json vehicle, {String? document,
       ),
     ),
   );
-  if (paid == true) {
-    onDone?.call();
-  }
+  // Reload whether or not the payment finished here: a payment confirmed a moment later
+  // (or a submitted UTR) must still show as Processing instead of offering to renew again.
+  onDone?.call();
+  return true;
 }
 
-/// Vehicle details with the document expiry timeline and "Renew now".
-class VehicleDetailScreen extends StatelessWidget {
+/// Shows where an already-paid renewal stands instead of offering to pay again.
+Future<void> showRenewalStatus(BuildContext context, Json vehicle, String document) {
+  final String? status = renewalStatusOf(vehicle, document);
+  return showModalBottomSheet<void>(
+    context: context,
+    showDragHandle: true,
+    backgroundColor: Colors.white,
+    builder: (BuildContext sheet) => SafeArea(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            Row(
+              children: <Widget>[
+                Expanded(child: Text('$document renewal', style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800))),
+                Pill(renewalTone(status)),
+              ],
+            ),
+            const SizedBox(height: 4),
+            Text(text(vehicle['vehicle_number']), style: const TextStyle(color: kMuted)),
+            const SizedBox(height: 12),
+            Text(renewalMessage(status)),
+            const SizedBox(height: 8),
+            const Text('You will get a notification when the status changes.', style: TextStyle(color: kMuted, fontSize: 13)),
+            const SizedBox(height: 16),
+            FilledButton(onPressed: () => Navigator.of(sheet).pop(), child: const Text('OK')),
+          ],
+        ),
+      ),
+    ),
+  );
+}
+
+/// Vehicle details with the document expiry timeline and "Renew now". Reloads itself after a renewal.
+class VehicleDetailScreen extends StatefulWidget {
   const VehicleDetailScreen({super.key, required this.vehicle, this.onChanged});
   final Json vehicle;
   final VoidCallback? onChanged;
 
   @override
+  State<VehicleDetailScreen> createState() => _VehicleDetailScreenState();
+}
+
+class _VehicleDetailScreenState extends State<VehicleDetailScreen> {
+  late Json _vehicle = widget.vehicle;
+
+  /// Fetches this vehicle again so renewal statuses and dates are current.
+  Future<void> _refresh() async {
+    widget.onChanged?.call();
+    try {
+      final List<Json> all = await loadMyVehicles();
+      final Json? fresh = all.where((Json x) => '${x['id']}' == '${_vehicle['id']}').firstOrNull;
+      if (fresh != null && mounted) setState(() => _vehicle = fresh);
+    } catch (_) {}
+  }
+
+  Future<void> _renew({String? document}) => renewVehicle(context, _vehicle, document: document, onDone: _refresh);
+
+  @override
   Widget build(BuildContext context) {
-    final Json v = vehicle;
+    final Json v = _vehicle;
     final bool approved = '${v['approval_status']}' == 'approved';
     final String fuel = humanize('${v['fuel_type'] ?? ''}'.toLowerCase());
-    final Json activeRenewals = asMap(v['active_renewals']);
-    final bool hasActiveRenewals = activeRenewals.isNotEmpty;
+    final List<String> processing = openRenewals(v);
+    final bool allProcessing = processing.isNotEmpty &&
+        kCustomerDocuments.where((List<String> d) => showDocument(v, d[1])).every((List<String> d) => processing.contains(d[2]));
 
     return Scaffold(
       appBar: redAppBar('Vehicle details'),
       bottomNavigationBar: SafeArea(
         child: Padding(
           padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
-          child: hasActiveRenewals
+          child: processing.isNotEmpty
               ? OutlinedButton.icon(
                   style: OutlinedButton.styleFrom(
-                    foregroundColor: const Color(0xFF0F766E),
-                    side: const BorderSide(color: Color(0xFF0F766E), width: 1.5),
+                    foregroundColor: const Color(0xFF175CD3),
+                    side: const BorderSide(color: Color(0xFF175CD3), width: 1.5),
                     padding: const EdgeInsets.symmetric(vertical: 14),
                   ),
-                  onPressed: () => renewVehicle(context, v, onDone: onChanged),
-                  icon: const SizedBox(
-                    width: 16,
-                    height: 16,
-                    child: CircularProgressIndicator(strokeWidth: 2, color: Color(0xFF0F766E)),
+                  onPressed: () => _renew(),
+                  icon: const Icon(Icons.hourglass_top),
+                  label: Text(
+                    allProcessing
+                        ? 'Renewal processing (${processing.length})'
+                        : 'Processing (${processing.length}) · Renew others',
                   ),
-                  label: Text('Renewal Processing (${activeRenewals.length}) · View/Add'),
                 )
               : FilledButton.icon(
-                  onPressed: () => renewVehicle(context, v, onDone: onChanged),
+                  onPressed: () => _renew(),
                   icon: const Icon(Icons.autorenew),
                   label: const Text('Renew now'),
                 ),
         ),
       ),
-      body: PageBody(
-        maxWidth: 760,
-        children: <Widget>[
-          if ('${v['registration_fee_status']}' == 'unpaid')
-            RegistrationFeeBanner(
-              vehicle: v,
-              onPaid: () {
-                onChanged?.call();
-                Navigator.of(context).maybePop();
-              },
-            ),
-          SoftCard(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: <Widget>[
-                Row(
+      body: RefreshIndicator(
+        onRefresh: _refresh,
+        child: PageBody(
+          maxWidth: 760,
+          children: <Widget>[
+            if ('${v['registration_fee_status']}' == 'unpaid')
+              RegistrationFeeBanner(
+                vehicle: v,
+                onPaid: () {
+                  widget.onChanged?.call();
+                  Navigator.of(context).maybePop();
+                },
+              ),
+            if (processing.isNotEmpty)
+              SoftCard(
+                child: Row(
                   children: <Widget>[
-                    const VehicleAvatar(size: 64),
-                    const SizedBox(width: 14),
+                    const Icon(Icons.hourglass_top, color: Color(0xFF175CD3)),
+                    const SizedBox(width: 12),
                     Expanded(
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: <Widget>[
-                          Text(text(v['vehicle_number']), style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w800, letterSpacing: 0.3)),
-                          if (vehicleSubtitle(v).isNotEmpty) Text(vehicleSubtitle(v), style: const TextStyle(color: kMuted)),
-                          Text(<String>[fuel, text(v['vehicle_class'])].where((String s) => s != '-').join(' · '), style: const TextStyle(color: kMuted)),
-                          const SizedBox(height: 6),
-                          Pill(vehicleTone(v)),
+                          const Text('Renewal in process', style: TextStyle(fontWeight: FontWeight.w800)),
+                          Text(
+                            '${processing.join(', ')} — paid and with our team. We will update you as it moves along.',
+                            style: const TextStyle(color: kMuted, fontSize: 13),
+                          ),
                         ],
                       ),
                     ),
                   ],
                 ),
-                const Divider(height: 24),
-                Wrap(
-                  children: <Widget>[
-                    Field('Owner name', text(v['owner_name']), width: 150),
-                    Field('Registering authority', text(v['registering_authority']), width: 150),
-                  ],
-                ),
-              ],
-            ),
-          ),
-          const SectionTitle('Document expiry timeline'),
-          SoftCard(
-            child: _Timeline(
-              vehicle: v,
-              onRenew: (String doc) => renewVehicle(context, v, document: doc, onDone: onChanged),
-            ),
-          ),
-          SectionTitle(
-            'Documents',
-            action: 'All documents',
-            onAction: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => DocumentsScreen(initialVehicleId: '${v['id']}'))),
-          ),
-          SoftCard(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: <Widget>[
-                const Text(
-                  'Official government-format digital RC and DL cards generated from your verified vehicle records.',
-                  style: TextStyle(color: kMuted, fontSize: 13),
-                ),
-                const SizedBox(height: 12),
-                if (approved) ...<Widget>[
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
+              ),
+            SoftCard(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  Row(
                     children: <Widget>[
-                      OutlinedButton.icon(
-                        style: OutlinedButton.styleFrom(
-                          foregroundColor: const Color(0xFF1E3A8A),
-                          side: const BorderSide(color: Color(0xFF1E3A8A)),
+                      const VehicleAvatar(size: 64),
+                      const SizedBox(width: 14),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: <Widget>[
+                            Text(text(v['vehicle_number']), style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w800, letterSpacing: 0.3)),
+                            if (vehicleSubtitle(v).isNotEmpty) Text(vehicleSubtitle(v), style: const TextStyle(color: kMuted)),
+                            Text(<String>[fuel, text(v['vehicle_class'])].where((String s) => s != '-').join(' · '), style: const TextStyle(color: kMuted)),
+                            const SizedBox(height: 6),
+                            Pill(vehicleTone(v)),
+                          ],
                         ),
-                        onPressed: () => openVehicleDocument(context, '${v['id']}', 'rc_html'),
-                        icon: const Icon(Icons.badge_outlined, size: 18),
-                        label: const Text('RC Document (Govt. Format)'),
                       ),
-                      if ('${v['driving_license'] ?? ''}'.trim().isNotEmpty)
-                        OutlinedButton.icon(
-                          style: OutlinedButton.styleFrom(
-                            foregroundColor: const Color(0xFF0F766E),
-                            side: const BorderSide(color: Color(0xFF0F766E)),
-                          ),
-                          onPressed: () => openVehicleDocument(context, '${v['id']}', 'dl_html'),
-                          icon: const Icon(Icons.assignment_ind_outlined, size: 18),
-                          label: const Text('DL Document (Govt. Format)'),
-                        ),
                     ],
                   ),
-                ] else
-                  Text('Documents are available after your vehicle is approved. Current status: ${humanize('${v['approval_status'] ?? ''}')}.'),
-                const SizedBox(height: 8),
-                Align(
-                  alignment: Alignment.centerLeft,
-                  child: TextButton.icon(
-                    onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => DocumentsScreen(initialVehicleId: '${v['id']}'))),
-                    icon: const Icon(Icons.receipt_long_outlined),
-                    label: const Text('View documents and receipts'),
+                  const Divider(height: 24),
+                  Wrap(
+                    children: <Widget>[
+                      Field('Owner name', text(v['owner_name']), width: 150),
+                      Field('Registering authority', text(v['registering_authority']), width: 150),
+                    ],
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
-          ),
-          SoftCard(
-            padding: EdgeInsets.zero,
-            child: ExpansionTile(
-              shape: const Border(),
-              title: const Text('All vehicle details', style: TextStyle(fontWeight: FontWeight.w700)),
-              childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-              children: <Widget>[
-                Align(
-                  alignment: Alignment.centerLeft,
-                  child: VehicleFacts(vehicle: v),
-                ),
-              ],
+            const SectionTitle('Document expiry timeline'),
+            SoftCard(
+              child: _Timeline(
+                vehicle: v,
+                onRenew: (String doc) => _renew(document: doc),
+              ),
             ),
-          ),
-        ],
+            SectionTitle(
+              'Documents',
+              action: 'All documents',
+              onAction: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => DocumentsScreen(initialVehicleId: '${v['id']}'))),
+            ),
+            SoftCard(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: <Widget>[
+                  const Text(
+                    'Official government-format digital RC and DL cards generated from your verified vehicle records.',
+                    style: TextStyle(color: kMuted, fontSize: 13),
+                  ),
+                  const SizedBox(height: 12),
+                  if (approved) ...<Widget>[
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: <Widget>[
+                        OutlinedButton.icon(
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: const Color(0xFF1E3A8A),
+                            side: const BorderSide(color: Color(0xFF1E3A8A)),
+                          ),
+                          onPressed: () => openVehicleDocument(context, '${v['id']}', 'rc_html'),
+                          icon: const Icon(Icons.badge_outlined, size: 18),
+                          label: const Text('RC Document (Govt. Format)'),
+                        ),
+                        if ('${v['driving_license'] ?? ''}'.trim().isNotEmpty)
+                          OutlinedButton.icon(
+                            style: OutlinedButton.styleFrom(
+                              foregroundColor: const Color(0xFF0F766E),
+                              side: const BorderSide(color: Color(0xFF0F766E)),
+                            ),
+                            onPressed: () => openVehicleDocument(context, '${v['id']}', 'dl_html'),
+                            icon: const Icon(Icons.assignment_ind_outlined, size: 18),
+                            label: const Text('DL Document (Govt. Format)'),
+                          ),
+                      ],
+                    ),
+                  ] else
+                    Text('Documents are available after your vehicle is approved. Current status: ${humanize('${v['approval_status'] ?? ''}')}.'),
+                  const SizedBox(height: 8),
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: TextButton.icon(
+                      onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => DocumentsScreen(initialVehicleId: '${v['id']}'))),
+                      icon: const Icon(Icons.receipt_long_outlined),
+                      label: const Text('View documents and receipts'),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            SoftCard(
+              padding: EdgeInsets.zero,
+              child: ExpansionTile(
+                shape: const Border(),
+                title: const Text('All vehicle details', style: TextStyle(fontWeight: FontWeight.w700)),
+                childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                children: <Widget>[
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: VehicleFacts(vehicle: v),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -488,10 +591,10 @@ class _Timeline extends StatelessWidget {
               final dynamic raw = vehicle[d[1]];
               final int? days = daysUntil(raw);
               final bool lifetimeTax = d[1] == 'tax_valid_until' && days == null && taxText.isNotEmpty;
-              final Json activeRenewals = asMap(vehicle['active_renewals']);
-              final String? activeStatus = activeRenewals[d[2]] as String?;
-              final Tone tone = activeStatus != null
-                  ? Tone.good('Processing: ${humanize(activeStatus)}')
+              final String? activeStatus = renewalStatusOf(vehicle, d[2]);
+              // A paid/processing renewal (or one just completed) shows its status; a declined one falls back to the date.
+              final Tone tone = activeStatus != null && activeStatus != 'declined'
+                  ? renewalTone(activeStatus)
                   : (lifetimeTax ? Tone.good('On record') : documentTone(days));
               final bool last = i == docs.length - 1;
               return InkWell(

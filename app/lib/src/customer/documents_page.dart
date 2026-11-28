@@ -164,7 +164,7 @@ class RegistrationFeeBanner extends StatelessWidget {
           const SizedBox(width: 10),
           const Expanded(
             child: Text(
-              'Registration fee not paid. Pay it so our team can approve this vehicle.',
+              'Registration fee not paid. Pay it to get this vehicle approved.',
               style: TextStyle(color: Color(0xFF7A2E0E), fontWeight: FontWeight.w600),
             ),
           ),

@@ -470,6 +470,34 @@ export function computeVerificationDiff(
 }
 
 /**
+ * Approves a pending vehicle automatically once both are true: it matched Vahan (PeriOne verified) and its
+ * registration fee is paid or not required. Runs after a verification and after a payment, whichever comes last.
+ * Admins can switch this off in Settings > Automation ("auto-approve matching Vahan"); it is on unless set to false.
+ * Returns true when the vehicle was approved by this call.
+ */
+export async function autoApproveIfReady(vehicleId: string | number): Promise<boolean> {
+  const setting = (await pool.query("SELECT value FROM settings WHERE key = 'auto_approve_matching_vahan'")).rows[0]?.value;
+  if (setting === false || setting === 'false') return false;
+  const { rows } = await pool.query(
+    `UPDATE vehicles SET approval_status = 'approved', updated_at = NOW()
+     WHERE id = $1 AND deleted_at IS NULL AND approval_status = 'pending' AND perione_status = 'verified'
+       AND registration_fee_status IN ('paid', 'not_required')
+     RETURNING id, vehicle_number, customer_id`,
+    [vehicleId]);
+  const v = rows[0];
+  if (!v) return false;
+  await pool.query(
+    "INSERT INTO activity_logs (account_id, action, description) VALUES (NULL, 'vehicle_auto_approved', $1)",
+    [`Auto-approved ${v.vehicle_number}: matched Vahan and registration fee settled`]).catch(() => undefined);
+  if (v.customer_id) {
+    await notifyCustomer(v.customer_id, 'Vehicle approved',
+      `${v.vehicle_number} matched Vahan and is approved. Your JMR downloads are ready.`,
+      { type: 'vehicle', vehicle_id: String(v.id) });
+  }
+  return true;
+}
+
+/**
  * Verifies a submitted vehicle against PeriOne Vahan.
  * Updates perione_status, perione_verified_at, perione_diff and auto-approves if configured.
  */
@@ -517,33 +545,18 @@ export async function verifyVehicleWithVahan(
   const matchesCount = diff.filter(d => d.status === 'match').length;
   const finalStatus: VerificationResult['status'] = mismatchesCount === 0 && matchesCount > 0 ? 'verified' : 'mismatched';
 
-  // Check auto-approve setting
-  const autoApproveRes = await pool.query("SELECT value FROM settings WHERE key = 'auto_approve_matching_vahan'");
-  const autoApprove = autoApproveRes.rows[0]?.value === true || autoApproveRes.rows[0]?.value === 'true';
-
-  let newApprovalStatus = vehicle.approval_status;
-  if (finalStatus === 'verified' && autoApprove && vehicle.approval_status === 'pending' && vehicle.registration_fee_status !== 'unpaid') {
-    newApprovalStatus = 'approved';
-  }
-
   await pool.query(
     `UPDATE vehicles
      SET perione_status = $1,
          perione_verified_at = NOW(),
          vahan_checked_at = NOW(),
          perione_diff = $2::jsonb,
-         vahan_data = $3::jsonb,
-         approval_status = $4
-     WHERE id = $5`,
-    [finalStatus, JSON.stringify(diff), JSON.stringify(rawResponse), newApprovalStatus, vehicleId]
+         vahan_data = $3::jsonb
+     WHERE id = $4`,
+    [finalStatus, JSON.stringify(diff), JSON.stringify(rawResponse), vehicleId]
   );
-
-  // Auto-approved: tell the customer, as a manual approval would.
-  if (newApprovalStatus === 'approved' && vehicle.approval_status !== 'approved' && vehicle.customer_id) {
-    await notifyCustomer(vehicle.customer_id, 'Vehicle approved',
-      `${vehicle.vehicle_number} matched Vahan and is approved. Your JMR downloads are ready.`,
-      { type: 'vehicle', vehicle_id: String(vehicle.id) });
-  }
+  // Matched Vahan: approve now if the registration fee is already paid (or not required).
+  if (finalStatus === 'verified') await autoApproveIfReady(vehicleId);
 
   return {
     status: finalStatus,

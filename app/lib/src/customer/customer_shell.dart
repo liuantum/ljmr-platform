@@ -338,11 +338,17 @@ class HomePage extends StatelessWidget {
                           ],
                         ),
                       ),
-                      OutlinedButton(
-                        style: OutlinedButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8)),
-                        onPressed: () => renewVehicle(context, d.$1, document: d.$3, onDone: onChanged),
-                        child: const Text('Renew'),
-                      ),
+                      if (renewalIsOpen(d.$1, d.$3))
+                        InkWell(
+                          onTap: () => showRenewalStatus(context, d.$1, d.$3),
+                          child: Pill(renewalTone(renewalStatusOf(d.$1, d.$3))),
+                        )
+                      else
+                        OutlinedButton(
+                          style: OutlinedButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8)),
+                          onPressed: () => renewVehicle(context, d.$1, document: d.$3, onDone: onChanged),
+                          child: const Text('Renew'),
+                        ),
                     ],
                   ),
                 ),

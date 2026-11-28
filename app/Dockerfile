@@ -13,10 +13,13 @@ COPY pubspec.yaml pubspec.lock ./
 COPY lib ./lib
 COPY assets ./assets
 COPY analysis_options.yaml ./
+# The app's own unit tests, so `flutter analyze` in this image checks the same files as a normal checkout.
+COPY test ./test
 # The project's own web folder: JMR icons, favicon, page title and theme colour.
 COPY web ./web
 # `flutter create` only adds files that are missing, so the web folder above is kept as it is.
-RUN flutter create --platforms=web --project-name ljmr . >/dev/null && flutter pub get --enforce-lockfile
+# It would also add Flutter's sample test/widget_test.dart (for a MyApp class this app does not have); remove it.
+RUN flutter create --platforms=web --project-name ljmr . >/dev/null && rm -f test/widget_test.dart && flutter pub get --enforce-lockfile
 # API calls go to the same domain (/api), which nginx forwards to the backend.
 RUN flutter build web --release
 

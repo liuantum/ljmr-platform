@@ -11,6 +11,7 @@ import '../core/widgets.dart';
 import '../customer/customer_shell.dart' show VehicleFacts;
 import '../core/vehicle_files.dart';
 import 'fines_page.dart';
+import 'vehicle_alert.dart';
 import 'vehicle_form.dart';
 
 /// Vehicle register for admin (all vehicles) and staff (vehicles assigned to them).
@@ -272,6 +273,7 @@ class _ManagementVehiclesPageState extends State<ManagementVehiclesPage> {
                       'Last alert',
                       'Vahan',
                       'Approval',
+                      if (_filter != 'deleted') 'Alert',
                     ],
                     rows: _items
                         .map(
@@ -297,6 +299,15 @@ class _ManagementVehiclesPageState extends State<ManagementVehiclesPage> {
                                 if (v['registration_fee_status'] == 'unpaid') Pill(Tone.warn('Fee unpaid')),
                               ],
                             ),
+                            if (_filter != 'deleted')
+                              IconButton.filledTonal(
+                                tooltip: 'Send alert now',
+                                style: IconButton.styleFrom(backgroundColor: const Color(0xFFDCFCE7), foregroundColor: const Color(0xFF15803D)),
+                                onPressed: () async {
+                                  if (await showVehicleAlertDialog(context, vehicleId: '${v['id']}')) _load();
+                                },
+                                icon: const Icon(Icons.campaign_outlined, size: 20),
+                              ),
                           ],
                         )
                         .toList(),
@@ -598,6 +609,18 @@ class _ManagementVehicleDetailState extends State<ManagementVehicleDetail> {
         appBar: AppBar(
           title: Text(text(_v['vehicle_number'])),
           actions: <Widget>[
+            if (!deleted)
+              TextButton.icon(
+                style: TextButton.styleFrom(foregroundColor: const Color(0xFF15803D)),
+                onPressed: () async {
+                  if (await showVehicleAlertDialog(context, vehicleId: '${_v['id']}')) {
+                    _changed = true;
+                    await _reload();
+                  }
+                },
+                icon: const Icon(Icons.campaign_outlined),
+                label: const Text('Send alert'),
+              ),
             if (!deleted) TextButton.icon(onPressed: _edit, icon: const Icon(Icons.edit_outlined), label: const Text('Edit')),
             if (admin && !deleted)
               TextButton.icon(

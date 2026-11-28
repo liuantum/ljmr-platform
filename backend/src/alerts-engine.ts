@@ -160,15 +160,24 @@ export async function collectPendingAlerts(): Promise<{
   const fleetPhones = new Set<string>(fleetRes.rows.map((r: any) => String(r.owner_phone).trim()));
 
   // Query vehicles with expiring documents
-  const docUnion = MONITORED_DOCUMENTS.map(([name, col]) => `('${name}', v.${col})`).join(',');
+  // Each document with its renewal-request name, so documents the customer already paid to renew are skipped.
+  const renewalKey: Record<string, string> = {
+    insurance_valid_until: 'Insurance', fitness_valid_until: 'Fitness certificate', tax_valid_until: 'Road tax',
+    permit_valid_until: 'Permit', national_permit_valid_until: 'National permit', pucc_valid_until: 'PUC certificate',
+    lmv_mcmg_valid_until: 'LMV / MC / MG', transport_valid_until: 'Transport certificate',
+  };
+  const docUnion = MONITORED_DOCUMENTS.map(([name, col]) => `('${name}', v.${col}, '${renewalKey[col] || name}')`).join(',');
   const query = `
     SELECT v.id, v.vehicle_number, v.owner_name, v.owner_phone, v.alternate_phone,
            v.assigned_staff_id, a.email, a.whatsapp_opt_in,
            d.name AS document, d.expires_on, (d.expires_on - CURRENT_DATE)::int AS days_left
     FROM vehicles v
     LEFT JOIN accounts a ON a.id = v.customer_id
-    CROSS JOIN LATERAL(SELECT x.name, x.expires_on FROM (VALUES ${docUnion}) x(name, expires_on)
-      WHERE x.expires_on IS NOT NULL AND (x.expires_on - CURRENT_DATE) = ANY($1::int[])) d
+    CROSS JOIN LATERAL(SELECT x.name, x.expires_on FROM (VALUES ${docUnion}) x(name, expires_on, renewal_key)
+      WHERE x.expires_on IS NOT NULL AND (x.expires_on - CURRENT_DATE) = ANY($1::int[])
+        AND NOT EXISTS (SELECT 1 FROM renewal_requests rr
+          WHERE rr.vehicle_id = v.id AND rr.document_key = x.renewal_key
+            AND (rr.status IN ('assigned', 'in_progress') OR (rr.status = 'new' AND rr.transaction_id IS NOT NULL)))) d
     WHERE v.approval_status = 'approved' AND v.deleted_at IS NULL
     ORDER BY d.expires_on ASC, v.vehicle_number ASC
   `;

@@ -208,8 +208,14 @@ class LocalReminders {
 }
 
 /// Reminder days (0 = the expiry day itself) and time of day, India time.
+/// After a document has expired, [expiredNotices] more reminders follow: the day after expiry, then once a week.
 class ReminderSchedule {
-  const ReminderSchedule({this.daysBefore = LocalReminders.defaultDaysBefore, this.hour = LocalReminders.defaultHour, this.minute = 0});
+  const ReminderSchedule({
+    this.daysBefore = LocalReminders.defaultDaysBefore,
+    this.hour = LocalReminders.defaultHour,
+    this.minute = 0,
+    this.expiredNotices = 4,
+  });
 
   factory ReminderSchedule.fromJson(Json data) {
     final List<int> days = (data['days'] is List ? data['days'] as List<dynamic> : <dynamic>[])
@@ -230,7 +236,11 @@ class ReminderSchedule {
   final List<int> daysBefore;
   final int hour;
   final int minute;
+  final int expiredNotices;
 }
+
+/// Renewal statuses meaning the customer has already paid and JMR is renewing the document: no reminders for it.
+const Set<String> _renewalUnderway = <String>{'payment_pending', 'new', 'assigned', 'in_progress'};
 
 /// One notification: everything that falls due on [day].
 class Reminder {
@@ -246,31 +256,53 @@ List<Reminder> planReminders(List<Json> vehicles, DateTime now, {ReminderSchedul
   // A reminder for today is only useful if its time has not passed yet.
   final bool todayStillAhead = now.hour * 60 + now.minute < schedule.hour * 60 + schedule.minute;
   final Map<DateTime, List<(String, String, int)>> byDay = <DateTime, List<(String, String, int)>>{};
+  bool usable(DateTime day) => !(day.isBefore(today) || (day == today && !todayStillAhead));
   for (final Json v in vehicles) {
     if ('${v['approval_status'] ?? 'approved'}' != 'approved') continue;
     final String number = '${v['vehicle_number'] ?? ''}'.toUpperCase();
+    final dynamic renewals = v['active_renewals'];
     for (final List<String> field in kValidityFields) {
+      // Already paid for and being renewed by JMR: do not keep asking the customer to renew it.
+      if (renewals is Map && _renewalUnderway.contains('${renewals[field[2]]}')) continue;
       final DateTime? expiry = parseDate(v[field[1]]);
       if (expiry == null) continue;
       final DateTime expires = DateTime(expiry.year, expiry.month, expiry.day);
       for (final int before in schedule.daysBefore) {
         final DateTime day = DateTime(expires.year, expires.month, expires.day - before);
-        if (day.isBefore(today) || (day == today && !todayStillAhead)) continue;
+        if (!usable(day)) continue;
         byDay.putIfAbsent(day, () => <(String, String, int)>[]).add((field[0], number, before));
+      }
+      // Expired: the day after expiry, then once a week, until it is renewed. The next few are scheduled;
+      // each sync (app open, or the twice-daily background refresh) schedules the following ones.
+      int added = 0;
+      for (int after = 1; added < schedule.expiredNotices && after <= 3660; after += 7) {
+        final DateTime day = DateTime(expires.year, expires.month, expires.day + after);
+        if (!usable(day)) continue;
+        byDay.putIfAbsent(day, () => <(String, String, int)>[]).add((field[0], number, -after));
+        added++;
       }
     }
   }
   final List<DateTime> days = byDay.keys.toList()..sort();
   return days.map((DateTime day) {
     final List<(String, String, int)> items = byDay[day]!..sort(((String, String, int) a, (String, String, int) b) => a.$3.compareTo(b.$3));
-    String when(int d) => d == 0 ? 'today' : (d == 1 ? 'tomorrow' : 'in $d days');
+    // d >= 0: days before expiry; d < 0: days since it expired.
+    String when(int d) => d < 0 ? 'has expired' : (d == 0 ? 'expires today' : (d == 1 ? 'expires tomorrow' : 'expires in $d days'));
     if (items.length == 1) {
       final (String name, String number, int d) = items.first;
-      return Reminder(day, '$name expires ${when(d)}', '${number.isEmpty ? 'Your vehicle' : number}: renew it with JMR before it lapses.');
+      final String vehicle = number.isEmpty ? 'Your vehicle' : number;
+      return d < 0
+          ? Reminder(day, '$name has expired', '$vehicle: driving with an expired $name can mean fines. Renew it with JMR now.')
+          : Reminder(day, '$name ${when(d)}', '$vehicle: renew it with JMR before it lapses.');
     }
     final List<String> lines = items.take(3).map(((String, String, int) i) => '${i.$2.isEmpty ? '' : '${i.$2} '}${i.$1} ${when(i.$3)}').toList();
     final int more = items.length - lines.length;
-    return Reminder(day, '${items.length} documents expire soon', '${lines.join(', ')}${more > 0 ? ' and $more more' : ''}. Renew with JMR.');
+    final bool anyExpired = items.any(((String, String, int) i) => i.$3 < 0);
+    return Reminder(
+      day,
+      anyExpired ? '${items.length} documents need renewal' : '${items.length} documents expire soon',
+      '${lines.join(', ')}${more > 0 ? ' and $more more' : ''}. Renew with JMR.',
+    );
   }).toList();
 }
 
