@@ -34,7 +34,7 @@ export function bhashsmsParam(value: unknown): string {
 /** BhashSMS answers HTTP 200 even when it refuses a message; the reply text says why. */
 export function bhashsmsRejected(reply: string): boolean {
   const text = String(reply || '').trim();
-  return !text || /invalid|error|fail|insufficient|wrong|denied|blocked|expired|not\s+(approved|allowed|exist|valid|registered|active)/i.test(text);
+  return !text || /invalid|error|fail|insufficient|no\s+sufficient|credit|wrong|denied|blocked|expired|deactivated|not\s+(approved|allowed|exist|valid|registered|active)|<br>/i.test(text);
 }
 
 /** Request URL with the account, recipient and WhatsApp priority filled in. */

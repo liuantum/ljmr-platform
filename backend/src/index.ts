@@ -3378,11 +3378,14 @@ app.post('/api/settings/bhashsms/test', requireAccount, requireRole('admin'), as
   const kind = req.body?.kind === 'otp' ? 'otp' : 'test';
   const { config } = await whatsappChannel();
   const template = kind === 'otp' ? String(config.template_otp || '').trim() : String(config.template_test || '').trim() || BHASHSMS_DEFAULTS.template_test;
-  if (!template) return res.status(400).json({ error: 'Save the OTP template name first.' });
+  if (!template) return res.status(400).json({ error: 'Save the template name first.' });
   const params = kind === 'otp' ? ['123456'] : ['TS09AB1234', 'WhatsApp alerts are working'];
   const message = kind === 'otp' ? 'Sample verification code 123456' : 'Test notification from JMR Transport Services.';
   const result = await deliverAndLog('whatsapp', phone, message, { template, params, sentBy: req.account!.id, auth: kind === 'otp' });
   if (!result.sent) return res.status(424).json({ error: result.error });
+  if (bhashsmsRejected(result.providerReference)) {
+    return res.status(424).json({ error: `BhashSMS rejected the WhatsApp message: ${result.providerReference}` });
+  }
   res.json({ ok: true, template, reply: result.providerReference });
 }));
 

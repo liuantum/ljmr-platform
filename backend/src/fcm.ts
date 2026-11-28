@@ -3,13 +3,14 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { pool } from './db.js';
+import { decryptIntegrationSecret } from './integration-secrets.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 let initialized = false;
 
-export function initFirebaseAdmin(): boolean {
+export async function initFirebaseAdmin(): Promise<boolean> {
   if (initialized) return true;
   try {
     let serviceAccount: any = null;
@@ -28,12 +29,20 @@ export function initFirebaseAdmin(): boolean {
       ];
       for (const p of candidates) {
         if (fs.existsSync(p)) {
-          serviceAccount = JSON.parse(fs.readFileSync(p, 'utf-8'));
-          break;
+          try { serviceAccount = JSON.parse(fs.readFileSync(p, 'utf-8')); break; } catch {}
         }
       }
+      if (!serviceAccount) {
+        // Fallback: check encrypted integration secrets stored in settings table
+        try {
+          const res = await pool.query("SELECT value FROM settings WHERE key='firebase_service_account_encrypted'");
+          if (res.rows[0]?.value) {
+            const raw = decryptIntegrationSecret(String(res.rows[0].value));
+            serviceAccount = JSON.parse(raw);
+          }
+        } catch {}
+      }
     }
-
     if (serviceAccount && serviceAccount.project_id && serviceAccount.private_key) {
       admin.initializeApp({
         credential: admin.credential.cert(serviceAccount),
@@ -54,7 +63,7 @@ export async function sendPushNotification(
   body: string,
   data: Record<string, string> = {}
 ): Promise<number> {
-  if (!initFirebaseAdmin()) {
+  if (!await initFirebaseAdmin()) {
     return 0;
   }
 
@@ -78,7 +87,7 @@ export async function sendPushNotification(
         priority: 'high',
         notification: {
           sound: 'default',
-          channelId: 'expiry_reminders',
+          channelId: 'ljmr_push_notifications',
           clickAction: 'FLUTTER_NOTIFICATION_CLICK',
         },
       },

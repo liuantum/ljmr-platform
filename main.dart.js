@@ -95681,8 +95681,7 @@ a3R(a){return A.nJ(new A.aDu(a))},
 A(a){var s,r,q,p=this,o=null,n="\u2022",m=t.p,l=A.a([A.av(A.a([B.akr,A.Zk(o,o,o,o,!1,B.r,o,o,o,o,o,o,new A.aDC(p),o,o,o,o,o,o,o,o,p.gli())],m),B.o,B.f,B.N,0,o)],m),k=p.glh(),j=A.b8(o,B.H,!1,o,!0,B.q,o,A.ba(),k.h(0,"username"),o,o,o,o,o,2,A.be(o,B.R,o,o,o,o,o,o,!0,o,o,o,o,o,o,o,o,o,o,o,o,o,o,o,o,o,"Exactly as given, spaces included.",o,o,o,o,o,o,o,o,o,o,!0,o,o,"BhashSMS user name",o,!0,!0,!1,o,o,o,o,o,o,o,o,o,o,o,o,o,o,o),B.r,!0,o,o,!0,o,!1,o,B.I,o,o,o,o,o,o,o,o,1,o,o,!1,n,o,o,o,o,o,!1,o,o,!1,o,!0,o,B.L,o,o,o,o,o,o,o,o,o,o,o,o,!0,B.x,o,B.O,o,o,o,o),i=p.w
 j=A.a([B.akT,B.ak,p.a3R(A.a([j,A.b8(o,B.H,!1,o,!0,B.q,o,A.ba(),p.e,o,o,o,o,o,2,A.be(o,B.R,o,o,o,o,o,o,!0,o,o,o,o,o,o,o,o,o,o,o,o,o,o,o,o,o,(i===$?p.w=J.c(p.a.c.h(0,"password_saved"),!0):i)?"Saved securely. Leave blank to keep it.":"Not saved yet.",o,o,o,o,o,o,o,o,o,o,!0,o,o,"Password",o,!0,!0,!1,o,o,o,o,o,o,o,o,o,o,o,o,o,o,o),B.r,!0,o,o,!0,o,!1,o,B.I,o,o,o,o,o,o,o,o,1,o,o,!0,n,o,o,o,o,o,!1,o,o,!1,o,!0,o,B.L,o,o,o,o,o,o,o,o,o,o,o,o,!0,B.x,o,B.O,o,o,o,o)],m)),p.a3R(A.a([A.b8(o,B.H,!1,o,!0,B.q,o,A.ba(),k.h(0,"sender_id"),o,o,o,o,o,2,A.be(o,B.R,o,o,o,o,o,o,!0,o,o,o,o,o,o,o,o,o,o,o,o,o,o,o,o,o,"For reminders, e.g. BUZWAP",o,o,o,o,o,o,o,o,o,o,!0,o,o,"Sender ID",o,!0,!0,!1,o,o,o,o,o,o,o,o,o,o,o,o,o,o,o),B.r,!0,o,o,!0,o,!1,o,B.I,o,o,o,o,o,o,o,o,1,o,o,!1,n,o,o,o,o,o,!1,o,o,!1,o,!0,o,B.L,o,o,o,o,o,o,o,o,o,o,o,o,!0,B.x,o,B.O,o,o,o,o),A.b8(o,B.H,!1,o,!0,B.q,o,A.ba(),k.h(0,"otp_sender_id"),o,o,o,o,o,2,A.be(o,B.R,o,o,o,o,o,o,!0,o,o,o,o,o,o,o,o,o,o,o,o,o,o,o,o,o,"Leave blank to use the sender ID above.",o,o,o,o,o,o,o,o,o,o,!0,o,o,"OTP sender ID",o,!0,!0,!1,o,o,o,o,o,o,o,o,o,o,o,o,o,o,o),B.r,!0,o,o,!0,o,!1,o,B.I,o,o,o,o,o,o,o,o,1,o,o,!1,n,o,o,o,o,o,!1,o,o,!1,o,!0,o,B.L,o,o,o,o,o,o,o,o,o,o,o,o,!0,B.x,o,B.O,o,o,o,o)],m)),B.bh,B.am2,B.bh,B.ajQ,B.y],m)
 for(s=0;s<5;++s){r=B.ya[s]
-B.b.L(j,A.a([A.b8(o,B.H,!1,o,!0,B.q,o,A.ba(),k.h(0,r.a),o,o,o,o,o,2,new A.eP(o,o,o,r.b,o,o,o,o,r.c,o,o,o,o,o,o,o,o,!0,!0,!1,o,o,o,o,o,o,!0,o,o,o,o,o,o,o,o,o,o,o,o,o,o,o,o,o,o,o,o,o,o,o,o,o,o,B.R,!0,o,o,o,o,o),B.r,!0,o,o,!0,o,!1,o,B.I,o,o,o,o,o,o,o,o,1,o,o,!1,n,o,o,o,o,o,!1,o,o,!1,o,!0,o,B.L,o,o,o,o,o,o,o,o,o,o,o,o,!0,B.x,o,B.O,o,o,o,o),B.y],m))}j.push(A.b8(o,B.H,!1,o,!0,B.q,o,A.ba(),k.h(0,"template_otp"),o,o,o,o,o,2,A.be(o,B.R,o,o,o,o,o,o,!0,o,o,o,o,o,o,o,o,o,o,o,o,o,o,o,o,o,"An approved AUTHENTICATION template; {{1}} is the code. Leave blank to send codes by SMS.",o,o,o,o,o,o,o,o,o,o,!0,o,o,"Sign-in code (OTP)",o,!0,!0,!1,o,o,o,o,o,o,o,o,o,o,o,o,o,o,o),B.r,!0,o,o,!0,o,!1,o,B.I,o,o,o,o,o,o,o,o,1,o,o,!1,n,o,o,o,o,o,!1,o,o,!1,o,!0,o,B.L,o,o,o,o,o,o,o,o,o,o,o,o,!0,B.x,o,B.O,o,o,o,o))
-j.push(B.y)
+B.b.L(j,A.a([A.b8(o,B.H,!1,o,!0,B.q,o,A.ba(),k.h(0,r.a),o,o,o,o,o,2,new A.eP(o,o,o,r.b,o,o,o,o,r.c,o,o,o,o,o,o,o,o,!0,!0,!1,o,o,o,o,o,o,!0,o,o,o,o,o,o,o,o,o,o,o,o,o,o,o,o,o,o,o,o,o,o,o,o,o,o,B.R,!0,o,o,o,o,o),B.r,!0,o,o,!0,o,!1,o,B.I,o,o,o,o,o,o,o,o,1,o,o,!1,n,o,o,o,o,o,!1,o,o,!1,o,!0,o,B.L,o,o,o,o,o,o,o,o,o,o,o,o,!0,B.x,o,B.O,o,o,o,o),B.y],m))}
 j.push(new A.cd(B.c_,o,o,A.d2(!1,B.m,o,B.lB,o,o,B.al8,o,o,o,p.x?o:p.gnv(),o,o),o))
 j.push(B.QS)
 j.push(B.alS)
@@ -95692,8 +95691,7 @@ j.push(B.ak)
 j.push(A.b8(o,B.H,!1,o,!0,B.q,o,A.ba(),p.f,o,o,o,o,o,2,A.be(o,B.R,o,o,o,o,o,o,!0,o,o,o,o,o,o,o,o,o,o,o,o,o,o,o,o,o,o,o,o,o,o,o,o,o,o,o,o,!0,o,o,"Mobile number (10 digits)",o,!0,!0,!1,o,o,o,o,o,o,o,o,o,o,o,o,o,o,o),B.r,!0,o,o,!0,o,!1,o,B.I,o,o,o,o,B.bK,o,o,o,1,o,o,!1,n,o,o,o,o,o,!1,o,o,!1,o,!0,o,B.L,o,o,o,o,o,o,o,o,o,o,o,o,!0,B.x,o,B.O,o,o,o,o))
 j.push(B.y)
 k=p.x
-q=A.e9(!1,o,o,B.ly,o,o,B.alH,o,o,o,k?o:new A.aDD(p),o,o)
-j.push(A.bJ(B.tl,A.a([q,A.d2(!1,B.m,o,B.x6,o,o,B.ajV,o,o,o,k?o:new A.aDE(p),o,o)],m),B.ac,8,8))
+j.push(new A.cd(B.c_,o,o,A.d2(!1,B.m,o,B.x6,o,o,B.ajV,o,o,o,k?o:new A.aDE(p),o,o),o))
 k=p.y
 if(k!=null)B.b.L(j,A.a([B.y,new A.cS(k,p.z,o)],m))
 return A.c8(l,A.a2(j,B.A,B.f,B.i,0,B.l),"Expiry reminders and sign-in codes on WhatsApp. Only approved templates can be sent.","WhatsApp (BhashSMS)")}}
@@ -133531,7 +133529,7 @@ B.ajR=new A.T("Sign out",null,null,null,null,null,null,null,null,null,null)
 B.ajS=new A.T("Proof",null,B.i2,null,null,null,null,null,null,null,null)
 B.ajT=new A.T("Send this message",null,null,null,null,null,null,null,null,null,null)
 B.ajU=new A.T("WhatsApp renewal reminders",null,null,null,null,null,null,null,null,null,null)
-B.ajV=new A.T("Send test message",null,null,null,null,null,null,null,null,null,null)
+B.ajV=new A.T("Send test WhatsApp",null,null,null,null,null,null,null,null,null,null)
 B.ajW=new A.T("Save gateway",null,null,null,null,null,null,null,null,null,null)
 B.ajX=new A.T("Open only",null,null,null,null,null,null,null,null,null,null)
 B.ajZ=new A.T("New to Lalitha JMR?",null,B.ay,null,null,null,null,null,null,null,null)
@@ -133653,7 +133651,7 @@ B.alP=new A.T("Later",null,null,null,null,null,null,null,null,null,null)
 B.Jq=new A.T("Back",null,null,null,null,null,null,null,null,null,null)
 B.alQ=new A.T("No vehicles matched.",null,null,null,null,null,null,null,null,null,null)
 B.alR=new A.T("Approve Payment",null,null,null,null,null,null,null,null,null,null)
-B.alS=new A.T("Send a test",null,B.ap,null,null,null,null,null,null,null,null)
+B.alS=new A.T("Send a test WhatsApp",null,B.ap,null,null,null,null,null,null,null,null)
 B.alT=new A.T("RC Document (Govt. Format)",null,null,null,null,null,null,null,null,null,null)
 B.alX=new A.T("Details displayed to customers when paying manually via UPI or bank transfer.",null,B.aZ,null,null,null,null,null,null,null,null)
 B.alY=new A.T("Assign",null,null,null,null,null,null,null,null,null,null)
