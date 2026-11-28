@@ -1,6 +1,10 @@
 {
   "rewrites": [
     {
+      "source": "/api/run-migrations",
+      "destination": "/api/run-migrations.js"
+    },
+    {
       "source": "/api/(.*)",
       "destination": "/api/[...all].js"
     },

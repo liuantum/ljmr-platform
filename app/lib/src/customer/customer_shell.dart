@@ -13,6 +13,7 @@ import '../public/public_shell.dart' show ContactPage;
 import 'challans_page.dart';
 import 'checkout.dart';
 import 'documents_page.dart';
+import 'licence_page.dart';
 import 'notifications_page.dart';
 import 'profile_page.dart';
 import 'reminder_banner.dart';
@@ -721,6 +722,12 @@ class ProfileHub extends StatelessWidget {
               child: Column(
                 children: <Widget>[
                   _item(Icons.directions_car_outlined, 'My vehicles', trailing: '${o['vehicles'] ?? 0} vehicles', onTap: onOpenVehicles),
+                  _item(
+                    Icons.badge_outlined,
+                    'My driving licence',
+                    trailing: 'Photo, signature, card',
+                    onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const MyLicenceScreen())),
+                  ),
                   _item(Icons.account_balance_wallet_outlined, 'Dues & payments', trailing: formatMoney(o['total_paid']), onTap: onOpenPayments),
                   _item(
                     Icons.folder_outlined,

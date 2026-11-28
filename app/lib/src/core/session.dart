@@ -85,13 +85,6 @@ class AppSession extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> loginWithOtp(String phone, String code, {bool remember = true}) async {
-    final dynamic data = await _api.post('/api/auth/otp/verify', <String, dynamic>{'phone': phone, 'code': code, 'purpose': 'login'});
-    if (data is Map && data['token'] is String) await _api.saveToken(data['token'] as String, persist: remember);
-    _accept(data);
-    notifyListeners();
-  }
-
   Future<void> register(Map<String, dynamic> payload) async {
     final dynamic data = await _api.post('/api/auth/register', payload);
     if (data is Map && data['token'] is String) await _api.saveToken(data['token'] as String);

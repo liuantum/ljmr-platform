@@ -13,6 +13,7 @@ import { buildCompliancePdf, buildTemplatePdf, FIELD_CATALOGUE, FIXED_NOTICE, lo
 import { buildRcFullHtml, type RcTemplateData } from './rc-html-template.js';
 import { buildDlFullHtml, type DlTemplateData } from './dl-html-template.js';
 import { requestOtp, verifyOtp, normalizeMobile as normalizeMobileOtp } from './otp.js';
+import { parseIsoDate, validDateOfBirth, recoveryMatches, checkImage, normalizeId, missingUploads, RENEWAL_UPLOADS, UPLOAD_LABELS, type UploadKind } from './customer-records.js';
 import { getAlertSettings, collectPendingAlerts, dispatchAlerts, pruneOldMessageLogs, pickTemplateForThreshold, creditStaffAlert, MONITORED_DOCUMENTS, alertBand, displayDate } from './alerts-engine.js';
 import { callPeriOneApi, locateRcRecord, verifyVehicleWithVahan, autoApproveIfReady, runWeeklyReVerification, normalizeDateStr, getPeriOneBaseConfig, mapRcRecord, rcMatchesVehicle } from './perione.js';
 import { fetchReportData, generateReportCsv, generateReportPdf, generateComplianceXlsx, type ReportType } from './reports.js';
@@ -370,125 +371,50 @@ app.post('/api/auth/2fa/verify', asyncRoute(async (req, res) => {
   res.json({ account: { id: account.id, full_name: account.full_name, email: account.email, role: account.role }, ...(isMobileClient(req) ? { token } : {}) });
 }));
 
-// Customer WhatsApp / SMS OTP Request
-app.post('/api/auth/otp/request', asyncRoute(async (req, res) => {
-  const phone = String(req.body?.phone || req.body?.mobile || '').trim();
-  const purpose = (String(req.body?.purpose || 'login')) as 'login' | 'register' | 'reset';
-  if (!['login', 'register', 'reset'].includes(purpose)) {
-    return res.status(400).json({ error: 'Invalid purpose.' });
-  }
-
-  const normalized = normalizeMobile(phone);
-  if (!normalized) return res.status(400).json({ error: 'Enter a valid 10-digit mobile number.' });
-
-  if (purpose === 'login' || purpose === 'reset') {
-    const found = await pool.query("SELECT id FROM accounts WHERE right(regexp_replace(COALESCE(phone,''),'\\D','','g'),10) = $1 AND role = 'customer' AND status = 'active'", [normalized]);
-    if (!found.rows[0]) {
-      return res.status(404).json({ error: 'No active customer account found with this mobile number. Please register.' });
-    }
-  } else {
-    // Registration is only for numbers not used by any account (customer, staff or admin).
-    const taken = await pool.query("SELECT 1 FROM accounts WHERE right(regexp_replace(COALESCE(phone,''),'\\D','','g'),10) = $1 LIMIT 1", [normalized]);
-    if (taken.rows[0]) return res.status(409).json({ error: 'This mobile number is already registered. Sign in instead.' });
-    if (!(await registrationOpen())) return res.status(403).json({ error: 'Customer registration is paused until the terms and privacy policy are configured.' });
-  }
-
-  const result = await sendOtpOrFail(res, `+91${normalized}`, purpose, req.ip || 'local');
-  if (result) res.json(result);
-}));
-
-// Customer WhatsApp / SMS OTP Verify & Sign-in
-app.post('/api/auth/otp/verify', asyncRoute(async (req, res) => {
-  const phone = String(req.body?.phone || req.body?.mobile || '').trim();
-  const code = String(req.body?.code || '').trim();
-  const purpose = (String(req.body?.purpose || 'login')) as 'login' | 'register' | 'reset';
-
-  const normalized = normalizeMobile(phone);
-  if (!normalized) return res.status(400).json({ error: 'Enter a valid 10-digit mobile number.' });
-
-  const result = await verifyOtp(`+91${normalized}`, code, purpose);
-  if (!result.valid) {
-    return res.status(400).json({ error: result.error || 'Invalid verification code.' });
-  }
-
-  if (purpose === 'login') {
-    const { rows } = await pool.query<Account>(
-      "SELECT id, full_name, email, role, status FROM accounts WHERE right(regexp_replace(COALESCE(phone,''),'\\D','','g'),10) = $1 AND role = 'customer'",
-      [normalized]
-    );
-    const account = rows[0];
-    if (!account) return res.status(404).json({ error: 'Account not found.' });
-    if (account.status !== 'active') return res.status(403).json({ error: 'This account has been suspended or blocked.' });
-
-    const token = randomBytes(32).toString('base64url');
-    const expiresAt = new Date(Date.now() + ttlDays * 86400000);
-    await pool.query('INSERT INTO auth_sessions (account_id, token_hash, expires_at) VALUES ($1, $2, $3)', [account.id, hash(token), expiresAt]);
-    await pool.query('UPDATE accounts SET last_login_at = NOW() WHERE id = $1', [account.id]);
-    setSessionCookie(res, token, ttlDays * 86400);
-    await logActivity(req, account.id, 'customer_login_otp', 'Customer signed in via WhatsApp/SMS OTP');
-    return res.json({ account: { id: account.id, full_name: account.full_name, email: account.email, role: account.role }, ...(isMobileClient(req) ? { token } : {}) });
-  }
-
-  if (purpose === 'register') {
-    const fullName = String(req.body?.full_name || '').trim();
-    const rawEmail = String(req.body?.email || '').trim().toLowerCase();
-    if (fullName.length < 2 || fullName.length > 180) return res.status(400).json({ error: 'Enter your full name.' });
-    if (!/^\S+@\S+\.\S+$/.test(rawEmail)) return res.status(400).json({ error: 'Enter a valid email address.' });
-    if (req.body?.accept_terms !== true) return res.status(400).json({ error: 'Accept the terms and privacy notice to continue.' });
-    if (!(await registrationOpen())) return res.status(403).json({ error: 'Customer registration is paused until the terms and privacy policy are configured.' });
-    // The code proves the person owns this phone, not that they own an existing account on it.
-    const taken = await pool.query(
-      "SELECT 1 FROM accounts WHERE right(regexp_replace(COALESCE(phone,''),'\\D','','g'),10) = $1 OR ($2::text IS NOT NULL AND lower(COALESCE(email,'')) = $2) LIMIT 1",
-      [normalized, rawEmail || null]);
-    if (taken.rows[0]) return res.status(409).json({ error: 'An account with this mobile number or email already exists. Sign in instead.' });
-    const unusablePasswordHash = await bcrypt.hash(randomBytes(16).toString('hex'), 12);
-    const { rows } = await pool.query(
-      `INSERT INTO accounts (full_name, email, phone, password_hash, role, status, terms_accepted_at, whatsapp_opt_in, whatsapp_opt_in_updated_at)
-       VALUES ($1, $2, $3, $4, 'customer', 'active', NOW(), $5, NOW())
-       RETURNING id, full_name, email, role`,
-      [fullName, rawEmail || null, `+91${normalized}`, unusablePasswordHash, req.body?.whatsapp_opt_in !== false]
-    );
-    const account = rows[0];
-    await logActivity(req, account.id, 'customer_registered_otp', 'Customer registered via WhatsApp OTP');
-    const token = randomBytes(32).toString('base64url');
-    const expiresAt = new Date(Date.now() + ttlDays * 86400000);
-    await pool.query('INSERT INTO auth_sessions (account_id, token_hash, expires_at) VALUES ($1, $2, $3)', [account.id, hash(token), expiresAt]);
-    await pool.query('UPDATE accounts SET last_login_at = NOW() WHERE id = $1', [account.id]);
-    setSessionCookie(res, token, ttlDays * 86400);
-    return res.status(201).json({ account, ...(isMobileClient(req) ? { token } : {}) });
-  }
-
-  res.json({ ok: true });
-}));
-
-app.post('/api/auth/reset-password-otp', asyncRoute(async (req, res) => {
-  const phone = String(req.body?.phone || req.body?.mobile || '').trim();
-  const code = String(req.body?.code || '').trim();
-  const newPassword = String(req.body?.new_password || req.body?.password || '');
-
-  if (newPassword.length < minPasswordLength('customer') || newPassword.length > 200) return res.status(400).json({ error: `Password must be at least ${minPasswordLength('customer')} characters long.` });
-  const normalized = normalizeMobile(phone);
-  if (!normalized) return res.status(400).json({ error: 'Enter a valid 10-digit mobile number.' });
-
-  const verify = await verifyOtp(`+91${normalized}`, code, 'reset');
-  if (!verify.valid) return res.status(400).json({ error: verify.error || 'Invalid or expired code.' });
-
-  // Phone resets are for customer accounts only; staff and admins reset by email.
-  const { rows: owners } = await pool.query(
-    "SELECT id FROM accounts WHERE right(regexp_replace(COALESCE(phone,''),'\\D','','g'),10) = $1 AND role = 'customer' AND status = 'active' LIMIT 2", [normalized]);
-  if (owners.length !== 1) return res.status(owners.length ? 409 : 404).json({ error: owners.length ? 'More than one account uses this number. Reset by email or contact JMR.' : 'Account not found.' });
-  await pool.query('UPDATE accounts SET password_hash = $1, updated_at = NOW() WHERE id = $2', [await bcrypt.hash(newPassword, 12), owners[0].id]);
-  await pool.query('DELETE FROM auth_sessions WHERE account_id = $1', [owners[0].id]);
-  await logActivity(req, owners[0].id, 'password_reset_otp', 'Password reset with a phone code');
-
-  res.json({ ok: true, message: 'Password reset successfully. Sign in with your new password.' });
+// Customers sign in with a password. There is no WhatsApp / SMS code anywhere in sign-in, sign-up or password reset.
+// A forgotten password is reset with the mobile number, date of birth and (when on file) the licence or a vehicle number.
+const recoveryAttempts = new Map<string, { count: number; resetAt: number }>();
+function recoveryAllowed(key: string, max: number) {
+  const now = Date.now(), entry = recoveryAttempts.get(key);
+  if (!entry || entry.resetAt <= now) { recoveryAttempts.set(key, { count: 0, resetAt: now + 60 * 60_000 }); return true; }
+  return entry.count < max;
+}
+function recoveryFailed(...keys: string[]) {
+  for (const key of keys) { const entry = recoveryAttempts.get(key); if (entry) entry.count += 1; }
+}
+app.post('/api/auth/recover-password', asyncRoute(async (req, res) => {
+  const mobile = normalizeMobile(String(req.body?.phone || ''));
+  const dob = parseIsoDate(req.body?.date_of_birth);
+  const proof = String(req.body?.proof || '');
+  const password = String(req.body?.new_password || '');
+  if (!mobile) return res.status(400).json({ error: 'Enter the 10-digit mobile number on your account.' });
+  if (!dob) return res.status(400).json({ error: 'Choose your date of birth.' });
+  if (password.length < minPasswordLength('customer') || password.length > 200) return res.status(400).json({ error: `Choose a new password with at least ${minPasswordLength('customer')} characters.` });
+  // 5 wrong tries per number and 20 per network address in an hour.
+  const phoneKey = `phone:${mobile}`, ipKey = `ip:${req.ip || 'local'}`;
+  if (!recoveryAllowed(phoneKey, 5) || !recoveryAllowed(ipKey, 20)) return res.status(429).json({ error: 'Too many attempts. Try again in an hour, or ask JMR to reset your password.' });
+  const fail = () => { recoveryFailed(phoneKey, ipKey); return res.status(400).json({ error: 'Those details do not match our records. Check your date of birth and licence / vehicle number.' }); };
+  const { rows } = await pool.query(
+    `SELECT a.id, a.date_of_birth::text AS dob, l.date_of_birth::text AS licence_dob, l.driving_license
+     FROM accounts a LEFT JOIN customer_licences l ON l.account_id = a.id
+     WHERE right(regexp_replace(COALESCE(a.phone,''),'\\D','','g'),10) = $1 AND a.role = 'customer' AND a.status = 'active' LIMIT 2`, [mobile]);
+  if (rows.length !== 1) return fail();
+  const account = rows[0];
+  const plates = (await pool.query('SELECT vehicle_number FROM vehicles WHERE customer_id = $1 AND deleted_at IS NULL', [account.id])).rows.map((r: any) => r.vehicle_number);
+  if (!recoveryMatches({ dobs: [account.dob, account.licence_dob], proofs: [account.driving_license, ...plates] }, { dob, proof })) return fail();
+  await pool.query('UPDATE accounts SET password_hash = $1, updated_at = NOW() WHERE id = $2', [await bcrypt.hash(password, 12), account.id]);
+  await pool.query('DELETE FROM auth_sessions WHERE account_id = $1', [account.id]);
+  recoveryAttempts.delete(phoneKey);
+  await logActivity(req, account.id, 'password_recovered', 'Password reset with date of birth check');
+  void notifyCustomer(account.id, 'Password changed', 'Your JMR password was just reset. If this was not you, contact JMR right away.', { type: 'update' });
+  res.json({ ok: true, message: 'Password changed. Sign in with your new password.' });
 }));
 app.post('/api/auth/register', asyncRoute(async (req, res) => {
   const fullName = String(req.body?.full_name || '').trim();
   const rawEmail = String(req.body?.email || '').trim().toLowerCase();
   const phone = String(req.body?.phone || '').trim();
   const password = String(req.body?.password || '');
-  const otpCode = String(req.body?.otp_code || '').trim();
+  const dateOfBirth = validDateOfBirth(req.body?.date_of_birth);
 
   if (fullName.length < 2 || fullName.length > 180) {
     return res.status(400).json({ error: 'Enter your full name.' });
@@ -503,13 +429,8 @@ app.post('/api/auth/register', asyncRoute(async (req, res) => {
   const mobileNorm = normalizeMobile(phone);
   if (!mobileNorm) return res.status(400).json({ error: 'Enter a valid 10-digit mobile number.' });
 
-  // If OTP code is provided, verify it
-  if (otpCode) {
-    const verifyResult = await verifyOtp(phone, otpCode, 'register');
-    if (!verifyResult.valid) {
-      return res.status(400).json({ error: verifyResult.error || 'Invalid or expired WhatsApp verification code.' });
-    }
-  }
+  // Date of birth is how a customer resets a forgotten password (no WhatsApp code).
+  if (!dateOfBirth) return res.status(400).json({ error: 'Choose your date of birth (you must be at least 16).' });
 
   if (req.body?.accept_terms !== true) return res.status(400).json({ error: 'Accept the terms and privacy notice to continue.' });
 
@@ -536,10 +457,10 @@ app.post('/api/auth/register', asyncRoute(async (req, res) => {
   try {
     await client.query('BEGIN');
     const { rows } = await client.query(
-      `INSERT INTO accounts(full_name, email, phone, password_hash, role, status, terms_accepted_at, whatsapp_opt_in, whatsapp_opt_in_updated_at)
-       VALUES($1, $2, $3, $4, 'customer', 'active', NOW(), $5, CASE WHEN $5 THEN NOW() ELSE NULL END)
+      `INSERT INTO accounts(full_name, email, phone, password_hash, role, status, terms_accepted_at, whatsapp_opt_in, whatsapp_opt_in_updated_at, date_of_birth)
+       VALUES($1, $2, $3, $4, 'customer', 'active', NOW(), $5, CASE WHEN $5 THEN NOW() ELSE NULL END, $6)
        RETURNING id, full_name, email, role`,
-      [fullName, email, `+91${mobileNorm}`, passwordHash, req.body?.whatsapp_opt_in !== false]
+      [fullName, email, `+91${mobileNorm}`, passwordHash, req.body?.whatsapp_opt_in !== false, dateOfBirth]
     );
     account = rows[0];
     if (initialPlate) {
@@ -623,7 +544,7 @@ app.post('/api/auth/logout', asyncRoute(async (req, res) => {
   res.json({ ok: true });
 }));
 app.get('/api/profile', requireAccount, asyncRoute(async (req,res) => {
-  const {rows}=await pool.query(`SELECT id,full_name,email,phone,address,city,state,postal_code,role,status,whatsapp_opt_in,created_at
+  const {rows}=await pool.query(`SELECT id,full_name,email,phone,address,city,state,postal_code,role,status,whatsapp_opt_in,created_at,date_of_birth::text AS date_of_birth
     FROM accounts WHERE id=$1`,[req.account!.id]);
   res.json({profile:rows[0]});
 }));
@@ -641,8 +562,10 @@ app.patch('/api/profile', requireAccount, asyncRoute(async (req,res) => {
   const values:unknown[]=[fullName,phone||null], sets=['full_name=$1','phone=$2'];
   if(req.account!.role==='customer'&&Object.hasOwn(req.body||{},'whatsapp_opt_in')){values.push(req.body.whatsapp_opt_in===true);sets.push(`whatsapp_opt_in=$${values.length}`,`whatsapp_opt_in_updated_at=NOW()`);}
   for(const key of fields) if(Object.hasOwn(req.body||{},key)){values.push(String(req.body[key]||'').trim()||null);sets.push(`${key}=$${values.length}`);}
+  // Date of birth is the customer's password-recovery check.
+  if(req.account!.role==='customer'&&Object.hasOwn(req.body||{},'date_of_birth')){const dob=validDateOfBirth(req.body.date_of_birth);if(!dob)return res.status(400).json({error:'Choose a valid date of birth (you must be at least 16).'});values.push(dob);sets.push(`date_of_birth=$${values.length}`);}
   values.push(req.account!.id);
-  const {rows}=await pool.query(`UPDATE accounts SET ${sets.join(',')},updated_at=NOW() WHERE id=$${values.length} RETURNING id,full_name,email,phone,address,city,state,postal_code,role,status,whatsapp_opt_in`,values);
+  const {rows}=await pool.query(`UPDATE accounts SET ${sets.join(',')},updated_at=NOW() WHERE id=$${values.length} RETURNING id,full_name,email,phone,address,city,state,postal_code,role,status,whatsapp_opt_in,date_of_birth::text AS date_of_birth`,values);
   res.json({profile:rows[0]});
 }));
 app.patch('/api/profile/password', requireAccount, asyncRoute(async(req,res)=>{
@@ -771,16 +694,10 @@ app.post('/api/customer/vehicles', requireAccount, requireRole('customer'), asyn
   const columns=['customer_id','created_by','vehicle_number','owner_name','owner_phone','approval_status','registration_fee_status'];
   const ownerName=String(req.body?.owner_name||customer.rows[0].full_name).trim(),ownerPhone=String(req.body?.owner_phone||customer.rows[0].phone||'').trim();
   if(ownerName.length<2||ownerName.length>180)return res.status(400).json({error:'Enter a valid registered owner name.'});
-  // A driving licence is required. When the Vahan licence lookup is on, it must be one this customer verified
-  // in the last day, and its LMV / TRANS validity comes from that check, not from the app.
-  const licence=String(req.body?.driving_license||'').trim().toUpperCase().replace(/\s+/g,'');
-  if(licence.length<6)return res.status(400).json({error:'Enter your driving licence number.'});
-  const dlLookup=(await pool.query("SELECT enabled FROM perione_api_configs WHERE api_key='vahan_dl'")).rows[0]?.enabled===true&&(await getPeriOneBaseConfig()).isConfigured;
-  if(dlLookup){
-    const check=(await pool.query("SELECT lmv_mcmg_valid_until::text AS lmv, transport_valid_until::text AS trans FROM licence_checks WHERE account_id=$1 AND driving_license=$2 AND checked_at > NOW() - INTERVAL '1 day' ORDER BY checked_at DESC LIMIT 1",[req.account!.id,licence])).rows[0];
-    if(!check)return res.status(400).json({error:'Fetch your driving licence from Vahan first (enter the number and your date of birth, then tap "Fill from my licence").'});
-    req.body={...req.body,driving_license:licence,lmv_mcmg_valid_until:check.lmv,transport_valid_until:check.trans};
-  }else req.body={...req.body,driving_license:licence};
+  // The driving licence is the customer's own record now (My licence), not something entered per vehicle.
+  // Its number and validity are copied onto the vehicle only so existing reminders and admin views keep working.
+  const own=(await pool.query("SELECT driving_license, lmv_mcmg_valid_until::text AS lmv, transport_valid_until::text AS trans FROM customer_licences WHERE account_id=$1 AND driving_license<>''",[req.account!.id])).rows[0];
+  req.body={...req.body,driving_license:own?.driving_license||null,lmv_mcmg_valid_until:own?.lmv||null,transport_valid_until:own?.trans||null};
   const fee=await registrationFee();
   const values:unknown[]=[customer.rows[0].id,customer.rows[0].id,plate,ownerName,ownerPhone||null,'pending',fee.enabled?'unpaid':'not_required'];
   for(const key of fields){columns.push(key);values.push(key==='vahan_data'?(typeof req.body?.[key]==='string'?(req.body[key]||'{}'):JSON.stringify(req.body?.[key]||{})):(new Set(['insurance_policy_no','financer','manufacturer_month_year','insurance_company','present_address','permanent_address','body_type_desc','tax_valid_until_text','maker_desc','maker_model','vehicle_type','emission_norm','color']).has(key)?String(req.body?.[key]||''):(req.body?.[key]===''||req.body?.[key]===undefined?null:req.body?.[key])));}
@@ -1457,6 +1374,12 @@ async function upsertRenewalRequestsForPayment(transactionId: string | number, s
   }
 }
 
+/** C-book / front photos still needed before these documents can be renewed (PUC: both, road tax: C-book). */
+async function uploadsMissingFor(vehicleId: string | number, docs: string[]): Promise<UploadKind[]> {
+  if (!docs.some(d => RENEWAL_UPLOADS[d])) return [];
+  const { rows } = await pool.query('SELECT kind, status FROM vehicle_uploads WHERE vehicle_id = $1', [vehicleId]);
+  return missingUploads(docs, rows);
+}
 /** Documents on this vehicle that already have an open renewal with a payment made or awaiting review. */
 async function documentsAlreadyInRenewal(vehicleId: string | number, docs: string[]): Promise<string[]> {
   if (docs.length === 0) return [];
@@ -1584,6 +1507,8 @@ app.post('/api/customer/payments/link', requireAccount, requireRole('customer'),
   if (docKeys.some((d) => !(d in RENEWAL_DOCUMENT_COLUMNS))) return res.status(400).json({ error: 'Choose valid documents to renew.' });
   const busy = await documentsAlreadyInRenewal(vehicle.id, docKeys.length > 0 ? docKeys : renewal ? [renewal.document_key] : []);
   if (busy.length > 0) return res.status(409).json({ error: `${busy.join(', ')} renewal is already being processed for this vehicle.`, documents: busy });
+  const needUploads = await uploadsMissingFor(vehicle.id, docKeys.length > 0 ? docKeys : renewal ? [renewal.document_key] : []);
+  if (needUploads.length > 0) return res.status(409).json({ error: `Upload the ${needUploads.map(k => UPLOAD_LABELS[k]).join(' and ')} for this vehicle first. Our team checks them before renewing.`, missing_uploads: needUploads });
   const fee = await resolvePaymentFee(forRegistration ? 'registration' : undefined, renewal ? renewal.document_key : undefined, docKeys.length > 0 ? docKeys : undefined);
   if (!Number.isFinite(fee) || fee <= 0) return res.status(400).json({ error: 'The online payment amount is not valid.' });
   const customer = (await pool.query('SELECT full_name,email,phone FROM accounts WHERE id=$1', [req.account!.id])).rows[0];
@@ -1745,6 +1670,8 @@ app.post('/api/customer/payments/manual', requireAccount, requireRole('customer'
   if (docKeys.some((d) => !(d in RENEWAL_DOCUMENT_COLUMNS))) return res.status(400).json({ error: 'Choose valid documents to renew.' });
   const busy = await documentsAlreadyInRenewal(vehicleId, docKeys.length > 0 ? docKeys : renewal ? [renewal.document_key] : []);
   if (busy.length > 0) return res.status(409).json({ error: `${busy.join(', ')} renewal is already being processed for this vehicle.`, documents: busy });
+  const needUploads = await uploadsMissingFor(vehicleId, docKeys.length > 0 ? docKeys : renewal ? [renewal.document_key] : []);
+  if (needUploads.length > 0) return res.status(409).json({ error: `Upload the ${needUploads.map(k => UPLOAD_LABELS[k]).join(' and ')} for this vehicle first. Our team checks them before renewing.`, missing_uploads: needUploads });
   const fee = await resolvePaymentFee(forRegistration ? 'registration' : undefined, renewal ? renewal.document_key : undefined, docKeys.length > 0 ? docKeys : undefined);
   const reference=`JMR-${Date.now()}-${randomBytes(3).toString('hex').toUpperCase()}`;
   const metadata={
@@ -2065,10 +1992,20 @@ async function sendVehicleSummary(res: Response, vehicle: any, kind: 'card' | 'l
 const summaryKinds={'card.pdf':'card','licence.pdf':'licence'} as const;
 // Short-lived, single-use download links. The Flutter apps open these in the device browser,
 // which does not carry the app's session cookie.
-const downloadLinks=new Map<string,{accountId:string;role:Account['role'];vehicleId:string;kind:'card'|'licence'|'rc_html'|'dl_html'|'file'|'receipt';documentId?:string;transactionId?:string;expires:number}>();
+const downloadLinks=new Map<string,{accountId:string;role:Account['role'];vehicleId:string;kind:'card'|'licence'|'rc_html'|'dl_html'|'file'|'receipt'|'my_licence';customerId?:string;documentId?:string;transactionId?:string;expires:number}>();
 const vehicleForAccount=(vehicleId:string,accountId:string,role:Account['role'])=>pool.query(`SELECT v.* FROM vehicles v WHERE v.id=$1 AND ($2='admin' OR ($2='staff' AND v.assigned_staff_id=$3) OR ($2='customer' AND v.customer_id=$3 AND v.approval_status='approved'))`,[vehicleId,role,accountId]);
 app.post('/api/download-links',requireAccount,asyncRoute(async(req,res)=>{
   const kind=String(req.body?.kind||''),vehicleId=String(req.body?.vehicle_id||'');
+  if(kind==='my_licence'){
+    // The JMR Licence Card from the customer's own licence (admin / staff pass customer_id).
+    const customerId=req.account!.role==='customer'?String(req.account!.id):String(req.body?.customer_id||'');
+    if(req.account!.role!=='customer'&&!(await canSeeCustomer(req,customerId)))return res.status(404).json({error:'Customer not found.'});
+    const has=(await pool.query("SELECT 1 FROM customer_licences WHERE account_id=$1 AND driving_license<>''",[customerId])).rows[0];
+    if(!has)return res.status(404).json({error:'Add your driving licence first (Profile > My driving licence).'});
+    const token=randomBytes(24).toString('base64url');
+    downloadLinks.set(token,{accountId:String(req.account!.id),role:req.account!.role,vehicleId:'',kind,customerId,expires:Date.now()+120_000});
+    return res.status(201).json({path:`/api/downloads/${token}`,expires_in:120});
+  }
   if(kind==='file'||kind==='receipt'){
     const id=String(req.body?.[kind==='file'?'document_id':'transaction_id']||'');
     if(!/^\d+$/.test(id))return res.status(400).json({error:'Choose a document to download.'});
@@ -2095,6 +2032,7 @@ app.get('/api/downloads/:token',asyncRoute(async(req,res)=>{
     if(!rows[0])return res.status(404).send('Document not found.');
     res.setHeader('Content-Type',rows[0].mime_type);res.setHeader('Content-Disposition',`inline; filename="${String(rows[0].file_name).replace(/["\\\r\n]/g,'_')}"`);return res.send(rows[0].file_data);
   }
+  if(link.kind==='my_licence')return sendLicenceCard(res,String(link.customerId),link.role);
   if(link.kind==='receipt'){
     const receipt=await buildReceipt(String(link.transactionId),link.role,link.accountId);
     if(!receipt)return res.status(404).send('Receipt not found.');
@@ -2129,11 +2067,9 @@ app.get(Object.keys(summaryKinds).map(file=>`/api/vehicles/:id/${file}`),require
 // ---- JMR document templates (Vehicle Certificate, RC Card, Licence Card)
 /** Which templates a signed-in user can download, for the app's download buttons. */
 app.get('/api/document-templates', requireAccount, asyncRoute(async (req, res) => {
-  const { templates } = await loadTemplates();
   const items = [
-    ...TEMPLATE_KEYS.map(key => ({ key, kind: { rc: 'card', dl: 'licence' }[key], name: templates[key].name, enabled: templates[key].enabled || req.account!.role !== 'customer' })),
-    { key: 'rc_html', kind: 'rc_html', name: 'RC Document (Govt. Format)', enabled: true },
-    { key: 'dl_html', kind: 'dl_html', name: 'DL Document (Govt. Format)', enabled: true },
+    { key: 'rc_html', kind: 'rc_html', name: 'RC Card (Govt. Format)', enabled: true },
+    { key: 'dl_html', kind: 'dl_html', name: 'DL Card (Govt. Format)', enabled: true },
   ];
   res.json({ items });
 }));
@@ -3059,6 +2995,206 @@ app.post('/api/integrations/perione/dl', requireAccount, asyncRoute(async (req, 
   } catch (err: any) {
     res.status(424).json({ error: err.message || 'PeriOne DL lookup failed.' });
   }
+}));
+
+// ---------------------------------------------------------------- the customer's driving licence (separate from vehicles)
+const LICENCE_COLUMNS = `l.account_id, l.driving_license, l.date_of_birth::text AS date_of_birth, l.holder_name, l.licence_status, l.licence_type,
+  l.licence_classes, l.issue_date::text AS issue_date, l.lmv_mcmg_valid_until::text AS lmv_mcmg_valid_until,
+  l.transport_valid_until::text AS transport_valid_until, l.verified_at, (l.photo_data IS NOT NULL) AS has_photo, l.photo_updated_at,
+  (l.signature_data IS NOT NULL) AS has_signature, l.signature_updated_at, l.updated_at`;
+async function licenceLookupEnabled() {
+  return (await pool.query("SELECT enabled FROM perione_api_configs WHERE api_key='vahan_dl'")).rows[0]?.enabled === true && (await getPeriOneBaseConfig()).isConfigured;
+}
+/** Licence JSON with image links; [base] is /api/customer/licence or /api/customers/:id/licence. */
+function licenceJson(row: any, base: string) {
+  if (!row) return null;
+  const v = (at: any) => (at ? new Date(at).getTime() : 0);
+  return { ...row, photo_url: row.has_photo ? `${base}/photo?v=${v(row.photo_updated_at)}` : null, signature_url: row.has_signature ? `${base}/signature?v=${v(row.signature_updated_at)}` : null };
+}
+/** Customers whose licence this admin / staff member may see: admins all, staff those with a vehicle assigned to them. */
+async function canSeeCustomer(req: AuthRequest, customerId: string) {
+  if (!/^\d+$/.test(customerId)) return false;
+  if (req.account!.role === 'admin') return true;
+  return Boolean((await pool.query('SELECT 1 FROM vehicles WHERE customer_id=$1 AND assigned_staff_id=$2 AND deleted_at IS NULL LIMIT 1', [customerId, req.account!.id])).rows[0]);
+}
+async function sendLicenceImage(res: Response, accountId: string, which: 'photo' | 'signature') {
+  const { rows } = await pool.query(`SELECT ${which}_data AS data, ${which}_mime AS mime FROM customer_licences WHERE account_id=$1 AND ${which}_data IS NOT NULL`, [accountId]);
+  if (!rows[0]) return res.status(404).json({ error: which === 'photo' ? 'No photo uploaded yet.' : 'No signature uploaded yet.' });
+  res.setHeader('Content-Type', rows[0].mime || 'image/jpeg');
+  res.setHeader('Cache-Control', 'private, max-age=86400');
+  res.send(rows[0].data);
+}
+/** The JMR Licence Card (JMR's own design with the fixed "not a government document" notice), from the customer's licence. */
+async function sendLicenceCard(res: Response, accountId: string, role: Account["role"], inline = false) {
+  const { rows } = await pool.query(
+    `SELECT a.full_name, a.phone, l.* FROM accounts a JOIN customer_licences l ON l.account_id=a.id WHERE a.id=$1 AND l.driving_license<>""`, [accountId]);
+  if (!rows[0]) return res.status(404).json({ error: "Add your driving licence first (Profile > My driving licence)." });
+  const l = rows[0];
+  const { branding } = await loadBranding();
+  const site = branding.site_url || fallbackSiteUrl();
+  const dlData: DlTemplateData = {
+    driving_license: l.driving_license,
+    owner_name: l.holder_name || l.full_name,
+    dob: l.date_of_birth,
+    owner_phone: l.phone,
+    lmv_mcmg_valid_until: l.lmv_mcmg_valid_until,
+    transport_valid_until: l.transport_valid_until,
+    photo_base64: l.photo_data ? `data:image/jpeg;base64,${l.photo_data.toString("base64")}` : undefined,
+    signature_base64: l.signature_data ? `data:image/png;base64,${l.signature_data.toString("base64")}` : undefined,
+  };
+  const html = await buildDlFullHtml(dlData, site);
+  res.setHeader("Content-Type", "text/html; charset=utf-8");
+  res.send(html);
+}
+app.get('/api/customer/licence', requireAccount, requireRole('customer'), asyncRoute(async (req, res) => {
+  const { rows } = await pool.query(`SELECT ${LICENCE_COLUMNS} FROM customer_licences l WHERE l.account_id=$1`, [req.account!.id]);
+  const account = (await pool.query('SELECT full_name, date_of_birth::text AS date_of_birth FROM accounts WHERE id=$1', [req.account!.id])).rows[0];
+  res.json({ licence: licenceJson(rows[0], '/api/customer/licence'), lookup_enabled: await licenceLookupEnabled(), account_name: account?.full_name || '', account_dob: account?.date_of_birth || null });
+}));
+/**
+ * Save the customer's licence: {driving_license, date_of_birth, holder_name?}. When the Vahan licence lookup is on, the number must
+ * have been fetched by this customer in the last day and validity comes from that check; otherwise validity dates are typed in.
+ */
+app.post('/api/customer/licence', requireAccount, requireRole('customer'), asyncRoute(async (req, res) => {
+  const number = normalizeId(req.body?.driving_license);
+  if (number.length < 8 || number.length > 20) return res.status(400).json({ error: 'Enter your driving licence number, for example AP0920110012345.' });
+  const dob = validDateOfBirth(req.body?.date_of_birth);
+  if (!dob) return res.status(400).json({ error: 'Choose your date of birth as printed on the licence.' });
+  const holder = String(req.body?.holder_name || '').trim().slice(0, 180);
+  let lmv: string | null, trans: string | null, status = '', type = '', classes = '', issued: string | null = null, verified = false;
+  if (await licenceLookupEnabled()) {
+    const check = (await pool.query(
+      `SELECT lmv_mcmg_valid_until::text AS lmv, transport_valid_until::text AS trans, details FROM licence_checks
+       WHERE account_id=$1 AND regexp_replace(upper(driving_license),'[^A-Z0-9]','','g')=$2 AND checked_at > NOW() - INTERVAL '1 day'
+       ORDER BY checked_at DESC LIMIT 1`, [req.account!.id, number])).rows[0];
+    if (!check) return res.status(400).json({ error: 'Tap "Verify on Vahan" first, then save.' });
+    ({ lmv, trans } = check);
+    status = String(check.details?.status || ''); type = String(check.details?.type || ''); classes = String(check.details?.classes || '');
+    issued = parseIsoDate(check.details?.issued);
+    verified = true;
+  } else {
+    lmv = parseIsoDate(req.body?.lmv_mcmg_valid_until);
+    trans = parseIsoDate(req.body?.transport_valid_until);
+  }
+  const { rows } = await pool.query(
+    `INSERT INTO customer_licences(account_id, driving_license, date_of_birth, holder_name, licence_status, licence_type, licence_classes, issue_date,
+       lmv_mcmg_valid_until, transport_valid_until, verified_at)
+     VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,CASE WHEN $11 THEN NOW() END)
+     ON CONFLICT(account_id) DO UPDATE SET driving_license=EXCLUDED.driving_license, date_of_birth=EXCLUDED.date_of_birth, holder_name=EXCLUDED.holder_name,
+       licence_status=EXCLUDED.licence_status, licence_type=EXCLUDED.licence_type, licence_classes=EXCLUDED.licence_classes, issue_date=EXCLUDED.issue_date,
+       lmv_mcmg_valid_until=EXCLUDED.lmv_mcmg_valid_until, transport_valid_until=EXCLUDED.transport_valid_until, verified_at=EXCLUDED.verified_at, updated_at=NOW()
+     RETURNING account_id`,
+    [req.account!.id, number, dob, holder, status, type, classes, issued, lmv, trans, verified]);
+  // The date of birth also lets the customer reset a forgotten password.
+  await pool.query('UPDATE accounts SET date_of_birth=COALESCE(date_of_birth,$2), updated_at=NOW() WHERE id=$1', [req.account!.id, dob]);
+  // Keep expiry reminders and admin views (which read the vehicle record) in step with the licence.
+  await pool.query('UPDATE vehicles SET driving_license=$2, lmv_mcmg_valid_until=$3, transport_valid_until=$4, updated_at=NOW() WHERE customer_id=$1 AND deleted_at IS NULL', [req.account!.id, number, lmv, trans]);
+  await logActivity(req, req.account!.id, 'licence_saved', `Saved driving licence ${number}${verified ? ' (verified on Vahan)' : ''}`);
+  const saved = (await pool.query(`SELECT ${LICENCE_COLUMNS} FROM customer_licences l WHERE l.account_id=$1`, [rows[0].account_id])).rows[0];
+  res.json({ licence: licenceJson(saved, '/api/customer/licence') });
+}));
+for (const which of ['photo', 'signature'] as const) {
+  /** Upload a passport-size photo or a signature (JPG; the app shrinks it first). It is printed on the JMR Licence Card. */
+  app.post(`/api/customer/licence/${which}`, requireAccount, requireRole('customer'), asyncRoute(async (req, res) => {
+    const image = checkImage(req.body?.image, which === 'photo' ? 'licence_photo' : 'licence_signature');
+    if (!image.ok) return res.status(400).json({ error: image.error });
+    await pool.query(
+      `INSERT INTO customer_licences(account_id, ${which}_data, ${which}_mime, ${which}_updated_at) VALUES($1,$2,$3,NOW())
+       ON CONFLICT(account_id) DO UPDATE SET ${which}_data=EXCLUDED.${which}_data, ${which}_mime=EXCLUDED.${which}_mime, ${which}_updated_at=NOW(), updated_at=NOW()`,
+      [req.account!.id, image.data, image.mime]);
+    await logActivity(req, req.account!.id, `licence_${which}_uploaded`, which === 'photo' ? 'Uploaded passport-size photo' : 'Uploaded signature');
+    res.json({ ok: true, url: `/api/customer/licence/${which}?v=${Date.now()}`, size_bytes: image.data.length });
+  }));
+  app.get(`/api/customer/licence/${which}`, requireAccount, requireRole('customer'), asyncRoute(async (req, res) => sendLicenceImage(res, String(req.account!.id), which)));
+  app.get(`/api/customers/:id/licence/${which}`, requireAccount, requireRole('admin', 'staff'), asyncRoute(async (req, res) => {
+    if (!(await canSeeCustomer(req, String(req.params.id)))) return res.status(404).json({ error: 'Customer not found.' });
+    await sendLicenceImage(res, String(req.params.id), which);
+  }));
+}
+app.get('/api/customer/licence/card.pdf', requireAccount, requireRole('customer'), asyncRoute(async (req, res) => sendLicenceCard(res, String(req.account!.id), 'customer')));
+app.get('/api/customers/:id/licence', requireAccount, requireRole('admin', 'staff'), asyncRoute(async (req, res) => {
+  if (!(await canSeeCustomer(req, String(req.params.id)))) return res.status(404).json({ error: 'Customer not found.' });
+  const { rows } = await pool.query(`SELECT ${LICENCE_COLUMNS} FROM customer_licences l WHERE l.account_id=$1`, [req.params.id]);
+  res.json({ licence: licenceJson(rows[0], `/api/customers/${req.params.id}/licence`) });
+}));
+app.get('/api/customers/:id/licence/card.pdf', requireAccount, requireRole('admin', 'staff'), asyncRoute(async (req, res) => {
+  if (!(await canSeeCustomer(req, String(req.params.id)))) return res.status(404).json({ error: 'Customer not found.' });
+  await sendLicenceCard(res, String(req.params.id), req.account!.role, true);
+}));
+
+// ---------------------------------------------------------------- vehicle photos: C-book (RC book) and vehicle front
+const UPLOAD_COLUMNS = `u.id, u.vehicle_id, u.kind, u.mime, u.size_bytes, u.status, u.review_note, u.reviewed_at, u.created_at, rv.full_name AS reviewed_by_name`;
+const uploadJson = (row: any) => ({ ...row, label: UPLOAD_LABELS[row.kind as UploadKind] || row.kind, image_url: `/api/vehicle-uploads/${row.id}/image?v=${new Date(row.created_at).getTime()}` });
+async function listUploads(vehicleId: string) {
+  const { rows } = await pool.query(`SELECT ${UPLOAD_COLUMNS} FROM vehicle_uploads u LEFT JOIN accounts rv ON rv.id=u.reviewed_by WHERE u.vehicle_id=$1 ORDER BY u.kind`, [vehicleId]);
+  return rows.map(uploadJson);
+}
+app.get('/api/customer/vehicles/:id/uploads', requireAccount, requireRole('customer'), asyncRoute(async (req, res) => {
+  const owned = (await pool.query('SELECT id FROM vehicles WHERE id=$1 AND customer_id=$2 AND deleted_at IS NULL', [req.params.id, req.account!.id])).rows[0];
+  if (!owned) return res.status(404).json({ error: 'Vehicle not found in your account.' });
+  res.json({ items: await listUploads(String(req.params.id)), required: RENEWAL_UPLOADS });
+}));
+/** Upload or replace the C-book (kind rc_book) or a front photo of the vehicle (kind vehicle_front): {kind, image: base64 JPG}. */
+app.post('/api/customer/vehicles/:id/uploads', requireAccount, requireRole('customer'), asyncRoute(async (req, res) => {
+  const kind = String(req.body?.kind || '') as UploadKind;
+  if (!(kind in UPLOAD_LABELS)) return res.status(400).json({ error: 'Choose what you are uploading: C-book or vehicle front photo.' });
+  const vehicle = (await pool.query('SELECT id, vehicle_number FROM vehicles WHERE id=$1 AND customer_id=$2 AND deleted_at IS NULL', [req.params.id, req.account!.id])).rows[0];
+  if (!vehicle) return res.status(404).json({ error: 'Vehicle not found in your account.' });
+  const image = checkImage(req.body?.image, kind);
+  if (!image.ok) return res.status(400).json({ error: image.error });
+  await pool.query(
+    `INSERT INTO vehicle_uploads(vehicle_id, kind, file_data, mime, size_bytes, uploaded_by) VALUES($1,$2,$3,$4,$5,$6)
+     ON CONFLICT(vehicle_id, kind) DO UPDATE SET file_data=EXCLUDED.file_data, mime=EXCLUDED.mime, size_bytes=EXCLUDED.size_bytes, uploaded_by=EXCLUDED.uploaded_by,
+       status='pending', review_note='', reviewed_by=NULL, reviewed_at=NULL, created_at=NOW()`,
+    [vehicle.id, kind, image.data, image.mime, image.data.length, req.account!.id]);
+  await logActivity(req, req.account!.id, 'vehicle_upload', `Uploaded ${UPLOAD_LABELS[kind]} for ${vehicle.vehicle_number}`);
+  res.status(201).json({ items: await listUploads(String(vehicle.id)) });
+}));
+app.get('/api/vehicles/:id/uploads', requireAccount, requireRole('admin', 'staff'), asyncRoute(async (req, res) => {
+  if (!(await canManageVehicle(req, req.params.id))) return res.status(404).json({ error: 'Vehicle not found.' });
+  res.json({ items: await listUploads(String(req.params.id)) });
+}));
+/** Uploads waiting for review (admin: all, staff: their vehicles), newest first. ?status=pending|verified|rejected|all */
+app.get('/api/vehicle-uploads', requireAccount, requireRole('admin', 'staff'), asyncRoute(async (req, res) => {
+  const status = String(req.query.status || 'pending');
+  const values: unknown[] = [req.account!.role, req.account!.id];
+  let where = `v.deleted_at IS NULL AND ($1='admin' OR v.assigned_staff_id=$2)`;
+  if (['pending', 'verified', 'rejected'].includes(status)) { values.push(status); where += ` AND u.status=$${values.length}`; }
+  const { rows } = await pool.query(
+    `SELECT ${UPLOAD_COLUMNS}, v.vehicle_number, v.customer_id, c.full_name AS customer_name, c.phone AS customer_phone
+     FROM vehicle_uploads u JOIN vehicles v ON v.id=u.vehicle_id LEFT JOIN accounts c ON c.id=v.customer_id LEFT JOIN accounts rv ON rv.id=u.reviewed_by
+     WHERE ${where} ORDER BY u.created_at DESC LIMIT 300`, values);
+  res.json({ items: rows.map(uploadJson) });
+}));
+app.get('/api/vehicle-uploads/:id/image', requireAccount, asyncRoute(async (req, res) => {
+  if (!/^\d+$/.test(String(req.params.id))) return res.status(404).json({ error: 'Photo not found.' });
+  const { rows } = await pool.query(
+    `SELECT u.file_data, u.mime FROM vehicle_uploads u JOIN vehicles v ON v.id=u.vehicle_id
+     WHERE u.id=$1 AND ($2='admin' OR ($2='staff' AND v.assigned_staff_id=$3) OR ($2='customer' AND v.customer_id=$3))`,
+    [req.params.id, req.account!.role, req.account!.id]);
+  if (!rows[0]) return res.status(404).json({ error: 'Photo not found.' });
+  res.setHeader('Content-Type', rows[0].mime);
+  res.setHeader('Cache-Control', 'private, max-age=3600');
+  res.send(rows[0].file_data);
+}));
+/** Admin / staff verify or reject an upload: {status: 'verified'|'rejected', note}. A rejection tells the customer to upload again. */
+app.patch('/api/vehicle-uploads/:id', requireAccount, requireRole('admin', 'staff'), asyncRoute(async (req, res) => {
+  const status = String(req.body?.status || ''), note = String(req.body?.note || '').trim().slice(0, 500);
+  if (!['verified', 'rejected'].includes(status)) return res.status(400).json({ error: 'Choose Verify or Reject.' });
+  if (status === 'rejected' && !note) return res.status(400).json({ error: 'Tell the customer why (for example: photo is blurred).' });
+  if (!/^\d+$/.test(String(req.params.id))) return res.status(404).json({ error: 'Upload not found.' });
+  const { rows } = await pool.query(
+    `UPDATE vehicle_uploads u SET status=$1, review_note=$2, reviewed_by=$3, reviewed_at=NOW() FROM vehicles v
+     WHERE u.id=$4 AND v.id=u.vehicle_id AND v.deleted_at IS NULL AND ($5='admin' OR v.assigned_staff_id=$3)
+     RETURNING u.id, u.kind, v.id AS vehicle_id, v.vehicle_number, v.customer_id`,
+    [status, note, req.account!.id, req.params.id, req.account!.role]);
+  if (!rows[0]) return res.status(404).json({ error: 'Upload not found or not assigned to you.' });
+  const r = rows[0], label = UPLOAD_LABELS[r.kind as UploadKind];
+  await logActivity(req, req.account!.id, `vehicle_upload_${status}`, `${label} for ${r.vehicle_number} ${status}${note ? `: ${note}` : ''}`);
+  if (r.customer_id) void notifyCustomer(r.customer_id, status === 'verified' ? `${label} verified` : `${label} needs a new photo`,
+    status === 'verified' ? `Your ${label.toLowerCase()} for ${r.vehicle_number} is verified.` : `Please upload your ${label.toLowerCase()} for ${r.vehicle_number} again. ${note}`,
+    { type: 'update', vehicle_id: String(r.vehicle_id) });
+  res.json({ items: await listUploads(String(r.vehicle_id)) });
 }));
 
 // Notification channels test triggers

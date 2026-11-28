@@ -43,6 +43,7 @@ async function cleanup() {
   await pool.query("DELETE FROM vehicles WHERE vehicle_number LIKE 'SECTEST%'");
   await pool.query("DELETE FROM otp_codes WHERE phone LIKE '+9190000001%'");
   await pool.query("DELETE FROM activity_logs WHERE account_id IN (SELECT id FROM accounts WHERE email LIKE '%@security.test')");
+  await pool.query("DELETE FROM customer_notifications WHERE account_id IN (SELECT id FROM accounts WHERE email LIKE '%@security.test')");
   await pool.query("DELETE FROM accounts WHERE email LIKE '%@security.test'");
   await pool.query("UPDATE settings SET value='false'::jsonb WHERE key='two_factor_admin_staff'");
 }
@@ -58,15 +59,12 @@ after(async () => {
   await pool.end();
 });
 
-test('OTP registration never signs into an existing staff account', async () => {
-  await account('staff', 1);
-  const request = await api('/api/auth/otp/request', { phone: phone(1), purpose: 'register' });
-  assert.equal(request.status, 409);
-  await plantOtp(1, 'register');
-  const verify = await api('/api/auth/otp/verify', { phone: phone(1), code: '123456', purpose: 'register', full_name: 'Intruder', accept_terms: true });
-  assert.notEqual(verify.status, 200);
-  assert.notEqual(verify.status, 201);
-  assert.equal(verify.data.account, undefined);
+test('there is no WhatsApp / SMS code sign-in, sign-up or reset any more', async () => {
+  await account('customer', 1);
+  for (const path of ['/api/auth/otp/request', '/api/auth/otp/verify', '/api/auth/reset-password-otp']) {
+    const r = await api(path, { phone: phone(1), purpose: 'login', code: '123456' });
+    assert.equal(r.status, 404, path);
+  }
 });
 
 test('two-step verification cannot be skipped when staff have no phone', async () => {
@@ -87,22 +85,35 @@ test('two-step verification is required for staff when switched on', async () =>
   await pool.query("UPDATE settings SET value='false'::jsonb WHERE key='two_factor_admin_staff'");
 });
 
-test('phone password reset only changes the customer account', async () => {
-  await account('staff', 4);
-  await plantOtp(4, 'reset');
-  const reset = await api('/api/auth/reset-password-otp', { phone: phone(4), code: '123456', new_password: 'Another-pass-123' });
-  assert.equal(reset.status, 404);
-  const login = await api('/api/auth/login', { identifier: 'staff4@security.test', password: PASSWORD });
-  assert.equal(login.status, 200, 'staff password must be unchanged');
+test('password recovery by date of birth only works for customers, with the right details', async () => {
+  const staff = await account('staff', 4);
+  await pool.query("UPDATE accounts SET date_of_birth='1990-05-01' WHERE id=$1", [staff]);
+  const asStaff = await api('/api/auth/recover-password', { phone: phone(4), date_of_birth: '1990-05-01', proof: '', new_password: 'Another-pass-123' });
+  assert.equal(asStaff.status, 400);
+  assert.equal((await api('/api/auth/login', { identifier: 'staff4@security.test', password: PASSWORD })).status, 200, 'staff password must be unchanged');
+
+  const customer = await account('customer', 5);
+  await pool.query("UPDATE accounts SET date_of_birth='1991-02-03' WHERE id=$1", [customer]);
+  await pool.query("INSERT INTO vehicles(customer_id,vehicle_number,owner_name,approval_status) VALUES($1,'SECTEST0005','Owner','approved')", [customer]);
+  // A vehicle is on file, so the date of birth alone is not enough.
+  const dobOnly = await api('/api/auth/recover-password', { phone: phone(5), date_of_birth: '1991-02-03', proof: '', new_password: 'New-pass-12345' });
+  assert.equal(dobOnly.status, 400);
+  const wrongDob = await api('/api/auth/recover-password', { phone: phone(5), date_of_birth: '1991-02-04', proof: 'SECTEST0005', new_password: 'New-pass-12345' });
+  assert.equal(wrongDob.status, 400);
+  const ok = await api('/api/auth/recover-password', { phone: phone(5), date_of_birth: '03-02-1991', proof: 'sectest 0005', new_password: 'New-pass-12345' });
+  assert.equal(ok.status, 200);
+  assert.equal((await api('/api/auth/login', { identifier: 'customer5@security.test', password: 'New-pass-12345' })).status, 200);
 });
 
-test('OTP cooldown returns 429 with a readable message, not a 500', async () => {
-  await account('customer', 5);
-  const first = await api('/api/auth/otp/request', { phone: phone(5), purpose: 'login' });
-  assert.equal(first.status, 200);
-  const second = await api('/api/auth/otp/request', { phone: phone(5), purpose: 'login' });
-  assert.equal(second.status, 429);
-  assert.match(second.data.error, /wait/i);
+test('password recovery locks after 5 wrong tries for a number', async () => {
+  const customer = await account('customer', 7);
+  await pool.query("UPDATE accounts SET date_of_birth='1985-01-01' WHERE id=$1", [customer]);
+  for (let i = 0; i < 5; i++) {
+    const r = await api('/api/auth/recover-password', { phone: phone(7), date_of_birth: '1985-01-02', proof: '', new_password: 'Guess-pass-123' });
+    assert.equal(r.status, 400);
+  }
+  const locked = await api('/api/auth/recover-password', { phone: phone(7), date_of_birth: '1985-01-01', proof: '', new_password: 'Guess-pass-123' });
+  assert.equal(locked.status, 429, 'even the right answer is refused once locked');
 });
 
 test('staff cannot run or accept Vahan checks on vehicles not assigned to them', async () => {

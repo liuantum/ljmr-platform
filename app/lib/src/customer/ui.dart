@@ -7,17 +7,16 @@ import '../core/widgets.dart';
 /// Document dates a customer can enter and renew, in timeline order (label, vehicle field, renewal document name).
 const List<List<String>> kCustomerDocuments = <List<String>>[
   <String>['Insurance', 'insurance_valid_until', 'Insurance'],
+  <String>['State permit', 'permit_valid_until', 'Permit'],
+  <String>['National permit', 'national_permit_valid_until', 'National permit'],
   <String>['Fitness (FC)', 'fitness_valid_until', 'Fitness certificate'],
   <String>['Road tax', 'tax_valid_until', 'Road tax'],
-  <String>['Permit', 'permit_valid_until', 'Permit'],
-  <String>['National permit', 'national_permit_valid_until', 'National permit'],
   <String>['PUC', 'pucc_valid_until', 'PUC certificate'],
-  <String>['LMV / MCWG licence', 'lmv_mcmg_valid_until', 'LMV / MC / MG'],
-  <String>['TRANS licence', 'transport_valid_until', 'Transport certificate'],
 ];
+// The driving licence (LMV / MCWG, TRANS) is the customer's own record: Profile > My driving licence.
 
-/// Dates that are not on the Vahan RC; JMR adds them by hand when the owner has them.
-const Set<String> kOptionalDocFields = <String>{'permit_valid_until', 'national_permit_valid_until', 'lmv_mcmg_valid_until', 'transport_valid_until'};
+/// Vehicle documents listed only when a date is on file (none at the moment: permits always show, as "Not on file" when missing).
+const Set<String> kOptionalDocFields = <String>{};
 
 /// Whether to list a document for this vehicle: RC dates always, optional ones only when a date is on file.
 bool showDocument(Json vehicle, String field) => !kOptionalDocFields.contains(field) || parseDate(vehicle[field]) != null;
@@ -205,10 +204,15 @@ PreferredSizeWidget redAppBar(String title, {List<Widget> actions = const <Widge
 
 /// A date picker laid out like a text field. Shows "Not set" when empty.
 class DateField extends StatelessWidget {
-  const DateField({super.key, required this.label, required this.value, required this.onChanged});
+  const DateField({super.key, required this.label, required this.value, required this.onChanged, this.firstDate, this.lastDate, this.initialDate, this.clearable = true});
   final String label;
   final DateTime? value;
   final ValueChanged<DateTime?> onChanged;
+  final DateTime? firstDate;
+  final DateTime? lastDate;
+  /// Where the calendar opens when no date is set (e.g. 30 years ago for a date of birth).
+  final DateTime? initialDate;
+  final bool clearable;
 
   @override
   Widget build(BuildContext context) {
@@ -216,11 +220,16 @@ class DateField extends StatelessWidget {
       borderRadius: BorderRadius.circular(10),
       onTap: () async {
         final DateTime now = DateTime.now();
+        final DateTime first = firstDate ?? DateTime(now.year - 20), last = lastDate ?? DateTime(now.year + 30);
+        DateTime start = value ?? initialDate ?? now;
+        if (start.isBefore(first)) start = first;
+        if (start.isAfter(last)) start = last;
         final DateTime? picked = await showDatePicker(
           context: context,
-          initialDate: value ?? now,
-          firstDate: DateTime(now.year - 20),
-          lastDate: DateTime(now.year + 30),
+          initialDate: start,
+          firstDate: first,
+          lastDate: last,
+          initialDatePickerMode: initialDate != null && value == null ? DatePickerMode.year : DatePickerMode.day,
           helpText: label,
         );
         if (picked != null) onChanged(picked);
@@ -230,7 +239,7 @@ class DateField extends StatelessWidget {
           labelText: label,
           isDense: true,
           prefixIcon: const Icon(Icons.event_outlined, size: 20),
-          suffixIcon: value == null ? null : IconButton(tooltip: 'Clear $label', icon: const Icon(Icons.close, size: 18), onPressed: () => onChanged(null)),
+          suffixIcon: value == null || !clearable ? null : IconButton(tooltip: 'Clear $label', icon: const Icon(Icons.close, size: 18), onPressed: () => onChanged(null)),
         ),
         child: Text(value == null ? 'Not set' : formatDate(isoDate(value!)), style: TextStyle(color: value == null ? kMuted : null)),
       ),
@@ -248,4 +257,26 @@ String timeAgo(dynamic value) {
   if (d.inHours < 24) return '${d.inHours} h ago';
   if (d.inDays < 7) return '${d.inDays} d ago';
   return formatDate(value);
+}
+
+/// Date-of-birth picker: opens on a year list, 16 to 100 years ago.
+class DobField extends StatelessWidget {
+  const DobField({super.key, required this.value, required this.onChanged, this.label = 'Date of birth'});
+  final DateTime? value;
+  final ValueChanged<DateTime?> onChanged;
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    final DateTime now = DateTime.now();
+    return DateField(
+      label: label,
+      value: value,
+      onChanged: onChanged,
+      firstDate: DateTime(now.year - 100),
+      lastDate: DateTime(now.year - 16, now.month, now.day),
+      initialDate: DateTime(now.year - 30),
+      clearable: false,
+    );
+  }
 }

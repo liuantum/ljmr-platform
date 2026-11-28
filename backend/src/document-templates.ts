@@ -56,10 +56,16 @@ export const FIELD_CATALOGUE: Record<string, string> = {
   driving_license: 'Licence number',
   lmv_mcmg_valid_until: 'LMV / MCWG valid until',
   transport_valid_until: 'TRANS valid until',
+  date_of_birth: 'Date of birth',
+  licence_classes: 'Vehicle classes',
+  licence_status: 'Licence status',
+  issue_date: 'Licence issued on',
 };
+/** Fields that only belong on the Licence Card. */
+const LICENCE_ONLY = ['driving_license', 'lmv_mcmg_valid_until', 'transport_valid_until', 'date_of_birth', 'licence_classes', 'licence_status', 'issue_date'];
 export const TEMPLATE_FIELDS: Record<TemplateKey, string[]> = {
-  rc: Object.keys(FIELD_CATALOGUE).filter(k => !['driving_license', 'lmv_mcmg_valid_until', 'transport_valid_until'].includes(k)),
-  dl: ['owner_name', 'owner_phone', 'driving_license', 'lmv_mcmg_valid_until', 'transport_valid_until', 'registering_authority'],
+  rc: Object.keys(FIELD_CATALOGUE).filter(k => !LICENCE_ONLY.includes(k)),
+  dl: ['owner_name', 'owner_phone', 'driving_license', 'date_of_birth', 'licence_classes', 'licence_status', 'issue_date', 'lmv_mcmg_valid_until', 'transport_valid_until', 'registering_authority'],
 };
 
 export const DEFAULT_TEMPLATES: Record<TemplateKey, DocumentTemplate> = {
@@ -85,7 +91,7 @@ export const DEFAULT_TEMPLATES: Record<TemplateKey, DocumentTemplate> = {
     color: '#D92D20',
     show_qr: true,
     show_validity: true,
-    fields: ['owner_name', 'driving_license', 'owner_phone', 'lmv_mcmg_valid_until', 'transport_valid_until'],
+    fields: ['owner_name', 'date_of_birth', 'licence_classes', 'lmv_mcmg_valid_until', 'transport_valid_until', 'owner_phone'],
     footer: '',
     statement: '',
     signatory_name: '',
@@ -155,7 +161,7 @@ const isLtt = (v: any) => latin(v.tax_valid_until_text).toUpperCase() === 'LTT' 
 /** How one field prints. */
 function fieldValue(v: any, key: string): string {
   const raw = latin(v[key]);
-  if (key.endsWith('_date') || key.endsWith('_until')) return fmtDate(v[key]);
+  if (key.endsWith('_date') || key.endsWith('_until') || key === 'date_of_birth') return fmtDate(v[key]);
   if (key === 'sale_amount') return raw ? `Rs ${Number(raw).toLocaleString('en-IN', { maximumFractionDigits: 0 })}` : '-';
   if (['unladen_weight', 'wheelbase', 'seat_capacity', 'cylinder_count'].includes(key)) return raw ? raw.replace(/\.0+$/, '') : '-';
   if (key === 'vehicle_type') return ({ T: 'Transport', N: 'Non-transport' } as Record<string, string>)[raw.toUpperCase()] || raw || '-';
@@ -215,7 +221,7 @@ function qrTarget(v: any, branding: SummaryBranding, site: string) {
 /** A short reference printed on the document, e.g. JMR-CERT-GJ12BT6533-20261119. */
 export function documentNumber(key: TemplateKey, v: any, now = new Date()) {
   const ymd = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}${String(now.getDate()).padStart(2, '0')}`;
-  return `JMR-${{ rc: 'RC', dl: 'DL' }[key]}-${latin(v.vehicle_number).toUpperCase().replace(/[^A-Z0-9]/g, '')}-${ymd}`;
+  return `JMR-${{ rc: 'RC', dl: 'DL' }[key]}-${latin(key === 'dl' && v.driving_license ? v.driving_license : v.vehicle_number).toUpperCase().replace(/[^A-Z0-9]/g, '')}-${ymd}`;
 }
 
 // ---------------------------------------------------------------- card templates (RC and Licence)
@@ -273,8 +279,12 @@ function cardBack(doc: PDFKit.PDFDocument, v: any, t: DocumentTemplate, branding
     }
   }
   if (t.show_qr) {
-    drawQr(doc, qrTarget(v, branding, site), W - 58, 18, 50);
-    doc.fillColor('#6B7280').font('Helvetica').fontSize(3.8).text(site ? 'Scan to check status' : 'Scan for a text copy', W - 62, 70, { width: 58, align: 'center' });
+    // The licence QR holds a short text copy (no date of birth); the RC QR links to the public vehicle status page.
+    const qr = key === 'dl'
+      ? `${latin(branding.business_name)} (JMR information document)\nLicence: ${latin(v.driving_license).toUpperCase()}\nLMV / MCWG: ${fmtDate(v.lmv_mcmg_valid_until)}\nTRANS: ${fmtDate(v.transport_valid_until)}`
+      : qrTarget(v, branding, site);
+    drawQr(doc, qr, W - 58, 18, 50);
+    doc.fillColor('#6B7280').font('Helvetica').fontSize(3.8).text(site && key !== 'dl' ? 'Scan to check status' : 'Scan for a text copy', W - 62, 70, { width: 58, align: 'center' });
   }
   const foot = [latin(t.footer), latin(branding.contact_line)].filter(Boolean).join('  |  ');
   if (foot) doc.fillColor('#374151').font('Helvetica').fontSize(4.6).text(foot, 8, H - 32, { width: W - 16, align: 'center', lineBreak: false, ellipsis: true });
@@ -301,10 +311,25 @@ export async function buildDlCardPdf(v: any, branding: SummaryBranding, t: Docum
   const licence = latin(v.driving_license).toUpperCase();
   const { doc, done } = startDoc(CARD, `${licence || latin(v.vehicle_number)} ${t.name}`, latin(branding.business_name));
   cardHeader(doc, t, branding, logo);
+  // The holder's passport-size photo and signature (uploaded in the app) sit in a column on the right.
+  const photo = Buffer.isBuffer(v.holder_photo) ? v.holder_photo : null, signature = Buffer.isBuffer(v.holder_signature) ? v.holder_signature : null;
+  const side = photo || signature ? 50 : 0, textW = W - 16 - side;
+  if (side) {
+    const x = W - 8 - 44;
+    if (photo) {
+      doc.roundedRect(x, 34, 44, 54, 2).lineWidth(0.5).strokeColor('#D0D5DD').stroke();
+      try { doc.image(photo, x + 1, 35, { fit: [42, 52], align: 'center', valign: 'center' }); } catch { /* unreadable image: leave the frame empty */ }
+    }
+    if (signature) {
+      doc.rect(x, 91, 44, 17).fill('#FFFFFF');
+      try { doc.image(signature, x + 1, 92, { fit: [42, 15], align: 'center', valign: 'center' }); } catch { /* skip */ }
+      doc.fillColor('#6B7280').font('Helvetica').fontSize(3.6).text('Holder signature', x, 109.5, { width: 44, align: 'center', lineBreak: false });
+    }
+  }
   doc.fillColor('#6B7280').font('Helvetica').fontSize(4.6).text('LICENCE NUMBER', 8, 35, { characterSpacing: 0.4 });
-  doc.fillColor('#111827').font('Helvetica-Bold').fontSize(12).text(licence || '-', 8, 41, { width: W - 16, lineBreak: false, ellipsis: true });
-  if (t.subtitle) doc.fillColor('#6B7280').font('Helvetica').fontSize(4.8).text(latin(t.subtitle), 8, 55, { width: W - 16, lineBreak: false, ellipsis: true });
-  cardFields(doc, v, t.fields.filter(k => k !== 'driving_license'), 8, 64, W - 16, H - 34);
+  doc.fillColor('#111827').font('Helvetica-Bold').fontSize(12).text(licence || '-', 8, 41, { width: textW, lineBreak: false, ellipsis: true });
+  if (t.subtitle) doc.fillColor('#6B7280').font('Helvetica').fontSize(4.8).text(latin(t.subtitle), 8, 55, { width: textW, lineBreak: false, ellipsis: true });
+  cardFields(doc, v, t.fields.filter(k => k !== 'driving_license'), 8, 64, textW, H - 34);
   cardNotice(doc);
   cardBack(doc, v, t, branding, site, now, 'dl');
   doc.end();
@@ -399,4 +424,5 @@ export const SAMPLE_VEHICLE = {
   insurance_valid_until: '2027-06-03', fitness_valid_until: '2027-08-23', pucc_valid_until: '2026-10-12', tax_valid_until: null, tax_valid_until_text: 'LTT',
   present_address: '****************', permanent_address: '****************', driving_license: 'GJ1220100012345',
   lmv_mcmg_valid_until: '2030-05-14', transport_valid_until: '2027-01-31',
+  date_of_birth: '1990-01-01', licence_classes: 'MCWG, LMV, TRANS', licence_status: 'ACTIVE', issue_date: '2010-05-15',
 };

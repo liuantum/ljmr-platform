@@ -11,6 +11,8 @@ import { pool } from '../src/db.js';
 let server: Server;
 let base = '';
 const PASSWORD = 'Feedocs-test-pass-1';
+// The smallest valid JPEG (1x1 px), as the app would send after shrinking a photo.
+const JPEG_1PX = '/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAP//////////////////////////////////////////////////////////////////////////////////////wgALCAABAAEBAREA/8QAFBABAAAAAAAAAAAAAAAAAAAAAP/aAAgBAQABPxA=';
 const PDF = `data:application/pdf;base64,${Buffer.from('%PDF-1.4\n%test\n').toString('base64')}`;
 
 async function api(path: string, method: string, body?: unknown, cookie?: string) {
@@ -37,6 +39,7 @@ async function cleanup() {
   await pool.query("DELETE FROM activity_logs WHERE account_id IN (SELECT id FROM accounts WHERE email LIKE '%@feedocs.test')");
   await pool.query("DELETE FROM customer_notifications WHERE account_id IN (SELECT id FROM accounts WHERE email LIKE '%@feedocs.test')");
   await pool.query("DELETE FROM auth_sessions WHERE account_id IN (SELECT id FROM accounts WHERE email LIKE '%@feedocs.test')");
+  await pool.query("DELETE FROM customer_licences WHERE account_id IN (SELECT id FROM accounts WHERE email LIKE '%@feedocs.test')");
   await pool.query("DELETE FROM accounts WHERE email LIKE '%@feedocs.test'");
 }
 
@@ -61,10 +64,65 @@ async function verifiedLicence(email: string, licence: string) {
   await pool.query("INSERT INTO licence_checks(account_id, driving_license, lmv_mcmg_valid_until) VALUES($1,$2,'2039-12-19')", [id, licence]);
 }
 
-test('customers must give a driving licence when they add a vehicle', async () => {
-  const add = await api('/api/customer/vehicles', 'POST', { vehicle_number: 'FDTEST09', owner_name: 'No Licence', owner_phone: '9811112222' }, customer);
-  assert.equal(add.status, 400);
-  assert.match(add.data.error, /driving licence/i);
+test('the driving licence is the customer\'s own record, copied onto vehicles they add', async () => {
+  const noLicence = await api('/api/customer/vehicles', 'POST', { vehicle_number: 'FDTEST09', owner_name: 'No Licence', owner_phone: '9811112222' }, customer);
+  assert.equal(noLicence.status, 201, 'a licence is no longer needed to add a vehicle');
+  // Lookup is off in tests, so the number and dates are taken as typed.
+  const bad = await api('/api/customer/licence', 'POST', { driving_license: 'TS2082019', date_of_birth: '2015-01-01' }, customer);
+  assert.equal(bad.status, 400);
+  const saved = await api('/api/customer/licence', 'POST', { driving_license: 'ts20 8201 9001 4925', date_of_birth: '1990-04-05', holder_name: 'Fee Owner', lmv_mcmg_valid_until: '2039-12-19' }, customer);
+  assert.equal(saved.status, 200);
+  assert.equal(saved.data.licence.driving_license, 'TS20820190014925');
+  const v = (await pool.query("SELECT driving_license, lmv_mcmg_valid_until::text AS lmv FROM vehicles WHERE vehicle_number='FDTEST09'")).rows[0];
+  assert.deepEqual([v.driving_license, v.lmv], ['TS20820190014925', '2039-12-19']);
+  const dob = (await pool.query("SELECT date_of_birth::text AS d FROM accounts WHERE email='customer1@feedocs.test'")).rows[0].d;
+  assert.equal(dob, '1990-04-05', 'the licence date of birth is used for password recovery');
+  // Photo and signature go on the JMR Licence Card.
+  assert.equal((await api('/api/customer/licence/photo', 'POST', { image: JPEG_1PX }, customer)).status, 200);
+  assert.equal((await api('/api/customer/licence/signature', 'POST', { image: JPEG_1PX }, customer)).status, 200);
+  assert.equal((await api('/api/customer/licence/photo', 'POST', { image: Buffer.from('not an image').toString('base64') }, customer)).status, 400);
+  const card = await fetch(`${base}/api/customer/licence/card.pdf`, { headers: { Cookie: customer } });
+  assert.equal(card.status, 200);
+  assert.equal((await card.arrayBuffer()).byteLength > 1000, true);
+  // Other customers never see it; admins do.
+  const ownerId = (await pool.query("SELECT id FROM accounts WHERE email='customer1@feedocs.test'")).rows[0].id;
+  assert.equal((await api(`/api/customers/${ownerId}/licence`, 'GET', undefined, otherCustomer)).status, 403);
+  const asAdmin = await api(`/api/customers/${ownerId}/licence`, 'GET', undefined, admin);
+  assert.equal(asAdmin.status, 200);
+  assert.equal(asAdmin.data.licence.has_photo, true);
+  assert.equal((await api('/api/download-links', 'POST', { kind: 'my_licence' }, customer)).status, 201);
+});
+
+test('PUC and road tax renewals need the C-book (and a front photo for PUC); staff verify them', async () => {
+  const id = (await pool.query("SELECT id FROM vehicles WHERE vehicle_number='FDTEST09'")).rows[0].id;
+  // Pay by UPI reference: needs JMR's UPI details on file (restored afterwards).
+  const saved = (await pool.query("SELECT value FROM settings WHERE key='payment_instructions'")).rows[0]?.value;
+  await pool.query(`INSERT INTO settings(key,value) VALUES('payment_instructions','{"upi_id":"jmr@upi"}'::jsonb) ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value`);
+  const pay = (documents: string[]) => api('/api/customer/payments/manual', 'POST', { vehicle_id: id, documents, utr: 'UTR12345', paid_on: '2026-11-27' }, customer);
+  const blocked = await pay(['PUC certificate']);
+  assert.equal(blocked.status, 409);
+  assert.deepEqual(blocked.data.missing_uploads.sort(), ['rc_book', 'vehicle_front']);
+  assert.equal((await api(`/api/customer/vehicles/${id}/uploads`, 'POST', { kind: 'rc_book', image: JPEG_1PX }, otherCustomer)).status, 404);
+  const up = await api(`/api/customer/vehicles/${id}/uploads`, 'POST', { kind: 'rc_book', image: JPEG_1PX }, customer);
+  assert.equal(up.status, 201);
+  const taxNow = await pay(['Road tax']);
+  assert.equal(taxNow.data.missing_uploads, undefined, 'road tax only needs the C-book');
+  const stillPuc = await pay(['PUC certificate']);
+  assert.deepEqual(stillPuc.data.missing_uploads, ['vehicle_front']);
+  // The admin sees it in the queue and rejects it with a reason; a rejected photo counts as missing again.
+  const queue = await api('/api/vehicle-uploads?status=pending', 'GET', undefined, admin);
+  const item = queue.data.items.find((x: any) => x.vehicle_number === 'FDTEST09');
+  assert.ok(item);
+  assert.equal((await api(`/api/vehicle-uploads/${item.id}`, 'PATCH', { status: 'rejected' }, admin)).status, 400, 'a reason is required');
+  assert.equal((await api(`/api/vehicle-uploads/${item.id}`, 'PATCH', { status: 'rejected', note: 'Blurred' }, admin)).status, 200);
+  const again = await pay(['Road tax']);
+  assert.deepEqual(again.data.missing_uploads, ['rc_book']);
+  const image = await fetch(`${base}/api/vehicle-uploads/${item.id}/image`, { headers: { Cookie: otherCustomer } });
+  assert.equal(image.status, 404);
+  assert.equal((await api(`/api/vehicle-uploads/${item.id}`, 'PATCH', { status: 'verified' }, customer)).status, 403);
+  await pool.query("DELETE FROM transactions WHERE vehicle_id=$1", [id]);
+  if (saved === undefined) await pool.query("DELETE FROM settings WHERE key='payment_instructions'");
+  else await pool.query("UPDATE settings SET value=$1::jsonb WHERE key='payment_instructions'", [JSON.stringify(saved)]);
 });
 
 test('a customer-added vehicle owes the registration fee until the payment is confirmed', async () => {

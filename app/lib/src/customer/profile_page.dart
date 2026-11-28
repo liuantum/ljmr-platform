@@ -1,8 +1,10 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../core/api.dart';
+import '../core/format.dart';
 import '../core/session.dart';
 import '../core/widgets.dart';
+import 'ui.dart';
 
 /// Profile and password, used by customers, staff and admins.
 class ProfilePage extends StatelessWidget {
@@ -46,6 +48,8 @@ class _ProfileFormState extends State<_ProfileForm> {
     for (final (String, String) k in _keys) k.$1: TextEditingController(text: '${widget.profile[k.$1] ?? ''}'),
   };
   late bool _whatsapp = widget.profile['whatsapp_opt_in'] == true;
+  // Customers reset a forgotten password with their date of birth (no WhatsApp code).
+  late DateTime? _dob = parseDate(widget.profile['date_of_birth']);
   bool _busy = false;
 
   bool get _isCustomer => '${widget.profile['role']}' == 'customer';
@@ -65,6 +69,7 @@ class _ProfileFormState extends State<_ProfileForm> {
       () => ApiClient.instance.patch('/api/profile', <String, dynamic>{
         for (final MapEntry<String, TextEditingController> e in _c.entries) e.key: e.value.text.trim(),
         if (_isCustomer) 'whatsapp_opt_in': _whatsapp,
+        if (_isCustomer && _dob != null) 'date_of_birth': isoDate(_dob!),
       }),
       success: 'Profile saved.',
     );
@@ -84,6 +89,13 @@ class _ProfileFormState extends State<_ProfileForm> {
               padding: const EdgeInsets.only(bottom: 12),
               child: TextField(controller: _c[k.$1], decoration: inputStyle(k.$2)),
             ),
+          if (_isCustomer) ...<Widget>[
+            DobField(value: _dob, onChanged: (DateTime? d) => setState(() => _dob = d)),
+            const Padding(
+              padding: EdgeInsets.only(top: 4, bottom: 8),
+              child: Text('Used to reset your password if you forget it.', style: TextStyle(color: kMuted, fontSize: 12)),
+            ),
+          ],
           if (_isCustomer)
             SwitchListTile(
               contentPadding: EdgeInsets.zero,

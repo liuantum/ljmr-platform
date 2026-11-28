@@ -67,8 +67,8 @@ class DownloadButtons extends StatelessWidget {
         final List<Json> items =
             snap.data ??
             <Json>[
-              <String, dynamic>{'kind': 'card', 'name': 'JMR RC Card', 'enabled': true},
-              <String, dynamic>{'kind': 'licence', 'name': 'JMR Licence Card', 'enabled': true},
+              <String, dynamic>{'kind': 'rc_html', 'name': 'RC Card (Govt. Format)', 'enabled': true},
+              <String, dynamic>{'kind': 'dl_html', 'name': 'DL Card (Govt. Format)', 'enabled': true},
             ];
         final List<Json> shown = items.where((Json t) => t['enabled'] == true && (t['kind'] != 'licence' || hasLicence)).toList();
         if (shown.isEmpty) return const Text('No documents are available right now.', style: TextStyle(color: kMuted));

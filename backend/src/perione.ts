@@ -171,8 +171,21 @@ export function mapRcRecord(raw: any): Record<string, any> {
       out[field] = field === 'vehicle_number' ? text.toUpperCase().replace(/\s+/g, '') : text;
     }
   }
+  // Permit validity: PeriOne is adding these to the RC reply. Accept the likely key names; the first date found wins.
+  for (const [field, paths] of Object.entries(PERMIT_PATHS)) {
+    for (const path of paths) {
+      const date = normalizeDateStr(rc[path]);
+      if (date) { out[field] = date; break; }
+    }
+  }
   return out;
 }
+
+/** RC keys that may carry the state permit and the national (all-India) permit validity. */
+export const PERMIT_PATHS: Record<'permit_valid_until' | 'national_permit_valid_until', string[]> = {
+  permit_valid_until: ['rcPermitValidUpto', 'rcPermitValidUpTo', 'rcPermitUpto', 'rcStatePermitUpto', 'rcStatePermitValidUpto', 'statePermitValidUpto', 'permitValidUpto'],
+  national_permit_valid_until: ['rcNpUpto', 'rcNpValidUpto', 'rcNationalPermitUpto', 'rcNationalPermitValidUpto', 'nationalPermitValidUpto', 'npValidUpto'],
+};
 
 /**
  * Maps a PeriOne driving-licence reply to JMR fields. Seen shape:
@@ -579,7 +592,8 @@ export async function runWeeklyReVerification(limit = 20): Promise<{ checkedCoun
   const api = (await pool.query("SELECT enabled FROM perione_api_configs WHERE api_key = 'vehicledetailsbynumber'")).rows[0];
   if (!isConfigured || !api?.enabled) return { checkedCount: 0, updatedCount: 0, notifiedCount: 0 };
   const { rows: vehicles } = await pool.query(
-    `SELECT id, vehicle_number, customer_id, assigned_staff_id, insurance_valid_until, fitness_valid_until, tax_valid_until, pucc_valid_until
+    `SELECT id, vehicle_number, customer_id, assigned_staff_id, insurance_valid_until, fitness_valid_until, tax_valid_until, pucc_valid_until,
+            permit_valid_until, national_permit_valid_until
      FROM vehicles
      WHERE approval_status = 'approved' AND deleted_at IS NULL
      ORDER BY vahan_checked_at ASC NULLS FIRST
@@ -592,6 +606,7 @@ export async function runWeeklyReVerification(limit = 20): Promise<{ checkedCoun
   let notifiedCount = 0;
   const labels: Record<string, string> = {
     insurance_valid_until: 'Insurance', fitness_valid_until: 'Fitness', tax_valid_until: 'Road tax', pucc_valid_until: 'PUC',
+    permit_valid_until: 'State permit', national_permit_valid_until: 'National permit',
   };
 
   for (const v of vehicles) {

@@ -6,6 +6,7 @@ import '../core/brand.dart';
 import '../core/session.dart';
 import '../core/widgets.dart';
 import '../customer/profile_page.dart';
+import 'customer_records.dart';
 import 'dashboard_page.dart';
 import 'fines_page.dart';
 import 'messaging.dart';
@@ -54,6 +55,7 @@ class _ManagementShellState extends State<ManagementShell> {
       _Section('Vehicles', Icons.directions_car_outlined, () => ManagementVehiclesPage(account: a)),
       _Section('Reminders', Icons.event_note_outlined, () => const RemindersPage()),
       _Section('Renewal requests', Icons.autorenew, () => RenewalRequestsPage(account: a)),
+      _Section('Photo checks', Icons.photo_library_outlined, () => PhotoChecksPage(account: a)),
       _Section('Customers', Icons.people_outline, () => CustomersPage(account: a)),
       _Section('Payments', Icons.receipt_long_outlined, () => const PaymentsAdminPage()),
       _Section('Fines', Icons.gavel_outlined, () => ManagementFinesPage(account: a)),
@@ -76,6 +78,7 @@ class _ManagementShellState extends State<ManagementShell> {
       _Section('Vehicles', Icons.directions_car_outlined, () => ManagementVehiclesPage(account: a)),
       _Section('Reminders', Icons.event_note_outlined, () => const RemindersPage()),
       _Section('Renewal requests', Icons.autorenew, () => RenewalRequestsPage(account: a)),
+      _Section('Photo checks', Icons.photo_library_outlined, () => PhotoChecksPage(account: a)),
       _Section('Customers', Icons.people_outline, () => CustomersPage(account: a)),
       _Section('Fines', Icons.gavel_outlined, () => ManagementFinesPage(account: a)),
       _Section('Messaging', Icons.forum_outlined, () => MessagingPage(account: a)),

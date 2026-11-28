@@ -3,8 +3,10 @@ import 'package:material_ui/material_ui.dart';
 import '../core/api.dart';
 import '../core/brand.dart';
 import '../core/config.dart';
+import '../core/format.dart';
 import '../core/session.dart';
 import '../core/widgets.dart';
+import '../customer/ui.dart' show DobField;
 import '../public/site_art.dart';
 import '../public/site_pages.dart' show SceneCard;
 import '../public/site_style.dart';
@@ -282,14 +284,10 @@ class _LoginFormState extends State<_LoginForm> {
   final GlobalKey<FormState> _form = GlobalKey<FormState>();
   final TextEditingController _id = TextEditingController();
   final TextEditingController _password = TextEditingController();
-  final TextEditingController _otpCode = TextEditingController();
   bool _busy = false;
   bool _hide = true;
   bool _remember = true;
-  bool _useOtp = false;
-  bool _otpSent = false;
   String? _error;
-  String? _info;
 
   @override
   void initState() {
@@ -301,53 +299,7 @@ class _LoginFormState extends State<_LoginForm> {
   void dispose() {
     _id.dispose();
     _password.dispose();
-    _otpCode.dispose();
     super.dispose();
-  }
-
-  Future<void> _requestLoginOtp() async {
-    final String phone = _id.text.trim();
-    final String digits = phone.replaceAll(RegExp(r'\D'), '');
-    if (digits.length < 10) {
-      setState(() => _error = 'Enter a valid 10-digit mobile number.');
-      return;
-    }
-    setState(() {
-      _busy = true;
-      _error = null;
-      _info = null;
-    });
-    try {
-      final Json res = await ApiClient.instance.post('/api/auth/otp/request', <String, dynamic>{'phone': phone, 'purpose': 'login'});
-      setState(() {
-        _otpSent = true;
-        _info = 'OTP sent via ${(res['channel'] ?? 'WhatsApp').toString().toUpperCase()}. Enter the 6-digit code below.';
-      });
-    } on ApiException catch (err) {
-      setState(() => _error = err.message);
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
-  }
-
-  Future<void> _verifyLoginOtp() async {
-    final String code = _otpCode.text.trim();
-    if (code.length != 6) {
-      setState(() => _error = 'Enter the 6-digit code.');
-      return;
-    }
-    setState(() {
-      _busy = true;
-      _error = null;
-    });
-    try {
-      await AppSession.instance.loginWithOtp(_id.text.trim(), code, remember: _remember);
-      if (mounted) Navigator.of(context).popUntil((Route<dynamic> route) => route.isFirst);
-    } on ApiException catch (err) {
-      setState(() => _error = err.message);
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
   }
 
   Future<bool?> _show2FaDialog(TwoFactorChallenge challenge) {
@@ -460,37 +412,15 @@ class _LoginFormState extends State<_LoginForm> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: <Widget>[
             if (_error != null) Notice(_error!),
-            if (_info != null) Notice(_info!, success: true),
-            Row(
-              children: <Widget>[
-                Expanded(
-                  child: SegmentedButton<bool>(
-                    showSelectedIcon: false,
-                    style: SegmentedButton.styleFrom(selectedBackgroundColor: kBrand.withValues(alpha: 0.12), selectedForegroundColor: kBrand),
-                    segments: const <ButtonSegment<bool>>[
-                      ButtonSegment<bool>(value: false, label: Text('Password')),
-                      ButtonSegment<bool>(value: true, label: Text('WhatsApp OTP')),
-                    ],
-                    selected: <bool>{_useOtp},
-                    onSelectionChanged: (Set<bool> v) => setState(() {
-                      _useOtp = v.first;
-                      _error = null;
-                      _info = null;
-                    }),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 14),
             TextFormField(
               controller: _id,
-              keyboardType: _useOtp ? TextInputType.phone : TextInputType.emailAddress,
+              keyboardType: TextInputType.emailAddress,
               autofillHints: const <String>[AutofillHints.email, AutofillHints.telephoneNumber],
-              textInputAction: _useOtp ? TextInputAction.done : TextInputAction.next,
+              textInputAction: TextInputAction.next,
               decoration: InputDecoration(
-                labelText: _useOtp ? 'Mobile number' : 'Mobile number or email',
+                labelText: 'Mobile number or email',
                 isDense: true,
-                prefixIcon: phone || _useOtp
+                prefixIcon: phone
                     ? const Padding(
                         padding: EdgeInsets.only(left: 12, right: 8),
                         child: Row(
@@ -506,83 +436,49 @@ class _LoginFormState extends State<_LoginForm> {
               ),
               validator: (String? v) {
                 final String value = (v ?? '').trim();
-                if (!_useOtp && value.contains('@')) return RegExp(r'^\S+@\S+\.\S+$').hasMatch(value) ? null : 'Enter a valid email address.';
+                if (value.contains('@')) return RegExp(r'^\S+@\S+\.\S+$').hasMatch(value) ? null : 'Enter a valid email address.';
                 final String digits = value.replaceAll(RegExp(r'\D'), '');
                 return digits.length >= 10 ? null : 'Enter your 10-digit mobile number.';
               },
             ),
             const SizedBox(height: 12),
-            if (!_useOtp) ...<Widget>[
-              TextFormField(
-                controller: _password,
-                obscureText: _hide,
-                autofillHints: const <String>[AutofillHints.password],
-                decoration: InputDecoration(
-                  labelText: 'Password',
-                  isDense: true,
-                  prefixIcon: const Icon(Icons.lock_outline),
-                  suffixIcon: IconButton(
-                    tooltip: _hide ? 'Show password' : 'Hide password',
-                    icon: Icon(_hide ? Icons.visibility_outlined : Icons.visibility_off_outlined),
-                    onPressed: () => setState(() => _hide = !_hide),
-                  ),
+            TextFormField(
+              controller: _password,
+              obscureText: _hide,
+              autofillHints: const <String>[AutofillHints.password],
+              decoration: InputDecoration(
+                labelText: 'Password',
+                isDense: true,
+                prefixIcon: const Icon(Icons.lock_outline),
+                suffixIcon: IconButton(
+                  tooltip: _hide ? 'Show password' : 'Hide password',
+                  icon: Icon(_hide ? Icons.visibility_outlined : Icons.visibility_off_outlined),
+                  onPressed: () => setState(() => _hide = !_hide),
                 ),
-                validator: (String? v) => (v == null || v.isEmpty) ? 'Enter your password.' : null,
-                onFieldSubmitted: (_) => _submit(),
               ),
-              const SizedBox(height: 4),
-              Row(
-                children: <Widget>[
-                  if (AppConfig.isMobileApp) ...<Widget>[
-                    Checkbox(value: _remember, onChanged: (bool? v) => setState(() => _remember = v ?? true)),
-                    const Text('Remember me'),
-                  ],
-                  const Spacer(),
-                  TextButton(
-                    onPressed: _busy
-                        ? null
-                        : () =>
-                              Navigator.of(context)
-                                  .push(MaterialPageRoute<void>(builder: (_) => ForgotPasswordScreen(email: _id.text.contains('@') ? _id.text.trim() : ''))),
-                    child: const Text('Forgot password?'),
-                  ),
+              validator: (String? v) => (v == null || v.isEmpty) ? 'Enter your password.' : null,
+              onFieldSubmitted: (_) => _submit(),
+            ),
+            const SizedBox(height: 4),
+            Row(
+              children: <Widget>[
+                if (AppConfig.isMobileApp) ...<Widget>[
+                  Checkbox(value: _remember, onChanged: (bool? v) => setState(() => _remember = v ?? true)),
+                  const Text('Remember me'),
                 ],
-              ),
-              const SizedBox(height: 8),
-              FilledButton(onPressed: _busy ? null : _submit, child: Text(_busy ? 'Signing in...' : 'Sign in')),
-            ] else ...<Widget>[
-              if (!_otpSent)
-                FilledButton.icon(
-                  onPressed: _busy ? null : _requestLoginOtp,
-                  icon: const Icon(Icons.send_outlined),
-                  label: Text(_busy ? 'Sending OTP...' : 'Send OTP on WhatsApp / SMS'),
-                )
-              else ...<Widget>[
-                TextField(
-                  controller: _otpCode,
-                  keyboardType: TextInputType.number,
-                  maxLength: 6,
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(fontSize: 20, letterSpacing: 6, fontWeight: FontWeight.bold),
-                  decoration: inputStyle('6-digit code'),
-                ),
-                const SizedBox(height: 8),
-                FilledButton(onPressed: _busy ? null : _verifyLoginOtp, child: Text(_busy ? 'Verifying...' : 'Verify & Sign in')),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: <Widget>[
-                    TextButton(onPressed: _busy ? null : _requestLoginOtp, child: const Text('Resend code')),
-                    TextButton(
-                      onPressed: () => setState(() {
-                        _otpSent = false;
-                        _otpCode.clear();
-                      }),
-                      child: const Text('Change mobile number'),
-                    ),
-                  ],
+                const Spacer(),
+                TextButton(
+                  onPressed: _busy
+                      ? null
+                      : () =>
+                            Navigator.of(context)
+                                .push(MaterialPageRoute<void>(builder: (_) => ForgotPasswordScreen(email: _id.text.trim()))),
+                  child: const Text('Forgot password?'),
                 ),
               ],
-            ],
+            ),
+            const SizedBox(height: 8),
+            FilledButton(onPressed: _busy ? null : _submit, child: Text(_busy ? 'Signing in...' : 'Sign in')),
             const SizedBox(height: 8),
             Wrap(
               alignment: WrapAlignment.center,
@@ -620,14 +516,11 @@ class _RegisterFormState extends State<_RegisterForm> {
   final TextEditingController _email = TextEditingController();
   late final TextEditingController _phone = TextEditingController(text: widget.initialPhone ?? '');
   late final TextEditingController _password = TextEditingController(text: widget.initialPassword ?? '');
-  final TextEditingController _otpCode = TextEditingController();
+  DateTime? _dob;
   bool _accept = false;
   bool _hide = true;
   bool _busy = false;
-  bool _otpSent = false;
-  bool _sendingOtp = false;
   String? _error;
-  String? _info;
   Json _legal = <String, dynamic>{};
 
   @override
@@ -643,34 +536,10 @@ class _RegisterFormState extends State<_RegisterForm> {
 
   @override
   void dispose() {
-    for (final TextEditingController c in <TextEditingController>[_name, _email, _phone, _password, _otpCode]) {
+    for (final TextEditingController c in <TextEditingController>[_name, _email, _phone, _password]) {
       c.dispose();
     }
     super.dispose();
-  }
-
-  Future<void> _requestWhatsAppOtp() async {
-    final String digits = _phone.text.replaceAll(RegExp(r'\D'), '');
-    if (digits.length < 10) {
-      setState(() => _error = 'Enter a valid 10-digit mobile number first.');
-      return;
-    }
-    setState(() {
-      _sendingOtp = true;
-      _error = null;
-      _info = null;
-    });
-    try {
-      final Json res = await ApiClient.instance.post('/api/auth/otp/request', <String, dynamic>{'phone': _phone.text.trim(), 'purpose': 'register'});
-      setState(() {
-        _otpSent = true;
-        _info = '6-digit verification code sent via ${(res['channel'] ?? 'WhatsApp').toString().toUpperCase()}. Enter it below.';
-      });
-    } on ApiException catch (e) {
-      setState(() => _error = e.message);
-    } finally {
-      if (mounted) setState(() => _sendingOtp = false);
-    }
   }
 
   void _showPolicy(String title, String key) {
@@ -687,6 +556,10 @@ class _RegisterFormState extends State<_RegisterForm> {
 
   Future<void> _submit() async {
     if (!_form.currentState!.validate()) return;
+    if (_dob == null) {
+      setState(() => _error = 'Choose your date of birth. You will use it to reset your password if you forget it.');
+      return;
+    }
     if (!_accept) {
       setState(() => _error = 'Accept the terms and privacy policy to continue.');
       return;
@@ -700,7 +573,7 @@ class _RegisterFormState extends State<_RegisterForm> {
       'email': _email.text.trim(),
       'phone': _phone.text.trim(),
       'password': _password.text,
-      if (_otpCode.text.trim().isNotEmpty) 'otp_code': _otpCode.text.trim(),
+      'date_of_birth': isoDate(_dob!),
       'accept_terms': true,
       // WhatsApp reminders are on for every new customer; they can switch them off later in Profile.
       'whatsapp_opt_in': true,
@@ -723,7 +596,6 @@ class _RegisterFormState extends State<_RegisterForm> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
           if (_error != null) Notice(_error!),
-          if (_info != null) Notice(_info!, success: true),
           TextFormField(
             controller: _name,
             textCapitalization: TextCapitalization.words,
@@ -734,16 +606,13 @@ class _RegisterFormState extends State<_RegisterForm> {
           TextFormField(
             controller: _phone,
             keyboardType: TextInputType.phone,
-            decoration: InputDecoration(
+            decoration: const InputDecoration(
               labelText: 'Mobile number',
               isDense: true,
-              prefixIcon: const Padding(
+              prefixIcon: Padding(
                 padding: EdgeInsets.only(left: 14, right: 8, top: 12),
                 child: Text('+91', style: TextStyle(fontWeight: FontWeight.w600)),
               ),
-              suffixIcon: !_otpSent
-                  ? TextButton(onPressed: _sendingOtp ? null : _requestWhatsAppOtp, child: Text(_sendingOtp ? 'Sending...' : 'Verify via WhatsApp'))
-                  : const Icon(Icons.check_circle, color: Color(0xFF0F9D7A), size: 20),
             ),
             validator: (String? v) {
               String digits = (v ?? '').replaceAll(RegExp(r'\D'), '');
@@ -751,21 +620,12 @@ class _RegisterFormState extends State<_RegisterForm> {
               return RegExp(r'^[6-9]\d{9}$').hasMatch(digits) ? null : 'Enter a valid 10-digit mobile number.';
             },
           ),
-          if (_otpSent) ...<Widget>[
-            const SizedBox(height: 12),
-            TextFormField(
-              controller: _otpCode,
-              keyboardType: TextInputType.number,
-              maxLength: 6,
-              textAlign: TextAlign.center,
-              style: const TextStyle(fontSize: 18, letterSpacing: 6, fontWeight: FontWeight.bold),
-              decoration: inputStyle(
-                '6-digit WhatsApp OTP',
-                suffix: TextButton(onPressed: _sendingOtp ? null : _requestWhatsAppOtp, child: const Text('Resend')),
-              ),
-              validator: (String? v) => (v == null || v.trim().length != 6) ? 'Enter the 6-digit WhatsApp OTP.' : null,
-            ),
-          ],
+          const SizedBox(height: 12),
+          DobField(value: _dob, onChanged: (DateTime? d) => setState(() => _dob = d)),
+          const Padding(
+            padding: EdgeInsets.only(top: 4),
+            child: Text('Used to reset your password if you forget it.', style: TextStyle(color: kMuted, fontSize: 12)),
+          ),
           const SizedBox(height: 12),
           TextFormField(
             controller: _email,
@@ -812,9 +672,13 @@ class _RegisterFormState extends State<_RegisterForm> {
   }
 }
 
-/// Two steps: request a 6-digit code by email (or SMS), then set a new password with it.
+/// Password reset without WhatsApp.
+/// Customers: mobile number + date of birth + their licence or a vehicle number on the account, then a new password.
+/// Staff and admins: a 6-digit code sent to their email.
 class ForgotPasswordScreen extends StatefulWidget {
   const ForgotPasswordScreen({super.key, this.email = ''});
+
+  /// What was typed on the sign-in form: an email or a mobile number.
   final String email;
 
   @override
@@ -822,93 +686,118 @@ class ForgotPasswordScreen extends StatefulWidget {
 }
 
 class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
-  late final TextEditingController _email = TextEditingController(text: widget.email);
+  late bool _byEmail = widget.email.contains('@');
+  late final TextEditingController _phone = TextEditingController(text: widget.email.contains('@') ? '' : widget.email);
+  late final TextEditingController _email = TextEditingController(text: widget.email.contains('@') ? widget.email : '');
+  final TextEditingController _proof = TextEditingController();
   final TextEditingController _code = TextEditingController();
   final TextEditingController _password = TextEditingController();
   final TextEditingController _repeat = TextEditingController();
+  DateTime? _dob;
   bool _codeSent = false;
+  bool _hide = true;
   bool _busy = false;
   String? _error;
   String? _info;
 
   @override
   void dispose() {
-    for (final TextEditingController c in <TextEditingController>[_email, _code, _password, _repeat]) {
+    for (final TextEditingController c in <TextEditingController>[_phone, _email, _proof, _code, _password, _repeat]) {
       c.dispose();
     }
     super.dispose();
   }
 
-  Future<void> _request() async {
-    final String target = _email.text.trim();
-    final bool isEmail = target.contains('@');
-    final String digits = target.replaceAll(RegExp(r'\D'), '');
-
-    if (!isEmail && digits.length < 10) {
-      setState(() => _error = 'Enter a valid email address or 10-digit mobile number.');
-      return;
-    }
-    setState(() {
-      _busy = true;
-      _error = null;
-    });
-    try {
-      if (isEmail) {
-        await ApiClient.instance.post('/api/auth/forgot-password', <String, dynamic>{'email': target});
-        setState(() {
-          _codeSent = true;
-          _info = 'A 6-digit reset code has been sent to your email. Valid for 20 minutes.';
-        });
-      } else {
-        final Json res = await ApiClient.instance.post('/api/auth/otp/request', <String, dynamic>{'phone': target, 'purpose': 'reset_password'});
-        setState(() {
-          _codeSent = true;
-          _info = 'A 6-digit reset code was sent via ${(res['channel'] ?? 'WhatsApp').toString().toUpperCase()}. Valid for 5 minutes.';
-        });
-      }
-    } on ApiException catch (error) {
-      setState(() => _error = error.message);
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
-  }
-
-  Future<void> _reset() async {
-    final String target = _email.text.trim();
-    final bool isEmail = target.contains('@');
-
+  bool _passwordsOk() {
     // Customers need 8+ characters; the server asks staff and admins for 12+.
     if (_password.text.length < 8) {
       setState(() => _error = 'Choose a password with at least 8 characters.');
-      return;
+      return false;
     }
     if (_password.text != _repeat.text) {
       setState(() => _error = 'The passwords do not match.');
-      return;
+      return false;
     }
+    return true;
+  }
+
+  Future<void> _run(Future<void> Function() action) async {
     setState(() {
       _busy = true;
       _error = null;
+      _info = null;
     });
     try {
-      if (isEmail) {
-        await ApiClient.instance.post('/api/auth/reset-password', <String, dynamic>{'email': target, 'code': _code.text.trim(), 'password': _password.text});
-      } else {
-        await ApiClient.instance.post('/api/auth/reset-password-otp', <String, dynamic>{
-          'phone': target,
-          'code': _code.text.trim(),
-          'password': _password.text,
-        });
-      }
-      if (!mounted) return;
-      showMessage(context, 'Password changed. Sign in with your new password.');
-      Navigator.of(context).pop();
+      await action();
     } on ApiException catch (error) {
-      setState(() => _error = error.message);
+      if (mounted) setState(() => _error = error.message);
     } finally {
       if (mounted) setState(() => _busy = false);
     }
   }
+
+  Future<void> _recoverByPhone() async {
+    if (_phone.text.replaceAll(RegExp(r'\D'), '').length < 10) {
+      setState(() => _error = 'Enter the 10-digit mobile number on your account.');
+      return;
+    }
+    if (_dob == null) {
+      setState(() => _error = 'Choose your date of birth.');
+      return;
+    }
+    if (!_passwordsOk()) return;
+    await _run(() async {
+      await ApiClient.instance.post('/api/auth/recover-password', <String, dynamic>{
+        'phone': _phone.text.trim(),
+        'date_of_birth': isoDate(_dob!),
+        'proof': _proof.text.trim(),
+        'new_password': _password.text,
+      });
+      if (!mounted) return;
+      showMessage(context, 'Password changed. Sign in with your new password.');
+      Navigator.of(context).pop();
+    });
+  }
+
+  Future<void> _sendEmailCode() => _run(() async {
+    if (!RegExp(r'^\S+@\S+\.\S+$').hasMatch(_email.text.trim())) throw ApiException('Enter a valid email address.', 400);
+    await ApiClient.instance.post('/api/auth/forgot-password', <String, dynamic>{'email': _email.text.trim()});
+    setState(() {
+      _codeSent = true;
+      _info = 'If the email is on an account, a 6-digit code is on its way. It is valid for 20 minutes.';
+    });
+  });
+
+  Future<void> _resetByEmail() async {
+    if (!_passwordsOk()) return;
+    await _run(() async {
+      await ApiClient.instance.post('/api/auth/reset-password', <String, dynamic>{'email': _email.text.trim(), 'code': _code.text.trim(), 'password': _password.text});
+      if (!mounted) return;
+      showMessage(context, 'Password changed. Sign in with your new password.');
+      Navigator.of(context).pop();
+    });
+  }
+
+  Widget _newPasswordFields() => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: <Widget>[
+      TextField(
+        controller: _password,
+        obscureText: _hide,
+        decoration: inputStyle(
+          'New password (8+ characters)',
+          suffix: IconButton(
+            tooltip: _hide ? 'Show password' : 'Hide password',
+            icon: Icon(_hide ? Icons.visibility_outlined : Icons.visibility_off_outlined),
+            onPressed: () => setState(() => _hide = !_hide),
+          ),
+        ),
+      ),
+      const SizedBox(height: 12),
+      TextField(controller: _repeat, obscureText: _hide, decoration: inputStyle('Repeat new password')),
+      const SizedBox(height: 16),
+    ],
+  );
 
   @override
   Widget build(BuildContext context) {
@@ -916,30 +805,66 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
       eyebrow: 'Reset password',
       first: 'Back on the road',
       second: 'in a minute.',
-      intro: 'We will send a 6-digit code to your email (or by SMS). Enter it with a new password to sign in again.',
+      intro: 'Confirm a few details from your account and choose a new password. No code needed.',
       title: 'Reset your password',
-      subtitle: 'Enter the email or mobile number on your account.',
+      subtitle: _byEmail ? 'JMR staff and admin: we email you a 6-digit code.' : 'Enter the details on your JMR account.',
       child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: <Widget>[
-                if (_error != null) Notice(_error!),
-                if (_info != null) Notice(_info!, success: true),
-                TextField(controller: _email, enabled: !_codeSent, keyboardType: TextInputType.emailAddress, decoration: inputStyle('Email or mobile number')),
-                const SizedBox(height: 12),
-                if (!_codeSent)
-                  FilledButton(onPressed: _busy ? null : _request, child: Text(_busy ? 'Sending...' : 'Send reset code'))
-                else ...<Widget>[
-                  TextField(controller: _code, keyboardType: TextInputType.number, maxLength: 6, decoration: inputStyle('6-digit code')),
-                  const SizedBox(height: 4),
-                  TextField(controller: _password, obscureText: true, decoration: inputStyle('New password (12+ characters)')),
-                  const SizedBox(height: 12),
-                  TextField(controller: _repeat, obscureText: true, decoration: inputStyle('Repeat new password')),
-                  const SizedBox(height: 16),
-                  FilledButton(onPressed: _busy ? null : _reset, child: Text(_busy ? 'Saving...' : 'Set new password')),
-                  TextButton(onPressed: _busy ? null : _request, child: const Text('Send a new code')),
-                ],
-              ],
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          SegmentedButton<bool>(
+            showSelectedIcon: false,
+            style: SegmentedButton.styleFrom(selectedBackgroundColor: kBrand.withValues(alpha: 0.12), selectedForegroundColor: kBrand),
+            segments: const <ButtonSegment<bool>>[
+              ButtonSegment<bool>(value: false, label: Text('Mobile number')),
+              ButtonSegment<bool>(value: true, label: Text('Email (staff)')),
+            ],
+            selected: <bool>{_byEmail},
+            onSelectionChanged: (Set<bool> v) => setState(() {
+              _byEmail = v.first;
+              _error = null;
+              _info = null;
+            }),
+          ),
+          const SizedBox(height: 14),
+          if (_error != null) Notice(_error!),
+          if (_info != null) Notice(_info!, success: true),
+          if (!_byEmail) ...<Widget>[
+            TextField(controller: _phone, keyboardType: TextInputType.phone, decoration: inputStyle('Mobile number')),
+            const SizedBox(height: 12),
+            DobField(value: _dob, onChanged: (DateTime? d) => setState(() => _dob = d)),
+            const SizedBox(height: 12),
+            TextField(
+              controller: _proof,
+              textCapitalization: TextCapitalization.characters,
+              decoration: inputStyle(
+                'Driving licence or vehicle number',
+                helper: 'Your licence number, or the number of any vehicle on your account. Leave empty only if you have added neither.',
+              ),
             ),
+            const SizedBox(height: 12),
+            _newPasswordFields(),
+            FilledButton(onPressed: _busy ? null : _recoverByPhone, child: Text(_busy ? 'Checking...' : 'Set new password')),
+            const SizedBox(height: 8),
+            const Text(
+              'Details not matching, or no date of birth on your account? Ask JMR to reset your password.',
+              textAlign: TextAlign.center,
+              style: TextStyle(color: kMuted, fontSize: 12),
+            ),
+          ] else ...<Widget>[
+            TextField(controller: _email, enabled: !_codeSent, keyboardType: TextInputType.emailAddress, decoration: inputStyle('Email')),
+            const SizedBox(height: 12),
+            if (!_codeSent)
+              FilledButton(onPressed: _busy ? null : _sendEmailCode, child: Text(_busy ? 'Sending...' : 'Email me a code'))
+            else ...<Widget>[
+              TextField(controller: _code, keyboardType: TextInputType.number, maxLength: 6, decoration: inputStyle('6-digit code')),
+              const SizedBox(height: 4),
+              _newPasswordFields(),
+              FilledButton(onPressed: _busy ? null : _resetByEmail, child: Text(_busy ? 'Saving...' : 'Set new password')),
+              TextButton(onPressed: _busy ? null : _sendEmailCode, child: const Text('Send a new code')),
+            ],
+          ],
+        ],
+      ),
     );
   }
 }

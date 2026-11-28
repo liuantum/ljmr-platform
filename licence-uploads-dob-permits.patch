@@ -1,0 +1,3276 @@
+From e7c8e460d2988ec83c0e1307c7a8bdece2b19c9b Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sat, 28 Nov 2026 16:50:27 +0530
+Subject: [PATCH] Own driving licence, C-book uploads, DOB password reset,
+ permits from PeriOne
+
+- Driving licence is the customer's own record (My driving licence): number, DOB picker,
+  Vahan verify, passport photo and signature (shrunk on the phone), JMR Licence Card.
+  Adding a vehicle no longer asks for a licence.
+- C-book (RC book) and vehicle front photo uploads per vehicle; admin/staff verify or
+  reject (Photo checks page). PUC renewal needs both, road tax needs the C-book.
+- WhatsApp OTP sign-in, sign-up and reset removed. Customers reset with mobile +
+  date of birth + licence or vehicle number (5 tries/hour). DOB asked at sign-up.
+- State permit and national permit mapped from the PeriOne RC reply and shown under
+  Insurance and validity.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_013gCzktGMABggbWWQ98BCPQ
+---
+ app/lib/src/auth/auth_screens.dart            | 457 ++++++++----------
+ app/lib/src/core/format.dart                  |   4 +-
+ app/lib/src/core/image_upload.dart            | 121 +++++
+ app/lib/src/core/rc_fields.dart               |   7 +-
+ app/lib/src/core/session.dart                 |   7 -
+ app/lib/src/core/widgets.dart                 |   4 +-
+ app/lib/src/customer/customer_shell.dart      |   7 +
+ app/lib/src/customer/documents_page.dart      |  11 +
+ app/lib/src/customer/licence_page.dart        | 342 +++++++++++++
+ app/lib/src/customer/profile_page.dart        |  12 +
+ app/lib/src/customer/ui.dart                  |  53 +-
+ app/lib/src/customer/vehicle_uploads.dart     | 194 ++++++++
+ app/lib/src/customer/vehicles.dart            | 126 +----
+ app/lib/src/management/customer_records.dart  | 243 ++++++++++
+ app/lib/src/management/management_shell.dart  |   3 +
+ app/lib/src/management/people_pages.dart      |   2 +
+ app/lib/src/management/vehicle_form.dart      |   8 -
+ app/lib/src/management/vehicles_page.dart     |   6 +
+ .../031_licence_uploads_recovery.sql          |  55 +++
+ backend/src/customer-records.ts               |  87 ++++
+ backend/src/document-templates.ts             |  46 +-
+ backend/src/index.ts                          | 409 ++++++++++------
+ backend/src/perione.ts                        |  17 +-
+ backend/test/customer-records.test.ts         |  57 +++
+ backend/test/fees-documents.test.ts           |  66 ++-
+ backend/test/security.test.ts                 |  57 ++-
+ 26 files changed, 1811 insertions(+), 590 deletions(-)
+ create mode 100644 app/lib/src/core/image_upload.dart
+ create mode 100644 app/lib/src/customer/licence_page.dart
+ create mode 100644 app/lib/src/customer/vehicle_uploads.dart
+ create mode 100644 app/lib/src/management/customer_records.dart
+ create mode 100644 backend/migrations/031_licence_uploads_recovery.sql
+ create mode 100644 backend/src/customer-records.ts
+ create mode 100644 backend/test/customer-records.test.ts
+
+diff --git a/app/lib/src/auth/auth_screens.dart b/app/lib/src/auth/auth_screens.dart
+index 1f57ff6..9baf1c0 100644
+--- a/app/lib/src/auth/auth_screens.dart
++++ b/app/lib/src/auth/auth_screens.dart
+@@ -3,8 +3,10 @@ import 'package:material_ui/material_ui.dart';
+ import '../core/api.dart';
+ import '../core/brand.dart';
+ import '../core/config.dart';
++import '../core/format.dart';
+ import '../core/session.dart';
+ import '../core/widgets.dart';
++import '../customer/ui.dart' show DobField;
+ import '../public/site_art.dart';
+ import '../public/site_pages.dart' show SceneCard;
+ import '../public/site_style.dart';
+@@ -282,14 +284,10 @@ class _LoginFormState extends State<_LoginForm> {
+   final GlobalKey<FormState> _form = GlobalKey<FormState>();
+   final TextEditingController _id = TextEditingController();
+   final TextEditingController _password = TextEditingController();
+-  final TextEditingController _otpCode = TextEditingController();
+   bool _busy = false;
+   bool _hide = true;
+   bool _remember = true;
+-  bool _useOtp = false;
+-  bool _otpSent = false;
+   String? _error;
+-  String? _info;
+ 
+   @override
+   void initState() {
+@@ -301,55 +299,9 @@ class _LoginFormState extends State<_LoginForm> {
+   void dispose() {
+     _id.dispose();
+     _password.dispose();
+-    _otpCode.dispose();
+     super.dispose();
+   }
+ 
+-  Future<void> _requestLoginOtp() async {
+-    final String phone = _id.text.trim();
+-    final String digits = phone.replaceAll(RegExp(r'\D'), '');
+-    if (digits.length < 10) {
+-      setState(() => _error = 'Enter a valid 10-digit mobile number.');
+-      return;
+-    }
+-    setState(() {
+-      _busy = true;
+-      _error = null;
+-      _info = null;
+-    });
+-    try {
+-      final Json res = await ApiClient.instance.post('/api/auth/otp/request', <String, dynamic>{'phone': phone, 'purpose': 'login'});
+-      setState(() {
+-        _otpSent = true;
+-        _info = 'OTP sent via ${(res['channel'] ?? 'WhatsApp').toString().toUpperCase()}. Enter the 6-digit code below.';
+-      });
+-    } on ApiException catch (err) {
+-      setState(() => _error = err.message);
+-    } finally {
+-      if (mounted) setState(() => _busy = false);
+-    }
+-  }
+-
+-  Future<void> _verifyLoginOtp() async {
+-    final String code = _otpCode.text.trim();
+-    if (code.length != 6) {
+-      setState(() => _error = 'Enter the 6-digit code.');
+-      return;
+-    }
+-    setState(() {
+-      _busy = true;
+-      _error = null;
+-    });
+-    try {
+-      await AppSession.instance.loginWithOtp(_id.text.trim(), code, remember: _remember);
+-      if (mounted) Navigator.of(context).popUntil((Route<dynamic> route) => route.isFirst);
+-    } on ApiException catch (err) {
+-      setState(() => _error = err.message);
+-    } finally {
+-      if (mounted) setState(() => _busy = false);
+-    }
+-  }
+-
+   Future<bool?> _show2FaDialog(TwoFactorChallenge challenge) {
+     final TextEditingController codeCtrl = TextEditingController();
+     bool verifying = false;
+@@ -460,37 +412,15 @@ class _LoginFormState extends State<_LoginForm> {
+           crossAxisAlignment: CrossAxisAlignment.stretch,
+           children: <Widget>[
+             if (_error != null) Notice(_error!),
+-            if (_info != null) Notice(_info!, success: true),
+-            Row(
+-              children: <Widget>[
+-                Expanded(
+-                  child: SegmentedButton<bool>(
+-                    showSelectedIcon: false,
+-                    style: SegmentedButton.styleFrom(selectedBackgroundColor: kBrand.withValues(alpha: 0.12), selectedForegroundColor: kBrand),
+-                    segments: const <ButtonSegment<bool>>[
+-                      ButtonSegment<bool>(value: false, label: Text('Password')),
+-                      ButtonSegment<bool>(value: true, label: Text('WhatsApp OTP')),
+-                    ],
+-                    selected: <bool>{_useOtp},
+-                    onSelectionChanged: (Set<bool> v) => setState(() {
+-                      _useOtp = v.first;
+-                      _error = null;
+-                      _info = null;
+-                    }),
+-                  ),
+-                ),
+-              ],
+-            ),
+-            const SizedBox(height: 14),
+             TextFormField(
+               controller: _id,
+-              keyboardType: _useOtp ? TextInputType.phone : TextInputType.emailAddress,
++              keyboardType: TextInputType.emailAddress,
+               autofillHints: const <String>[AutofillHints.email, AutofillHints.telephoneNumber],
+-              textInputAction: _useOtp ? TextInputAction.done : TextInputAction.next,
++              textInputAction: TextInputAction.next,
+               decoration: InputDecoration(
+-                labelText: _useOtp ? 'Mobile number' : 'Mobile number or email',
++                labelText: 'Mobile number or email',
+                 isDense: true,
+-                prefixIcon: phone || _useOtp
++                prefixIcon: phone
+                     ? const Padding(
+                         padding: EdgeInsets.only(left: 12, right: 8),
+                         child: Row(
+@@ -506,83 +436,49 @@ class _LoginFormState extends State<_LoginForm> {
+               ),
+               validator: (String? v) {
+                 final String value = (v ?? '').trim();
+-                if (!_useOtp && value.contains('@')) return RegExp(r'^\S+@\S+\.\S+$').hasMatch(value) ? null : 'Enter a valid email address.';
++                if (value.contains('@')) return RegExp(r'^\S+@\S+\.\S+$').hasMatch(value) ? null : 'Enter a valid email address.';
+                 final String digits = value.replaceAll(RegExp(r'\D'), '');
+                 return digits.length >= 10 ? null : 'Enter your 10-digit mobile number.';
+               },
+             ),
+             const SizedBox(height: 12),
+-            if (!_useOtp) ...<Widget>[
+-              TextFormField(
+-                controller: _password,
+-                obscureText: _hide,
+-                autofillHints: const <String>[AutofillHints.password],
+-                decoration: InputDecoration(
+-                  labelText: 'Password',
+-                  isDense: true,
+-                  prefixIcon: const Icon(Icons.lock_outline),
+-                  suffixIcon: IconButton(
+-                    tooltip: _hide ? 'Show password' : 'Hide password',
+-                    icon: Icon(_hide ? Icons.visibility_outlined : Icons.visibility_off_outlined),
+-                    onPressed: () => setState(() => _hide = !_hide),
+-                  ),
++            TextFormField(
++              controller: _password,
++              obscureText: _hide,
++              autofillHints: const <String>[AutofillHints.password],
++              decoration: InputDecoration(
++                labelText: 'Password',
++                isDense: true,
++                prefixIcon: const Icon(Icons.lock_outline),
++                suffixIcon: IconButton(
++                  tooltip: _hide ? 'Show password' : 'Hide password',
++                  icon: Icon(_hide ? Icons.visibility_outlined : Icons.visibility_off_outlined),
++                  onPressed: () => setState(() => _hide = !_hide),
+                 ),
+-                validator: (String? v) => (v == null || v.isEmpty) ? 'Enter your password.' : null,
+-                onFieldSubmitted: (_) => _submit(),
+               ),
+-              const SizedBox(height: 4),
+-              Row(
+-                children: <Widget>[
+-                  if (AppConfig.isMobileApp) ...<Widget>[
+-                    Checkbox(value: _remember, onChanged: (bool? v) => setState(() => _remember = v ?? true)),
+-                    const Text('Remember me'),
+-                  ],
+-                  const Spacer(),
+-                  TextButton(
+-                    onPressed: _busy
+-                        ? null
+-                        : () =>
+-                              Navigator.of(context)
+-                                  .push(MaterialPageRoute<void>(builder: (_) => ForgotPasswordScreen(email: _id.text.contains('@') ? _id.text.trim() : ''))),
+-                    child: const Text('Forgot password?'),
+-                  ),
++              validator: (String? v) => (v == null || v.isEmpty) ? 'Enter your password.' : null,
++              onFieldSubmitted: (_) => _submit(),
++            ),
++            const SizedBox(height: 4),
++            Row(
++              children: <Widget>[
++                if (AppConfig.isMobileApp) ...<Widget>[
++                  Checkbox(value: _remember, onChanged: (bool? v) => setState(() => _remember = v ?? true)),
++                  const Text('Remember me'),
+                 ],
+-              ),
+-              const SizedBox(height: 8),
+-              FilledButton(onPressed: _busy ? null : _submit, child: Text(_busy ? 'Signing in...' : 'Sign in')),
+-            ] else ...<Widget>[
+-              if (!_otpSent)
+-                FilledButton.icon(
+-                  onPressed: _busy ? null : _requestLoginOtp,
+-                  icon: const Icon(Icons.send_outlined),
+-                  label: Text(_busy ? 'Sending OTP...' : 'Send OTP on WhatsApp / SMS'),
+-                )
+-              else ...<Widget>[
+-                TextField(
+-                  controller: _otpCode,
+-                  keyboardType: TextInputType.number,
+-                  maxLength: 6,
+-                  textAlign: TextAlign.center,
+-                  style: const TextStyle(fontSize: 20, letterSpacing: 6, fontWeight: FontWeight.bold),
+-                  decoration: inputStyle('6-digit code'),
+-                ),
+-                const SizedBox(height: 8),
+-                FilledButton(onPressed: _busy ? null : _verifyLoginOtp, child: Text(_busy ? 'Verifying...' : 'Verify & Sign in')),
+-                Row(
+-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+-                  children: <Widget>[
+-                    TextButton(onPressed: _busy ? null : _requestLoginOtp, child: const Text('Resend code')),
+-                    TextButton(
+-                      onPressed: () => setState(() {
+-                        _otpSent = false;
+-                        _otpCode.clear();
+-                      }),
+-                      child: const Text('Change mobile number'),
+-                    ),
+-                  ],
++                const Spacer(),
++                TextButton(
++                  onPressed: _busy
++                      ? null
++                      : () =>
++                            Navigator.of(context)
++                                .push(MaterialPageRoute<void>(builder: (_) => ForgotPasswordScreen(email: _id.text.trim()))),
++                  child: const Text('Forgot password?'),
+                 ),
+               ],
+-            ],
++            ),
++            const SizedBox(height: 8),
++            FilledButton(onPressed: _busy ? null : _submit, child: Text(_busy ? 'Signing in...' : 'Sign in')),
+             const SizedBox(height: 8),
+             Wrap(
+               alignment: WrapAlignment.center,
+@@ -620,14 +516,11 @@ class _RegisterFormState extends State<_RegisterForm> {
+   final TextEditingController _email = TextEditingController();
+   late final TextEditingController _phone = TextEditingController(text: widget.initialPhone ?? '');
+   late final TextEditingController _password = TextEditingController(text: widget.initialPassword ?? '');
+-  final TextEditingController _otpCode = TextEditingController();
++  DateTime? _dob;
+   bool _accept = false;
+   bool _hide = true;
+   bool _busy = false;
+-  bool _otpSent = false;
+-  bool _sendingOtp = false;
+   String? _error;
+-  String? _info;
+   Json _legal = <String, dynamic>{};
+ 
+   @override
+@@ -643,36 +536,12 @@ class _RegisterFormState extends State<_RegisterForm> {
+ 
+   @override
+   void dispose() {
+-    for (final TextEditingController c in <TextEditingController>[_name, _email, _phone, _password, _otpCode]) {
++    for (final TextEditingController c in <TextEditingController>[_name, _email, _phone, _password]) {
+       c.dispose();
+     }
+     super.dispose();
+   }
+ 
+-  Future<void> _requestWhatsAppOtp() async {
+-    final String digits = _phone.text.replaceAll(RegExp(r'\D'), '');
+-    if (digits.length < 10) {
+-      setState(() => _error = 'Enter a valid 10-digit mobile number first.');
+-      return;
+-    }
+-    setState(() {
+-      _sendingOtp = true;
+-      _error = null;
+-      _info = null;
+-    });
+-    try {
+-      final Json res = await ApiClient.instance.post('/api/auth/otp/request', <String, dynamic>{'phone': _phone.text.trim(), 'purpose': 'register'});
+-      setState(() {
+-        _otpSent = true;
+-        _info = '6-digit verification code sent via ${(res['channel'] ?? 'WhatsApp').toString().toUpperCase()}. Enter it below.';
+-      });
+-    } on ApiException catch (e) {
+-      setState(() => _error = e.message);
+-    } finally {
+-      if (mounted) setState(() => _sendingOtp = false);
+-    }
+-  }
+-
+   void _showPolicy(String title, String key) {
+     final String body = '${_legal[key] ?? ''}'.trim();
+     showDialog<void>(
+@@ -687,6 +556,10 @@ class _RegisterFormState extends State<_RegisterForm> {
+ 
+   Future<void> _submit() async {
+     if (!_form.currentState!.validate()) return;
++    if (_dob == null) {
++      setState(() => _error = 'Choose your date of birth. You will use it to reset your password if you forget it.');
++      return;
++    }
+     if (!_accept) {
+       setState(() => _error = 'Accept the terms and privacy policy to continue.');
+       return;
+@@ -700,7 +573,7 @@ class _RegisterFormState extends State<_RegisterForm> {
+       'email': _email.text.trim(),
+       'phone': _phone.text.trim(),
+       'password': _password.text,
+-      if (_otpCode.text.trim().isNotEmpty) 'otp_code': _otpCode.text.trim(),
++      'date_of_birth': isoDate(_dob!),
+       'accept_terms': true,
+       // WhatsApp reminders are on for every new customer; they can switch them off later in Profile.
+       'whatsapp_opt_in': true,
+@@ -723,7 +596,6 @@ class _RegisterFormState extends State<_RegisterForm> {
+         crossAxisAlignment: CrossAxisAlignment.stretch,
+         children: <Widget>[
+           if (_error != null) Notice(_error!),
+-          if (_info != null) Notice(_info!, success: true),
+           TextFormField(
+             controller: _name,
+             textCapitalization: TextCapitalization.words,
+@@ -734,16 +606,13 @@ class _RegisterFormState extends State<_RegisterForm> {
+           TextFormField(
+             controller: _phone,
+             keyboardType: TextInputType.phone,
+-            decoration: InputDecoration(
++            decoration: const InputDecoration(
+               labelText: 'Mobile number',
+               isDense: true,
+-              prefixIcon: const Padding(
++              prefixIcon: Padding(
+                 padding: EdgeInsets.only(left: 14, right: 8, top: 12),
+                 child: Text('+91', style: TextStyle(fontWeight: FontWeight.w600)),
+               ),
+-              suffixIcon: !_otpSent
+-                  ? TextButton(onPressed: _sendingOtp ? null : _requestWhatsAppOtp, child: Text(_sendingOtp ? 'Sending...' : 'Verify via WhatsApp'))
+-                  : const Icon(Icons.check_circle, color: Color(0xFF0F9D7A), size: 20),
+             ),
+             validator: (String? v) {
+               String digits = (v ?? '').replaceAll(RegExp(r'\D'), '');
+@@ -751,21 +620,12 @@ class _RegisterFormState extends State<_RegisterForm> {
+               return RegExp(r'^[6-9]\d{9}$').hasMatch(digits) ? null : 'Enter a valid 10-digit mobile number.';
+             },
+           ),
+-          if (_otpSent) ...<Widget>[
+-            const SizedBox(height: 12),
+-            TextFormField(
+-              controller: _otpCode,
+-              keyboardType: TextInputType.number,
+-              maxLength: 6,
+-              textAlign: TextAlign.center,
+-              style: const TextStyle(fontSize: 18, letterSpacing: 6, fontWeight: FontWeight.bold),
+-              decoration: inputStyle(
+-                '6-digit WhatsApp OTP',
+-                suffix: TextButton(onPressed: _sendingOtp ? null : _requestWhatsAppOtp, child: const Text('Resend')),
+-              ),
+-              validator: (String? v) => (v == null || v.trim().length != 6) ? 'Enter the 6-digit WhatsApp OTP.' : null,
+-            ),
+-          ],
++          const SizedBox(height: 12),
++          DobField(value: _dob, onChanged: (DateTime? d) => setState(() => _dob = d)),
++          const Padding(
++            padding: EdgeInsets.only(top: 4),
++            child: Text('Used to reset your password if you forget it.', style: TextStyle(color: kMuted, fontSize: 12)),
++          ),
+           const SizedBox(height: 12),
+           TextFormField(
+             controller: _email,
+@@ -812,9 +672,13 @@ class _RegisterFormState extends State<_RegisterForm> {
+   }
+ }
+ 
+-/// Two steps: request a 6-digit code by email (or SMS), then set a new password with it.
++/// Password reset without WhatsApp.
++/// Customers: mobile number + date of birth + their licence or a vehicle number on the account, then a new password.
++/// Staff and admins: a 6-digit code sent to their email.
+ class ForgotPasswordScreen extends StatefulWidget {
+   const ForgotPasswordScreen({super.key, this.email = ''});
++
++  /// What was typed on the sign-in form: an email or a mobile number.
+   final String email;
+ 
+   @override
+@@ -822,124 +686,185 @@ class ForgotPasswordScreen extends StatefulWidget {
+ }
+ 
+ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
+-  late final TextEditingController _email = TextEditingController(text: widget.email);
++  late bool _byEmail = widget.email.contains('@');
++  late final TextEditingController _phone = TextEditingController(text: widget.email.contains('@') ? '' : widget.email);
++  late final TextEditingController _email = TextEditingController(text: widget.email.contains('@') ? widget.email : '');
++  final TextEditingController _proof = TextEditingController();
+   final TextEditingController _code = TextEditingController();
+   final TextEditingController _password = TextEditingController();
+   final TextEditingController _repeat = TextEditingController();
++  DateTime? _dob;
+   bool _codeSent = false;
++  bool _hide = true;
+   bool _busy = false;
+   String? _error;
+   String? _info;
+ 
+   @override
+   void dispose() {
+-    for (final TextEditingController c in <TextEditingController>[_email, _code, _password, _repeat]) {
++    for (final TextEditingController c in <TextEditingController>[_phone, _email, _proof, _code, _password, _repeat]) {
+       c.dispose();
+     }
+     super.dispose();
+   }
+ 
+-  Future<void> _request() async {
+-    final String target = _email.text.trim();
+-    final bool isEmail = target.contains('@');
+-    final String digits = target.replaceAll(RegExp(r'\D'), '');
+-
+-    if (!isEmail && digits.length < 10) {
+-      setState(() => _error = 'Enter a valid email address or 10-digit mobile number.');
+-      return;
++  bool _passwordsOk() {
++    // Customers need 8+ characters; the server asks staff and admins for 12+.
++    if (_password.text.length < 8) {
++      setState(() => _error = 'Choose a password with at least 8 characters.');
++      return false;
++    }
++    if (_password.text != _repeat.text) {
++      setState(() => _error = 'The passwords do not match.');
++      return false;
+     }
++    return true;
++  }
++
++  Future<void> _run(Future<void> Function() action) async {
+     setState(() {
+       _busy = true;
+       _error = null;
++      _info = null;
+     });
+     try {
+-      if (isEmail) {
+-        await ApiClient.instance.post('/api/auth/forgot-password', <String, dynamic>{'email': target});
+-        setState(() {
+-          _codeSent = true;
+-          _info = 'A 6-digit reset code has been sent to your email. Valid for 20 minutes.';
+-        });
+-      } else {
+-        final Json res = await ApiClient.instance.post('/api/auth/otp/request', <String, dynamic>{'phone': target, 'purpose': 'reset_password'});
+-        setState(() {
+-          _codeSent = true;
+-          _info = 'A 6-digit reset code was sent via ${(res['channel'] ?? 'WhatsApp').toString().toUpperCase()}. Valid for 5 minutes.';
+-        });
+-      }
++      await action();
+     } on ApiException catch (error) {
+-      setState(() => _error = error.message);
++      if (mounted) setState(() => _error = error.message);
+     } finally {
+       if (mounted) setState(() => _busy = false);
+     }
+   }
+ 
+-  Future<void> _reset() async {
+-    final String target = _email.text.trim();
+-    final bool isEmail = target.contains('@');
+-
+-    // Customers need 8+ characters; the server asks staff and admins for 12+.
+-    if (_password.text.length < 8) {
+-      setState(() => _error = 'Choose a password with at least 8 characters.');
++  Future<void> _recoverByPhone() async {
++    if (_phone.text.replaceAll(RegExp(r'\D'), '').length < 10) {
++      setState(() => _error = 'Enter the 10-digit mobile number on your account.');
+       return;
+     }
+-    if (_password.text != _repeat.text) {
+-      setState(() => _error = 'The passwords do not match.');
++    if (_dob == null) {
++      setState(() => _error = 'Choose your date of birth.');
+       return;
+     }
++    if (!_passwordsOk()) return;
++    await _run(() async {
++      await ApiClient.instance.post('/api/auth/recover-password', <String, dynamic>{
++        'phone': _phone.text.trim(),
++        'date_of_birth': isoDate(_dob!),
++        'proof': _proof.text.trim(),
++        'new_password': _password.text,
++      });
++      if (!mounted) return;
++      showMessage(context, 'Password changed. Sign in with your new password.');
++      Navigator.of(context).pop();
++    });
++  }
++
++  Future<void> _sendEmailCode() => _run(() async {
++    if (!RegExp(r'^\S+@\S+\.\S+$').hasMatch(_email.text.trim())) throw ApiException('Enter a valid email address.', 400);
++    await ApiClient.instance.post('/api/auth/forgot-password', <String, dynamic>{'email': _email.text.trim()});
+     setState(() {
+-      _busy = true;
+-      _error = null;
++      _codeSent = true;
++      _info = 'If the email is on an account, a 6-digit code is on its way. It is valid for 20 minutes.';
+     });
+-    try {
+-      if (isEmail) {
+-        await ApiClient.instance.post('/api/auth/reset-password', <String, dynamic>{'email': target, 'code': _code.text.trim(), 'password': _password.text});
+-      } else {
+-        await ApiClient.instance.post('/api/auth/reset-password-otp', <String, dynamic>{
+-          'phone': target,
+-          'code': _code.text.trim(),
+-          'password': _password.text,
+-        });
+-      }
++  });
++
++  Future<void> _resetByEmail() async {
++    if (!_passwordsOk()) return;
++    await _run(() async {
++      await ApiClient.instance.post('/api/auth/reset-password', <String, dynamic>{'email': _email.text.trim(), 'code': _code.text.trim(), 'password': _password.text});
+       if (!mounted) return;
+       showMessage(context, 'Password changed. Sign in with your new password.');
+       Navigator.of(context).pop();
+-    } on ApiException catch (error) {
+-      setState(() => _error = error.message);
+-    } finally {
+-      if (mounted) setState(() => _busy = false);
+-    }
++    });
+   }
+ 
++  Widget _newPasswordFields() => Column(
++    crossAxisAlignment: CrossAxisAlignment.stretch,
++    children: <Widget>[
++      TextField(
++        controller: _password,
++        obscureText: _hide,
++        decoration: inputStyle(
++          'New password (8+ characters)',
++          suffix: IconButton(
++            tooltip: _hide ? 'Show password' : 'Hide password',
++            icon: Icon(_hide ? Icons.visibility_outlined : Icons.visibility_off_outlined),
++            onPressed: () => setState(() => _hide = !_hide),
++          ),
++        ),
++      ),
++      const SizedBox(height: 12),
++      TextField(controller: _repeat, obscureText: _hide, decoration: inputStyle('Repeat new password')),
++      const SizedBox(height: 16),
++    ],
++  );
++
+   @override
+   Widget build(BuildContext context) {
+     return AuthFrame(
+       eyebrow: 'Reset password',
+       first: 'Back on the road',
+       second: 'in a minute.',
+-      intro: 'We will send a 6-digit code to your email (or by SMS). Enter it with a new password to sign in again.',
++      intro: 'Confirm a few details from your account and choose a new password. No code needed.',
+       title: 'Reset your password',
+-      subtitle: 'Enter the email or mobile number on your account.',
++      subtitle: _byEmail ? 'JMR staff and admin: we email you a 6-digit code.' : 'Enter the details on your JMR account.',
+       child: Column(
+-              crossAxisAlignment: CrossAxisAlignment.stretch,
+-              children: <Widget>[
+-                if (_error != null) Notice(_error!),
+-                if (_info != null) Notice(_info!, success: true),
+-                TextField(controller: _email, enabled: !_codeSent, keyboardType: TextInputType.emailAddress, decoration: inputStyle('Email or mobile number')),
+-                const SizedBox(height: 12),
+-                if (!_codeSent)
+-                  FilledButton(onPressed: _busy ? null : _request, child: Text(_busy ? 'Sending...' : 'Send reset code'))
+-                else ...<Widget>[
+-                  TextField(controller: _code, keyboardType: TextInputType.number, maxLength: 6, decoration: inputStyle('6-digit code')),
+-                  const SizedBox(height: 4),
+-                  TextField(controller: _password, obscureText: true, decoration: inputStyle('New password (12+ characters)')),
+-                  const SizedBox(height: 12),
+-                  TextField(controller: _repeat, obscureText: true, decoration: inputStyle('Repeat new password')),
+-                  const SizedBox(height: 16),
+-                  FilledButton(onPressed: _busy ? null : _reset, child: Text(_busy ? 'Saving...' : 'Set new password')),
+-                  TextButton(onPressed: _busy ? null : _request, child: const Text('Send a new code')),
+-                ],
+-              ],
++        crossAxisAlignment: CrossAxisAlignment.stretch,
++        children: <Widget>[
++          SegmentedButton<bool>(
++            showSelectedIcon: false,
++            style: SegmentedButton.styleFrom(selectedBackgroundColor: kBrand.withValues(alpha: 0.12), selectedForegroundColor: kBrand),
++            segments: const <ButtonSegment<bool>>[
++              ButtonSegment<bool>(value: false, label: Text('Mobile number')),
++              ButtonSegment<bool>(value: true, label: Text('Email (staff)')),
++            ],
++            selected: <bool>{_byEmail},
++            onSelectionChanged: (Set<bool> v) => setState(() {
++              _byEmail = v.first;
++              _error = null;
++              _info = null;
++            }),
++          ),
++          const SizedBox(height: 14),
++          if (_error != null) Notice(_error!),
++          if (_info != null) Notice(_info!, success: true),
++          if (!_byEmail) ...<Widget>[
++            TextField(controller: _phone, keyboardType: TextInputType.phone, decoration: inputStyle('Mobile number')),
++            const SizedBox(height: 12),
++            DobField(value: _dob, onChanged: (DateTime? d) => setState(() => _dob = d)),
++            const SizedBox(height: 12),
++            TextField(
++              controller: _proof,
++              textCapitalization: TextCapitalization.characters,
++              decoration: inputStyle(
++                'Driving licence or vehicle number',
++                helper: 'Your licence number, or the number of any vehicle on your account. Leave empty only if you have added neither.',
++              ),
+             ),
++            const SizedBox(height: 12),
++            _newPasswordFields(),
++            FilledButton(onPressed: _busy ? null : _recoverByPhone, child: Text(_busy ? 'Checking...' : 'Set new password')),
++            const SizedBox(height: 8),
++            const Text(
++              'Details not matching, or no date of birth on your account? Ask JMR to reset your password.',
++              textAlign: TextAlign.center,
++              style: TextStyle(color: kMuted, fontSize: 12),
++            ),
++          ] else ...<Widget>[
++            TextField(controller: _email, enabled: !_codeSent, keyboardType: TextInputType.emailAddress, decoration: inputStyle('Email')),
++            const SizedBox(height: 12),
++            if (!_codeSent)
++              FilledButton(onPressed: _busy ? null : _sendEmailCode, child: Text(_busy ? 'Sending...' : 'Email me a code'))
++            else ...<Widget>[
++              TextField(controller: _code, keyboardType: TextInputType.number, maxLength: 6, decoration: inputStyle('6-digit code')),
++              const SizedBox(height: 4),
++              _newPasswordFields(),
++              FilledButton(onPressed: _busy ? null : _resetByEmail, child: Text(_busy ? 'Saving...' : 'Set new password')),
++              TextButton(onPressed: _busy ? null : _sendEmailCode, child: const Text('Send a new code')),
++            ],
++          ],
++        ],
++      ),
+     );
+   }
+ }
+diff --git a/app/lib/src/core/format.dart b/app/lib/src/core/format.dart
+index 321b6f0..abd3d44 100644
+--- a/app/lib/src/core/format.dart
++++ b/app/lib/src/core/format.dart
+@@ -129,11 +129,11 @@ Tone statusTone(dynamic raw) {
+ /// Each row: label, vehicle field, and the document name used for renewal requests.
+ const List<List<String>> kValidityFields = <List<String>>[
+   <String>['Insurance', 'insurance_valid_until', 'Insurance'],
++  <String>['State permit', 'permit_valid_until', 'Permit'],
++  <String>['National permit', 'national_permit_valid_until', 'National permit'],
+   <String>['Fitness', 'fitness_valid_until', 'Fitness certificate'],
+   <String>['Pollution (PUC)', 'pucc_valid_until', 'PUC certificate'],
+   <String>['Road tax', 'tax_valid_until', 'Road tax'],
+-  <String>['Permit', 'permit_valid_until', 'Permit'],
+-  <String>['National permit', 'national_permit_valid_until', 'National permit'],
+   <String>['LMV / MCWG licence', 'lmv_mcmg_valid_until', 'LMV / MC / MG'],
+   <String>['Transport licence', 'transport_valid_until', 'Transport certificate'],
+ ];
+diff --git a/app/lib/src/core/image_upload.dart b/app/lib/src/core/image_upload.dart
+new file mode 100644
+index 0000000..4246fa0
+--- /dev/null
++++ b/app/lib/src/core/image_upload.dart
+@@ -0,0 +1,121 @@
++import 'dart:convert';
++import 'dart:typed_data';
++
++import 'package:image_picker/image_picker.dart';
++import 'package:material_ui/material_ui.dart';
++
++import 'api.dart';
++import 'widgets.dart';
++
++/// How big a picture may be after shrinking. The phone resizes and re-compresses it as JPEG before upload,
++/// so a 5 MB camera photo goes up as a few hundred KB.
++class ImageSize {
++  const ImageSize(this.maxWidth, this.maxHeight, this.quality);
++  final double maxWidth;
++  final double maxHeight;
++  final int quality;
++
++  /// Passport-size photo (35 x 45 mm at about 300 dpi): usually 30-80 KB.
++  static const ImageSize passport = ImageSize(420, 540, 70);
++
++  /// Signature on white paper: usually 10-40 KB.
++  static const ImageSize signature = ImageSize(600, 240, 75);
++
++  /// A document page or a vehicle photo, still readable when zoomed: usually 150-400 KB.
++  static const ImageSize document = ImageSize(1600, 1600, 72);
++}
++
++/// Asks camera or gallery, then returns the shrunk JPEG as base64 (null when cancelled).
++Future<String?> pickImageBase64(BuildContext context, ImageSize size, {String title = 'Add a photo'}) async {
++  final ImageSource? source = await showModalBottomSheet<ImageSource>(
++    context: context,
++    showDragHandle: true,
++    backgroundColor: Colors.white,
++    builder: (BuildContext sheet) => SafeArea(
++      child: Column(
++        mainAxisSize: MainAxisSize.min,
++        children: <Widget>[
++          Padding(
++            padding: const EdgeInsets.only(bottom: 8),
++            child: Text(title, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
++          ),
++          ListTile(
++            leading: const Icon(Icons.photo_camera_outlined),
++            title: const Text('Take a photo'),
++            onTap: () => Navigator.of(sheet).pop(ImageSource.camera),
++          ),
++          ListTile(
++            leading: const Icon(Icons.photo_library_outlined),
++            title: const Text('Choose from gallery'),
++            onTap: () => Navigator.of(sheet).pop(ImageSource.gallery),
++          ),
++        ],
++      ),
++    ),
++  );
++  if (source == null) return null;
++  try {
++    final XFile? file = await ImagePicker().pickImage(
++      source: source,
++      maxWidth: size.maxWidth,
++      maxHeight: size.maxHeight,
++      imageQuality: size.quality,
++      requestFullMetadata: false,
++    );
++    if (file == null) return null;
++    final Uint8List bytes = await file.readAsBytes();
++    return base64Encode(bytes);
++  } catch (_) {
++    if (context.mounted) showMessage(context, 'Could not open the camera or gallery. Check the app permissions.');
++    return null;
++  }
++}
++
++/// An image served by the JMR API (needs the sign-in, so it is fetched with the session).
++class ApiImage extends StatefulWidget {
++  const ApiImage(this.path, {super.key, this.width, this.height, this.fit = BoxFit.cover});
++  final String path;
++  final double? width;
++  final double? height;
++  final BoxFit fit;
++
++  @override
++  State<ApiImage> createState() => _ApiImageState();
++}
++
++class _ApiImageState extends State<ApiImage> {
++  late Future<Uint8List> _bytes = ApiClient.instance.getBytes(widget.path);
++
++  @override
++  void didUpdateWidget(ApiImage old) {
++    super.didUpdateWidget(old);
++    if (old.path != widget.path) _bytes = ApiClient.instance.getBytes(widget.path);
++  }
++
++  @override
++  Widget build(BuildContext context) {
++    return SizedBox(
++      width: widget.width,
++      height: widget.height,
++      child: FutureBuilder<Uint8List>(
++        future: _bytes,
++        builder: (BuildContext context, AsyncSnapshot<Uint8List> snap) {
++          if (snap.hasData) return Image.memory(snap.data!, fit: widget.fit, gaplessPlayback: true);
++          if (snap.hasError) return const Center(child: Icon(Icons.broken_image_outlined, color: Color(0xFF98A2B3)));
++          return const Center(child: SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)));
++        },
++      ),
++    );
++  }
++}
++
++/// Full-screen view of an API image, for checking a C-book or photo closely.
++Future<void> showApiImage(BuildContext context, String path, String title) => Navigator.of(context).push(
++  MaterialPageRoute<void>(
++    builder: (_) => Scaffold(
++      appBar: AppBar(title: Text(title)),
++      backgroundColor: Colors.black,
++      body: InteractiveViewer(maxScale: 6, child: Center(child: ApiImage(path, fit: BoxFit.contain))),
++    ),
++  ),
++);
+diff --git a/app/lib/src/core/rc_fields.dart b/app/lib/src/core/rc_fields.dart
+index 396dc1f..2ee1118 100644
+--- a/app/lib/src/core/rc_fields.dart
++++ b/app/lib/src/core/rc_fields.dart
+@@ -57,6 +57,8 @@ const List<(String, List<RcField>)> kRcGroups = <(String, List<RcField>)>[
+       RcField('insurance_company', 'Insurance company', 'rcInsuranceComp'),
+       RcField('insurance_policy_no', 'Insurance policy number', 'rcInsurancePolicyNo'),
+       RcField('insurance_valid_until', 'Insurance valid until', 'rcInsuranceUpto', kind: RcKind.date),
++      RcField('permit_valid_until', 'State permit valid until', 'rcPermitValidUpto', kind: RcKind.date),
++      RcField('national_permit_valid_until', 'National permit valid until', 'rcNpUpto', kind: RcKind.date),
+       RcField('fitness_valid_until', 'Fitness valid until', 'rcFitUpto', kind: RcKind.date),
+       RcField('pucc_valid_until', 'PUC valid until', 'rcPuccUpto', kind: RcKind.date),
+       RcField('tax_valid_until', 'Road tax valid until', 'rcTaxUpto', kind: RcKind.tax),
+@@ -74,10 +76,9 @@ const List<(String, List<RcField>)> kRcGroups = <(String, List<RcField>)>[
+ /// All 27 RC fields in display order.
+ final List<RcField> kRcFields = <RcField>[for (final (String, List<RcField>) g in kRcGroups) ...g.$2];
+ 
+-/// Dates staff can add by hand because Vahan's RC record does not include them. Each still gets expiry alerts.
++/// Licence dates kept on the vehicle record (copied from the customer's own licence). Each still gets expiry alerts.
++/// Permits are in "Insurance and validity" above: PeriOne returns them with the RC.
+ const List<(String, String)> kManualDates = <(String, String)>[
+-  ('permit_valid_until', 'Permit valid until'),
+-  ('national_permit_valid_until', 'National permit valid until'),
+   ('lmv_mcmg_valid_until', 'LMV / MCWG licence valid until'),
+   ('transport_valid_until', 'TRANS licence valid until'),
+ ];
+diff --git a/app/lib/src/core/session.dart b/app/lib/src/core/session.dart
+index 154d434..f7a1a02 100644
+--- a/app/lib/src/core/session.dart
++++ b/app/lib/src/core/session.dart
+@@ -85,13 +85,6 @@ class AppSession extends ChangeNotifier {
+     notifyListeners();
+   }
+ 
+-  Future<void> loginWithOtp(String phone, String code, {bool remember = true}) async {
+-    final dynamic data = await _api.post('/api/auth/otp/verify', <String, dynamic>{'phone': phone, 'code': code, 'purpose': 'login'});
+-    if (data is Map && data['token'] is String) await _api.saveToken(data['token'] as String, persist: remember);
+-    _accept(data);
+-    notifyListeners();
+-  }
+-
+   Future<void> register(Map<String, dynamic> payload) async {
+     final dynamic data = await _api.post('/api/auth/register', payload);
+     if (data is Map && data['token'] is String) await _api.saveToken(data['token'] as String);
+diff --git a/app/lib/src/core/widgets.dart b/app/lib/src/core/widgets.dart
+index ba94cda..c2a213e 100644
+--- a/app/lib/src/core/widgets.dart
++++ b/app/lib/src/core/widgets.dart
+@@ -408,8 +408,8 @@ class ValidityList extends StatelessWidget {
+   Widget build(BuildContext context) {
+     final String taxText = '${vehicle['tax_valid_until_text'] ?? ''}'.trim();
+     final bool lifetime = taxText.toUpperCase() == 'LTT';
+-    // Permit and licence dates are not on the Vahan RC; list them only when JMR has added one.
+-    const Set<String> optional = <String>{'permit_valid_until', 'national_permit_valid_until', 'lmv_mcmg_valid_until', 'transport_valid_until'};
++    // Licence dates belong to the customer's licence; list them here only when one is on the vehicle record.
++    const Set<String> optional = <String>{'lmv_mcmg_valid_until', 'transport_valid_until'};
+     return Column(
+       children: kValidityFields.where((List<String> row) => !optional.contains(row[1]) || parseDate(vehicle[row[1]]) != null).map((List<String> row) {
+         final dynamic value = vehicle[row[1]];
+diff --git a/app/lib/src/customer/customer_shell.dart b/app/lib/src/customer/customer_shell.dart
+index d4e6783..ce3e9f4 100644
+--- a/app/lib/src/customer/customer_shell.dart
++++ b/app/lib/src/customer/customer_shell.dart
+@@ -13,6 +13,7 @@ import '../public/public_shell.dart' show ContactPage;
+ import 'challans_page.dart';
+ import 'checkout.dart';
+ import 'documents_page.dart';
++import 'licence_page.dart';
+ import 'notifications_page.dart';
+ import 'profile_page.dart';
+ import 'reminder_banner.dart';
+@@ -721,6 +722,12 @@ class ProfileHub extends StatelessWidget {
+               child: Column(
+                 children: <Widget>[
+                   _item(Icons.directions_car_outlined, 'My vehicles', trailing: '${o['vehicles'] ?? 0} vehicles', onTap: onOpenVehicles),
++                  _item(
++                    Icons.badge_outlined,
++                    'My driving licence',
++                    trailing: 'Photo, signature, card',
++                    onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const MyLicenceScreen())),
++                  ),
+                   _item(Icons.account_balance_wallet_outlined, 'Dues & payments', trailing: formatMoney(o['total_paid']), onTap: onOpenPayments),
+                   _item(
+                     Icons.folder_outlined,
+diff --git a/app/lib/src/customer/documents_page.dart b/app/lib/src/customer/documents_page.dart
+index d37dfb6..8c7eecd 100644
+--- a/app/lib/src/customer/documents_page.dart
++++ b/app/lib/src/customer/documents_page.dart
+@@ -5,6 +5,7 @@ import '../core/downloads.dart';
+ import '../core/format.dart';
+ import '../core/widgets.dart';
+ import 'checkout.dart';
++import 'licence_page.dart';
+ import 'ui.dart';
+ 
+ /// Official sources for the real RC and driving licence. JMR never makes copies of government documents.
+@@ -63,6 +64,16 @@ class _DocumentsScreenState extends State<DocumentsScreen> {
+               ),
+               const SizedBox(height: 8),
+               _status(v),
++              SoftCard(
++                child: ListTile(
++                  contentPadding: EdgeInsets.zero,
++                  leading: const Icon(Icons.badge_outlined, color: kBrand),
++                  title: const Text('My driving licence', style: TextStyle(fontWeight: FontWeight.w700)),
++                  subtitle: const Text('Your licence is kept separately from your vehicles. Add your photo and signature for the JMR Licence Card.'),
++                  trailing: const Icon(Icons.chevron_right),
++                  onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const MyLicenceScreen())),
++                ),
++              ),
+               const SectionTitle('Official Documents'),
+               SoftCard(
+                 child: Column(
+diff --git a/app/lib/src/customer/licence_page.dart b/app/lib/src/customer/licence_page.dart
+new file mode 100644
+index 0000000..3faee66
+--- /dev/null
++++ b/app/lib/src/customer/licence_page.dart
+@@ -0,0 +1,342 @@
++import 'package:material_ui/material_ui.dart';
++import 'package:url_launcher/url_launcher.dart';
++
++import '../core/api.dart';
++import '../core/format.dart';
++import '../core/image_upload.dart';
++import '../core/widgets.dart';
++import '../management/licence_lookup.dart';
++import 'ui.dart';
++
++/// "My driving licence": the customer's own licence, separate from their vehicles.
++/// Number + date of birth (verified on Vahan when JMR has the lookup on), a passport-size photo and a signature.
++/// The JMR Licence Card is made from these.
++class MyLicenceScreen extends StatefulWidget {
++  const MyLicenceScreen({super.key});
++
++  @override
++  State<MyLicenceScreen> createState() => _MyLicenceScreenState();
++}
++
++class _MyLicenceScreenState extends State<MyLicenceScreen> {
++  final TextEditingController _number = TextEditingController();
++  final TextEditingController _holder = TextEditingController();
++  DateTime? _dob;
++  DateTime? _lmv;
++  DateTime? _trans;
++  Json? _licence;
++  bool _lookupEnabled = false;
++  bool _loading = true;
++  bool _busy = false;
++  // The number + date of birth now on screen were fetched from Vahan; changing either clears it.
++  Json? _vahan;
++  String? _error;
++  String? _info;
++
++  @override
++  void initState() {
++    super.initState();
++    _load();
++  }
++
++  @override
++  void dispose() {
++    _number.dispose();
++    _holder.dispose();
++    super.dispose();
++  }
++
++  Future<void> _load() async {
++    try {
++      final Json data = await ApiClient.instance.getMap('/api/customer/licence');
++      final Json? l = data['licence'] == null ? null : asMap(data['licence']);
++      setState(() {
++        _licence = l;
++        _lookupEnabled = data['lookup_enabled'] == true;
++        _number.text = '${l?['driving_license'] ?? ''}';
++        _holder.text = '${(l?['holder_name'] ?? '').toString().isNotEmpty ? l!['holder_name'] : data['account_name'] ?? ''}';
++        _dob = parseDate(l?['date_of_birth'] ?? data['account_dob']);
++        _lmv = parseDate(l?['lmv_mcmg_valid_until']);
++        _trans = parseDate(l?['transport_valid_until']);
++        _loading = false;
++      });
++    } on ApiException catch (error) {
++      setState(() {
++        _error = error.message;
++        _loading = false;
++      });
++    }
++  }
++
++  String get _dmy => _dob == null ? '' : '${_dob!.day.toString().padLeft(2, '0')}-${_dob!.month.toString().padLeft(2, '0')}-${_dob!.year}';
++
++  Future<void> _verify() async {
++    if (_dob == null) {
++      setState(() => _error = 'Choose your date of birth first.');
++      return;
++    }
++    setState(() {
++      _busy = true;
++      _error = null;
++      _info = null;
++    });
++    try {
++      final Json found = await lookupLicence(_number.text, _dmy);
++      setState(() {
++        _vahan = found;
++        _number.text = '${found['driving_license']}';
++        _lmv = parseDate(found['lmv_mcmg_valid_until']);
++        _trans = parseDate(found['transport_valid_until']);
++        _info = licenceSummary(found);
++      });
++    } on ApiException catch (error) {
++      setState(() => _error = error.message);
++    } finally {
++      if (mounted) setState(() => _busy = false);
++    }
++  }
++
++  Future<void> _save() async {
++    if (_number.text.trim().length < 8) {
++      setState(() => _error = 'Enter your driving licence number.');
++      return;
++    }
++    if (_dob == null) {
++      setState(() => _error = 'Choose your date of birth.');
++      return;
++    }
++    if (_lookupEnabled && _vahan == null) {
++      setState(() => _error = 'Tap "Verify on Vahan" first.');
++      return;
++    }
++    setState(() {
++      _busy = true;
++      _error = null;
++    });
++    try {
++      final Json r = asMap(
++        await ApiClient.instance.post('/api/customer/licence', <String, dynamic>{
++          'driving_license': _number.text.trim(),
++          'date_of_birth': isoDate(_dob!),
++          'holder_name': _holder.text.trim(),
++          if (!_lookupEnabled) 'lmv_mcmg_valid_until': _lmv == null ? null : isoDate(_lmv!),
++          if (!_lookupEnabled) 'transport_valid_until': _trans == null ? null : isoDate(_trans!),
++        }),
++      );
++      setState(() {
++        _licence = asMap(r['licence']);
++        _vahan = null;
++        _info = 'Licence saved.';
++      });
++    } on ApiException catch (error) {
++      setState(() => _error = error.message);
++    } finally {
++      if (mounted) setState(() => _busy = false);
++    }
++  }
++
++  Future<void> _upload(String which) async {
++    final String? image = await pickImageBase64(
++      context,
++      which == 'photo' ? ImageSize.passport : ImageSize.signature,
++      title: which == 'photo' ? 'Passport-size photo' : 'Your signature',
++    );
++    if (image == null || !mounted) return;
++    final bool ok = await runAction(
++      context,
++      () => ApiClient.instance.post('/api/customer/licence/$which', <String, dynamic>{'image': image}),
++      success: which == 'photo' ? 'Photo saved.' : 'Signature saved.',
++    );
++    if (ok) await _load();
++  }
++
++  Future<void> _openCard() async {
++    try {
++      final Json link = asMap(await ApiClient.instance.post('/api/download-links', <String, dynamic>{'kind': 'my_licence'}));
++      final bool opened = await launchUrl(ApiClient.instance.uri('${link['path']}'), mode: LaunchMode.externalApplication, webOnlyWindowName: '_blank');
++      if (!opened && mounted) showMessage(context, 'Could not open the download.');
++    } on ApiException catch (error) {
++      if (mounted) showMessage(context, error.message);
++    }
++  }
++
++  @override
++  Widget build(BuildContext context) {
++    final Json? l = _licence;
++    final bool saved = '${l?['driving_license'] ?? ''}'.isNotEmpty;
++    final bool verified = l?['verified_at'] != null;
++    return Scaffold(
++      appBar: redAppBar('My driving licence'),
++      body: _loading
++          ? const Center(child: CircularProgressIndicator())
++          : PageBody(
++              maxWidth: 680,
++              children: <Widget>[
++                if (_error != null) Notice(_error!),
++                if (_info != null) Notice(_info!, success: true),
++                const SectionTitle('Licence details'),
++                SoftCard(
++                  child: Column(
++                    crossAxisAlignment: CrossAxisAlignment.stretch,
++                    children: <Widget>[
++                      if (saved)
++                        Padding(
++                          padding: const EdgeInsets.only(bottom: 12),
++                          child: Row(
++                            children: <Widget>[
++                              Icon(verified ? Icons.verified_outlined : Icons.info_outline, color: verified ? const Color(0xFF067647) : kMuted),
++                              const SizedBox(width: 6),
++                              Expanded(
++                                child: Text(
++                                  verified ? 'Verified on Vahan ${formatDate(l!['verified_at'])}' : 'Saved (not verified on Vahan)',
++                                  style: TextStyle(color: verified ? const Color(0xFF067647) : kMuted, fontWeight: FontWeight.w600),
++                                ),
++                              ),
++                            ],
++                          ),
++                        ),
++                      TextField(
++                        controller: _number,
++                        textCapitalization: TextCapitalization.characters,
++                        onChanged: (_) => setState(() => _vahan = null),
++                        decoration: const InputDecoration(labelText: 'Driving licence number *', hintText: 'e.g. AP0920110012345', isDense: true),
++                      ),
++                      const SizedBox(height: 12),
++                      DobField(
++                        label: 'Date of birth (as on the licence) *',
++                        value: _dob,
++                        onChanged: (DateTime? d) => setState(() {
++                          _dob = d;
++                          _vahan = null;
++                        }),
++                      ),
++                      const SizedBox(height: 12),
++                      TextField(
++                        controller: _holder,
++                        textCapitalization: TextCapitalization.words,
++                        decoration: const InputDecoration(labelText: 'Name on the licence', helperText: 'Vahan hides the name, so check it here.', isDense: true),
++                      ),
++                      const SizedBox(height: 12),
++                      if (_lookupEnabled) ...<Widget>[
++                        if (_vahan == null)
++                          FilledButton.tonalIcon(
++                            onPressed: _busy ? null : _verify,
++                            icon: const Icon(Icons.cloud_download_outlined),
++                            label: Text(_busy ? 'Checking…' : 'Verify on Vahan'),
++                          ),
++                        if (_vahan != null || saved)
++                          Wrap(
++                            children: <Widget>[
++                              Field('LMV / MCWG valid until', _lmv == null ? '-' : formatDate(isoDate(_lmv!)), width: 180),
++                              Field('TRANS valid until', _trans == null ? 'Not on this licence' : formatDate(isoDate(_trans!)), width: 180),
++                              if ('${l?['licence_classes'] ?? ''}'.isNotEmpty) Field('Vehicle classes', '${l!['licence_classes']}', width: 180),
++                            ],
++                          ),
++                      ] else ...<Widget>[
++                        DateField(label: 'LMV / MCWG valid until', value: _lmv, onChanged: (DateTime? d) => setState(() => _lmv = d)),
++                        const SizedBox(height: 12),
++                        DateField(label: 'TRANS valid until (if any)', value: _trans, onChanged: (DateTime? d) => setState(() => _trans = d)),
++                      ],
++                      const SizedBox(height: 12),
++                      FilledButton(
++                        onPressed: _busy || (_lookupEnabled && _vahan == null) ? null : _save,
++                        child: Text(_busy ? 'Saving…' : (saved ? 'Save changes' : 'Save licence')),
++                      ),
++                    ],
++                  ),
++                ),
++                const SectionTitle('Photo and signature'),
++                SoftCard(
++                  child: Column(
++                    crossAxisAlignment: CrossAxisAlignment.stretch,
++                    children: <Widget>[
++                      const Text(
++                        'Printed on your JMR Licence Card. Use a recent passport-size photo on a plain background, and sign on white paper.',
++                        style: TextStyle(color: kMuted, fontSize: 13),
++                      ),
++                      const SizedBox(height: 12),
++                      Wrap(
++                        spacing: 16,
++                        runSpacing: 16,
++                        children: <Widget>[
++                          _imageBox(
++                            'Passport-size photo',
++                            l?['photo_url'] == null ? null : '${l!['photo_url']}',
++                            width: 105,
++                            height: 135,
++                            onTap: () => _upload('photo'),
++                          ),
++                          _imageBox(
++                            'Signature',
++                            l?['signature_url'] == null ? null : '${l!['signature_url']}',
++                            width: 200,
++                            height: 80,
++                            onTap: () => _upload('signature'),
++                          ),
++                        ],
++                      ),
++                    ],
++                  ),
++                ),
++                const SectionTitle('JMR Licence Card'),
++                SoftCard(
++                  child: Column(
++                    crossAxisAlignment: CrossAxisAlignment.stretch,
++                    children: <Widget>[
++                      Text(
++                        saved
++                            ? 'A JMR card with your licence details, validity, photo and signature. It is a JMR record, not a government licence: for the official one use DigiLocker or mParivahan.'
++                            : 'Save your licence above to get your JMR Licence Card.',
++                        style: const TextStyle(color: kMuted, fontSize: 13),
++                      ),
++                      const SizedBox(height: 12),
++                      if (saved)
++                        Wrap(
++                          spacing: 8,
++                          runSpacing: 8,
++                          crossAxisAlignment: WrapCrossAlignment.center,
++                          children: <Widget>[
++                            Pill(validityOf(l!['lmv_mcmg_valid_until'])),
++                            FilledButton.icon(onPressed: _openCard, icon: const Icon(Icons.download_outlined), label: const Text('Download Licence Card')),
++                          ],
++                        ),
++                    ],
++                  ),
++                ),
++              ],
++            ),
++    );
++  }
++
++  Widget _imageBox(String label, String? url, {required double width, required double height, required VoidCallback onTap}) {
++    return Column(
++      crossAxisAlignment: CrossAxisAlignment.start,
++      children: <Widget>[
++        InkWell(
++          onTap: onTap,
++          borderRadius: BorderRadius.circular(8),
++          child: Container(
++            width: width,
++            height: height,
++            clipBehavior: Clip.antiAlias,
++            decoration: BoxDecoration(
++              color: const Color(0xFFF9FAFB),
++              borderRadius: BorderRadius.circular(8),
++              border: Border.all(color: const Color(0xFFD0D5DD)),
++            ),
++            child: url == null
++                ? const Center(child: Icon(Icons.add_a_photo_outlined, color: kMuted))
++                : ApiImage(url, width: width, height: height, fit: BoxFit.contain),
++          ),
++        ),
++        const SizedBox(height: 4),
++        Text(label, style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
++        TextButton(
++          style: TextButton.styleFrom(padding: EdgeInsets.zero, visualDensity: VisualDensity.compact),
++          onPressed: onTap,
++          child: Text(url == null ? 'Upload' : 'Change'),
++        ),
++      ],
++    );
++  }
++}
+diff --git a/app/lib/src/customer/profile_page.dart b/app/lib/src/customer/profile_page.dart
+index 24f69d2..2b91bc2 100644
+--- a/app/lib/src/customer/profile_page.dart
++++ b/app/lib/src/customer/profile_page.dart
+@@ -1,8 +1,10 @@
+ import 'package:material_ui/material_ui.dart';
+ 
+ import '../core/api.dart';
++import '../core/format.dart';
+ import '../core/session.dart';
+ import '../core/widgets.dart';
++import 'ui.dart';
+ 
+ /// Profile and password, used by customers, staff and admins.
+ class ProfilePage extends StatelessWidget {
+@@ -46,6 +48,8 @@ class _ProfileFormState extends State<_ProfileForm> {
+     for (final (String, String) k in _keys) k.$1: TextEditingController(text: '${widget.profile[k.$1] ?? ''}'),
+   };
+   late bool _whatsapp = widget.profile['whatsapp_opt_in'] == true;
++  // Customers reset a forgotten password with their date of birth (no WhatsApp code).
++  late DateTime? _dob = parseDate(widget.profile['date_of_birth']);
+   bool _busy = false;
+ 
+   bool get _isCustomer => '${widget.profile['role']}' == 'customer';
+@@ -65,6 +69,7 @@ class _ProfileFormState extends State<_ProfileForm> {
+       () => ApiClient.instance.patch('/api/profile', <String, dynamic>{
+         for (final MapEntry<String, TextEditingController> e in _c.entries) e.key: e.value.text.trim(),
+         if (_isCustomer) 'whatsapp_opt_in': _whatsapp,
++        if (_isCustomer && _dob != null) 'date_of_birth': isoDate(_dob!),
+       }),
+       success: 'Profile saved.',
+     );
+@@ -84,6 +89,13 @@ class _ProfileFormState extends State<_ProfileForm> {
+               padding: const EdgeInsets.only(bottom: 12),
+               child: TextField(controller: _c[k.$1], decoration: inputStyle(k.$2)),
+             ),
++          if (_isCustomer) ...<Widget>[
++            DobField(value: _dob, onChanged: (DateTime? d) => setState(() => _dob = d)),
++            const Padding(
++              padding: EdgeInsets.only(top: 4, bottom: 8),
++              child: Text('Used to reset your password if you forget it.', style: TextStyle(color: kMuted, fontSize: 12)),
++            ),
++          ],
+           if (_isCustomer)
+             SwitchListTile(
+               contentPadding: EdgeInsets.zero,
+diff --git a/app/lib/src/customer/ui.dart b/app/lib/src/customer/ui.dart
+index 44f5c36..d111093 100644
+--- a/app/lib/src/customer/ui.dart
++++ b/app/lib/src/customer/ui.dart
+@@ -7,17 +7,16 @@ import '../core/widgets.dart';
+ /// Document dates a customer can enter and renew, in timeline order (label, vehicle field, renewal document name).
+ const List<List<String>> kCustomerDocuments = <List<String>>[
+   <String>['Insurance', 'insurance_valid_until', 'Insurance'],
++  <String>['State permit', 'permit_valid_until', 'Permit'],
++  <String>['National permit', 'national_permit_valid_until', 'National permit'],
+   <String>['Fitness (FC)', 'fitness_valid_until', 'Fitness certificate'],
+   <String>['Road tax', 'tax_valid_until', 'Road tax'],
+-  <String>['Permit', 'permit_valid_until', 'Permit'],
+-  <String>['National permit', 'national_permit_valid_until', 'National permit'],
+   <String>['PUC', 'pucc_valid_until', 'PUC certificate'],
+-  <String>['LMV / MCWG licence', 'lmv_mcmg_valid_until', 'LMV / MC / MG'],
+-  <String>['TRANS licence', 'transport_valid_until', 'Transport certificate'],
+ ];
++// The driving licence (LMV / MCWG, TRANS) is the customer's own record: Profile > My driving licence.
+ 
+-/// Dates that are not on the Vahan RC; JMR adds them by hand when the owner has them.
+-const Set<String> kOptionalDocFields = <String>{'permit_valid_until', 'national_permit_valid_until', 'lmv_mcmg_valid_until', 'transport_valid_until'};
++/// Vehicle documents listed only when a date is on file (none at the moment: permits always show, as "Not on file" when missing).
++const Set<String> kOptionalDocFields = <String>{};
+ 
+ /// Whether to list a document for this vehicle: RC dates always, optional ones only when a date is on file.
+ bool showDocument(Json vehicle, String field) => !kOptionalDocFields.contains(field) || parseDate(vehicle[field]) != null;
+@@ -205,10 +204,15 @@ PreferredSizeWidget redAppBar(String title, {List<Widget> actions = const <Widge
+ 
+ /// A date picker laid out like a text field. Shows "Not set" when empty.
+ class DateField extends StatelessWidget {
+-  const DateField({super.key, required this.label, required this.value, required this.onChanged});
++  const DateField({super.key, required this.label, required this.value, required this.onChanged, this.firstDate, this.lastDate, this.initialDate, this.clearable = true});
+   final String label;
+   final DateTime? value;
+   final ValueChanged<DateTime?> onChanged;
++  final DateTime? firstDate;
++  final DateTime? lastDate;
++  /// Where the calendar opens when no date is set (e.g. 30 years ago for a date of birth).
++  final DateTime? initialDate;
++  final bool clearable;
+ 
+   @override
+   Widget build(BuildContext context) {
+@@ -216,11 +220,16 @@ class DateField extends StatelessWidget {
+       borderRadius: BorderRadius.circular(10),
+       onTap: () async {
+         final DateTime now = DateTime.now();
++        final DateTime first = firstDate ?? DateTime(now.year - 20), last = lastDate ?? DateTime(now.year + 30);
++        DateTime start = value ?? initialDate ?? now;
++        if (start.isBefore(first)) start = first;
++        if (start.isAfter(last)) start = last;
+         final DateTime? picked = await showDatePicker(
+           context: context,
+-          initialDate: value ?? now,
+-          firstDate: DateTime(now.year - 20),
+-          lastDate: DateTime(now.year + 30),
++          initialDate: start,
++          firstDate: first,
++          lastDate: last,
++          initialDatePickerMode: initialDate != null && value == null ? DatePickerMode.year : DatePickerMode.day,
+           helpText: label,
+         );
+         if (picked != null) onChanged(picked);
+@@ -230,7 +239,7 @@ class DateField extends StatelessWidget {
+           labelText: label,
+           isDense: true,
+           prefixIcon: const Icon(Icons.event_outlined, size: 20),
+-          suffixIcon: value == null ? null : IconButton(tooltip: 'Clear $label', icon: const Icon(Icons.close, size: 18), onPressed: () => onChanged(null)),
++          suffixIcon: value == null || !clearable ? null : IconButton(tooltip: 'Clear $label', icon: const Icon(Icons.close, size: 18), onPressed: () => onChanged(null)),
+         ),
+         child: Text(value == null ? 'Not set' : formatDate(isoDate(value!)), style: TextStyle(color: value == null ? kMuted : null)),
+       ),
+@@ -249,3 +258,25 @@ String timeAgo(dynamic value) {
+   if (d.inDays < 7) return '${d.inDays} d ago';
+   return formatDate(value);
+ }
++
++/// Date-of-birth picker: opens on a year list, 16 to 100 years ago.
++class DobField extends StatelessWidget {
++  const DobField({super.key, required this.value, required this.onChanged, this.label = 'Date of birth'});
++  final DateTime? value;
++  final ValueChanged<DateTime?> onChanged;
++  final String label;
++
++  @override
++  Widget build(BuildContext context) {
++    final DateTime now = DateTime.now();
++    return DateField(
++      label: label,
++      value: value,
++      onChanged: onChanged,
++      firstDate: DateTime(now.year - 100),
++      lastDate: DateTime(now.year - 16, now.month, now.day),
++      initialDate: DateTime(now.year - 30),
++      clearable: false,
++    );
++  }
++}
+diff --git a/app/lib/src/customer/vehicle_uploads.dart b/app/lib/src/customer/vehicle_uploads.dart
+new file mode 100644
+index 0000000..752005a
+--- /dev/null
++++ b/app/lib/src/customer/vehicle_uploads.dart
+@@ -0,0 +1,194 @@
++import 'package:material_ui/material_ui.dart';
++
++import '../core/api.dart';
++import '../core/format.dart';
++import '../core/image_upload.dart';
++import '../core/widgets.dart';
++import 'ui.dart';
++
++/// Photos a customer uploads for a vehicle. JMR staff verify them.
++const List<(String, String, String)> kVehicleUploads = <(String, String, String)>[
++  ('rc_book', 'C-book (RC book)', 'A clear photo of the RC book page with the vehicle and owner details.'),
++  ('vehicle_front', 'Vehicle front photo', 'The front of the vehicle with the number plate readable.'),
++];
++
++/// Photos each renewal needs before payment (same rule as the server).
++const Map<String, List<String>> kRenewalUploads = <String, List<String>>{
++  'PUC certificate': <String>['rc_book', 'vehicle_front'],
++  'Road tax': <String>['rc_book'],
++};
++
++String uploadLabel(String kind) => kVehicleUploads.firstWhere(((String, String, String) u) => u.$1 == kind, orElse: () => (kind, kind, '')).$2;
++
++Tone uploadTone(String? status) => switch (status) {
++  'verified' => Tone.good('Verified'),
++  'rejected' => Tone.bad('Upload again'),
++  'pending' => Tone.info('Checking'),
++  _ => Tone.neutral('Not uploaded'),
++};
++
++Future<List<Json>> loadVehicleUploads(String vehicleId) => ApiClient.instance.items('/api/customer/vehicles/$vehicleId/uploads');
++
++/// Uploads one photo; returns true when saved.
++Future<bool> uploadVehiclePhoto(BuildContext context, String vehicleId, String kind) async {
++  final String? image = await pickImageBase64(context, ImageSize.document, title: uploadLabel(kind));
++  if (image == null || !context.mounted) return false;
++  return runAction(
++    context,
++    () => ApiClient.instance.post('/api/customer/vehicles/$vehicleId/uploads', <String, dynamic>{'kind': kind, 'image': image}),
++    success: '${uploadLabel(kind)} uploaded. Our team will check it.',
++  );
++}
++
++/// "Vehicle photos" card on the vehicle page: C-book and front photo with their review status.
++class VehicleUploadsCard extends StatefulWidget {
++  const VehicleUploadsCard({super.key, required this.vehicleId});
++  final String vehicleId;
++
++  @override
++  State<VehicleUploadsCard> createState() => _VehicleUploadsCardState();
++}
++
++class _VehicleUploadsCardState extends State<VehicleUploadsCard> {
++  late Future<List<Json>> _items = loadVehicleUploads(widget.vehicleId);
++
++  void _reload() => setState(() => _items = loadVehicleUploads(widget.vehicleId));
++
++  @override
++  Widget build(BuildContext context) {
++    return SoftCard(
++      child: FutureBuilder<List<Json>>(
++        future: _items,
++        builder: (BuildContext context, AsyncSnapshot<List<Json>> snap) {
++          final List<Json> items = snap.data ?? <Json>[];
++          return Column(
++            crossAxisAlignment: CrossAxisAlignment.stretch,
++            children: <Widget>[
++              const Text('Needed for PUC (C-book and front photo) and road tax (C-book) renewals.', style: TextStyle(color: kMuted, fontSize: 13)),
++              const SizedBox(height: 8),
++              if (snap.connectionState != ConnectionState.done && !snap.hasData)
++                const Padding(padding: EdgeInsets.all(12), child: Center(child: CircularProgressIndicator()))
++              else
++                for (final (String, String, String) u in kVehicleUploads)
++                  _tile(u, items.where((Json x) => x['kind'] == u.$1).firstOrNull),
++            ],
++          );
++        },
++      ),
++    );
++  }
++
++  Widget _tile((String, String, String) u, Json? item) {
++    final String? status = item == null ? null : '${item['status']}';
++    return Padding(
++      padding: const EdgeInsets.symmetric(vertical: 6),
++      child: Row(
++        crossAxisAlignment: CrossAxisAlignment.start,
++        children: <Widget>[
++          InkWell(
++            onTap: item == null ? null : () => showApiImage(context, '${item['image_url']}', u.$2),
++            borderRadius: BorderRadius.circular(8),
++            child: Container(
++              width: 64,
++              height: 64,
++              clipBehavior: Clip.antiAlias,
++              decoration: BoxDecoration(color: const Color(0xFFF2F4F7), borderRadius: BorderRadius.circular(8)),
++              child: item == null ? const Icon(Icons.add_a_photo_outlined, color: kMuted) : ApiImage('${item['image_url']}', width: 64, height: 64),
++            ),
++          ),
++          const SizedBox(width: 12),
++          Expanded(
++            child: Column(
++              crossAxisAlignment: CrossAxisAlignment.start,
++              children: <Widget>[
++                Row(
++                  children: <Widget>[
++                    Expanded(child: Text(u.$2, style: const TextStyle(fontWeight: FontWeight.w700))),
++                    Pill(uploadTone(status)),
++                  ],
++                ),
++                const SizedBox(height: 2),
++                Text(
++                  status == 'rejected' && '${item?['review_note'] ?? ''}'.isNotEmpty ? 'JMR: ${item!['review_note']}' : u.$3,
++                  style: TextStyle(fontSize: 12, color: status == 'rejected' ? const Color(0xFFB42318) : kMuted),
++                ),
++                Align(
++                  alignment: Alignment.centerLeft,
++                  child: TextButton.icon(
++                    style: TextButton.styleFrom(padding: EdgeInsets.zero, visualDensity: VisualDensity.compact),
++                    onPressed: () async {
++                      if (await uploadVehiclePhoto(context, widget.vehicleId, u.$1) && mounted) _reload();
++                    },
++                    icon: const Icon(Icons.upload_outlined, size: 18),
++                    label: Text(item == null ? 'Upload JPG' : 'Replace'),
++                  ),
++                ),
++              ],
++            ),
++          ),
++        ],
++      ),
++    );
++  }
++}
++
++/// Before paying for PUC or road tax: makes sure the C-book (and for PUC the front photo) are uploaded.
++/// Shows what is missing with upload buttons. Returns true when nothing is missing any more.
++Future<bool> ensureRenewalUploads(BuildContext context, String vehicleId, List<String> documents) async {
++  final Set<String> needed = <String>{for (final String d in documents) ...?kRenewalUploads[d]};
++  if (needed.isEmpty) return true;
++  List<String> missing() => needed.toList();
++  try {
++    final List<Json> have = await loadVehicleUploads(vehicleId);
++    needed.removeWhere((String k) => have.any((Json x) => x['kind'] == k && x['status'] != 'rejected'));
++  } on ApiException catch (error) {
++    if (context.mounted) showMessage(context, error.message);
++    return false;
++  }
++  if (needed.isEmpty || !context.mounted) return needed.isEmpty;
++  final bool? ok = await showModalBottomSheet<bool>(
++    context: context,
++    showDragHandle: true,
++    isScrollControlled: true,
++    backgroundColor: Colors.white,
++    builder: (BuildContext sheet) => StatefulBuilder(
++      builder: (BuildContext context, StateSetter setSheet) => SafeArea(
++        child: Padding(
++          padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
++          child: Column(
++            mainAxisSize: MainAxisSize.min,
++            crossAxisAlignment: CrossAxisAlignment.stretch,
++            children: <Widget>[
++              const Text('Upload before renewing', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
++              const SizedBox(height: 4),
++              Text(
++                '${documents.where((String d) => kRenewalUploads.containsKey(d)).join(' and ')} renewal needs these photos. Our team verifies them.',
++                style: const TextStyle(color: kMuted, fontSize: 13),
++              ),
++              const SizedBox(height: 12),
++              for (final String kind in missing())
++                ListTile(
++                  contentPadding: EdgeInsets.zero,
++                  leading: const Icon(Icons.add_a_photo_outlined, color: kBrand),
++                  title: Text(uploadLabel(kind), style: const TextStyle(fontWeight: FontWeight.w700)),
++                  subtitle: Text(kVehicleUploads.firstWhere(((String, String, String) u) => u.$1 == kind).$3, style: const TextStyle(fontSize: 12)),
++                  trailing: FilledButton.tonal(
++                    onPressed: () async {
++                      if (await uploadVehiclePhoto(context, vehicleId, kind)) {
++                        setSheet(() => needed.remove(kind));
++                        if (needed.isEmpty && sheet.mounted) Navigator.of(sheet).pop(true);
++                      }
++                    },
++                    child: const Text('Upload'),
++                  ),
++                ),
++              const SizedBox(height: 8),
++              OutlinedButton(onPressed: () => Navigator.of(sheet).pop(false), child: const Text('Later')),
++            ],
++          ),
++        ),
++      ),
++    ),
++  );
++  return ok == true;
++}
+diff --git a/app/lib/src/customer/vehicles.dart b/app/lib/src/customer/vehicles.dart
+index a141d7b..98d678b 100644
+--- a/app/lib/src/customer/vehicles.dart
++++ b/app/lib/src/customer/vehicles.dart
+@@ -5,11 +5,11 @@ import '../core/downloads.dart';
+ import '../core/format.dart';
+ import '../core/rc_fields.dart';
+ import '../core/widgets.dart';
+-import '../management/licence_lookup.dart';
+ import '../management/vehicle_lookup.dart';
+ import 'checkout.dart';
+ import 'documents_page.dart';
+ import 'ui.dart';
++import 'vehicle_uploads.dart';
+ 
+ /// "My Vehicles": search, colour-coded status, swipe left to renew, tap for details.
+ class VehiclesPage extends StatefulWidget {
+@@ -312,6 +312,8 @@ Future<bool> renewVehicle(BuildContext context, Json vehicle, {String? document,
+   }
+ 
+   if (selectedDocs == null || selectedDocs.isEmpty || !context.mounted) return false;
++  // PUC needs the C-book and a front photo, road tax the C-book, before payment.
++  if (!await ensureRenewalUploads(context, '${vehicle['id']}', selectedDocs) || !context.mounted) return false;
+ 
+   await Navigator.of(context).push<bool>(
+     MaterialPageRoute<bool>(
+@@ -497,6 +499,8 @@ class _VehicleDetailScreenState extends State<VehicleDetailScreen> {
+                 onRenew: (String doc) => _renew(document: doc),
+               ),
+             ),
++            const SectionTitle('Vehicle photos'),
++            VehicleUploadsCard(vehicleId: '${v['id']}'),
+             SectionTitle(
+               'Documents',
+               action: 'All documents',
+@@ -683,6 +687,8 @@ class _AddVehicleScreenState extends State<AddVehicleScreen> {
+   ];
+   static const List<(String, String)> _rcDates = <(String, String)>[
+     ('insurance_valid_until', 'Insurance valid until'),
++    ('permit_valid_until', 'State permit valid until'),
++    ('national_permit_valid_until', 'National permit valid until'),
+     ('fitness_valid_until', 'Fitness valid until'),
+     ('pucc_valid_until', 'PUC valid until'),
+   ];
+@@ -691,51 +697,11 @@ class _AddVehicleScreenState extends State<AddVehicleScreen> {
+   final TextEditingController _owner = TextEditingController();
+   final TextEditingController _phone = TextEditingController();
+   final TextEditingController _altPhone = TextEditingController();
+-  final TextEditingController _licence = TextEditingController();
+-  final TextEditingController _dob = TextEditingController();
+-  bool _licenceBusy = false;
+-  bool _licenceOk = false;
+-  String? _licenceNote;
+-  // True once the licence now in the box was fetched from Vahan; typing a different number clears it.
+-  bool _licenceVerified = false;
+-  // Vahan licence lookup not switched on by JMR: the number alone is accepted.
+-  bool _licenceLookupOff = false;
+-
+-  /// Licence number and LMV / MCWG and TRANS validity from Vahan.
+-  Future<void> _fetchLicence() async {
+-    setState(() {
+-      _licenceBusy = true;
+-      _licenceNote = null;
+-    });
+-    try {
+-      final Json licence = await lookupLicence(_licence.text, _dob.text);
+-      setState(() {
+-        _licence.text = '${licence['driving_license']}';
+-        _licenceVerified = true;
+-        for (final String key in <String>['lmv_mcmg_valid_until', 'transport_valid_until']) {
+-          final DateTime? date = parseDate(licence[key]);
+-          if (date != null) _dates[key] = date;
+-        }
+-        _licenceOk = true;
+-        _licenceNote = licenceSummary(licence);
+-      });
+-    } on ApiException catch (error) {
+-      setState(() {
+-        _licenceOk = false;
+-        _licenceVerified = false;
+-        _licenceLookupOff = error.statusCode == 503;
+-        _licenceNote = _licenceLookupOff ? 'Licence lookup is not available right now. Enter your licence number and continue.' : error.message;
+-      });
+-    } finally {
+-      if (mounted) setState(() => _licenceBusy = false);
+-    }
+-  }
+   final Map<String, TextEditingController> _rcText = <String, TextEditingController>{for (final (String, String) f in _manualRc) f.$1: TextEditingController()};
+   final Map<String, DateTime?> _dates = <String, DateTime?>{
+     'registration_date': null,
+     'tax_valid_until': null,
+     for (final (String, String) d in _rcDates) d.$1: null,
+-    for (final (String, String) d in kManualDates) d.$1: null,
+   };
+   bool _lifetimeTax = false;
+ 
+@@ -759,7 +725,7 @@ class _AddVehicleScreenState extends State<AddVehicleScreen> {
+ 
+   @override
+   void dispose() {
+-    for (final TextEditingController c in <TextEditingController>[_number, _owner, _phone, _altPhone, _licence, _dob, ..._rcText.values]) {
++    for (final TextEditingController c in <TextEditingController>[_number, _owner, _phone, _altPhone, ..._rcText.values]) {
+       c.dispose();
+     }
+     super.dispose();
+@@ -821,14 +787,6 @@ class _AddVehicleScreenState extends State<AddVehicleScreen> {
+       setState(() => _error = 'Enter the owner\'s 10-digit mobile number so we can send expiry reminders.');
+       return;
+     }
+-    if (_licence.text.trim().length < 6) {
+-      setState(() => _error = 'Enter your driving licence number.');
+-      return;
+-    }
+-    if (!_licenceVerified && !_licenceLookupOff) {
+-      setState(() => _error = 'Fetch your driving licence from Vahan: enter your date of birth and tap "Fill from my licence".');
+-      return;
+-    }
+     setState(() {
+       _error = null;
+       _step = 2;
+@@ -847,7 +805,6 @@ class _AddVehicleScreenState extends State<AddVehicleScreen> {
+       'owner_name': _owner.text.trim(),
+       'owner_phone': _phone.text.trim(),
+       'alternate_phone': _altPhone.text.trim(),
+-      'driving_license': _licence.text.trim().toUpperCase(),
+       'data_source': _lookup == null ? 'manual' : 'perione',
+       if (_lookup == null)
+         for (final MapEntry<String, TextEditingController> e in _rcText.entries) e.key: e.value.text.trim(),
+@@ -1001,52 +958,6 @@ class _AddVehicleScreenState extends State<AddVehicleScreen> {
+         ),
+       ]),
+       const Divider(height: 24),
+-      _section('Your driving licence *', 'Required. Enter the licence number and your date of birth, then fetch it from Vahan.'),
+-      _twoColumns(<Widget>[
+-        TextField(
+-          controller: _licence,
+-          textCapitalization: TextCapitalization.characters,
+-          onChanged: (_) {
+-            if (_licenceVerified) setState(() => _licenceVerified = false);
+-          },
+-          decoration: const InputDecoration(labelText: 'Driving licence number *', isDense: true),
+-        ),
+-        TextField(
+-          controller: _dob,
+-          keyboardType: TextInputType.datetime,
+-          decoration: const InputDecoration(labelText: 'Date of birth (DD-MM-YYYY) *', helperText: 'Only used to look up the licence', isDense: true),
+-        ),
+-      ]),
+-      Align(
+-        alignment: Alignment.centerLeft,
+-        child: Padding(
+-          padding: const EdgeInsets.symmetric(vertical: 8),
+-          child: _licenceVerified
+-              ? const Row(
+-                  mainAxisSize: MainAxisSize.min,
+-                  children: <Widget>[
+-                    Icon(Icons.verified_outlined, color: Color(0xFF067647)),
+-                    SizedBox(width: 6),
+-                    Text('Licence verified on Vahan', style: TextStyle(color: Color(0xFF067647), fontWeight: FontWeight.w600)),
+-                  ],
+-                )
+-              : FilledButton.tonalIcon(
+-                  onPressed: _licenceBusy ? null : _fetchLicence,
+-                  icon: _licenceBusy
+-                      ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
+-                      : const Icon(Icons.cloud_download_outlined),
+-                  label: Text(_licenceBusy ? 'Looking up…' : 'Fill from my licence'),
+-                ),
+-        ),
+-      ),
+-      if (_licenceNote != null) Notice(_licenceNote!, success: _licenceOk),
+-      if (_licenceVerified)
+-        Wrap(
+-          children: <Widget>[
+-            _preview('LMV / MCWG valid until', _dates['lmv_mcmg_valid_until']),
+-            _preview('TRANS valid until', _dates['transport_valid_until'] ?? 'Not on this licence'),
+-          ],
+-        ),
+       if (f == null) ...<Widget>[
+         const Divider(height: 24),
+         _section('Vehicle', 'Our team fills in the rest of the RC details from Vahan when they check your vehicle.'),
+@@ -1065,7 +976,7 @@ class _AddVehicleScreenState extends State<AddVehicleScreen> {
+         ]),
+       ],
+       const Divider(height: 24),
+-      _section('Document expiry dates', 'Check them against your documents. Leave any you do not have.'),
++      _section('Insurance and validity', 'Check the dates against your documents. Leave any you do not have (permits only for vehicles that have them).'),
+       _twoColumns(<Widget>[
+         for (final (String, String) d in _rcDates) DateField(label: d.$2, value: _dates[d.$1], onChanged: (DateTime? v) => setState(() => _dates[d.$1] = v)),
+         if (_lifetimeTax)
+@@ -1083,22 +994,6 @@ class _AddVehicleScreenState extends State<AddVehicleScreen> {
+         onChanged: (bool? v) => setState(() => _lifetimeTax = v ?? false),
+         title: const Text('Road tax is lifetime (LTT)'),
+       ),
+-      Theme(
+-        data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
+-        child: ExpansionTile(
+-          tilePadding: EdgeInsets.zero,
+-          title: const Text('Permits (optional)', style: TextStyle(fontWeight: FontWeight.w700)),
+-          subtitle: const Text('Permit and national permit validity, if your vehicle has them.', style: TextStyle(fontSize: 12)),
+-          childrenPadding: const EdgeInsets.only(bottom: 8),
+-          children: <Widget>[
+-            _twoColumns(<Widget>[
+-              for (final (String, String) d in kManualDates)
+-                if (d.$1 == 'permit_valid_until' || d.$1 == 'national_permit_valid_until')
+-                  DateField(label: d.$2, value: _dates[d.$1], onChanged: (DateTime? v) => setState(() => _dates[d.$1] = v)),
+-            ]),
+-          ],
+-        ),
+-      ),
+       const SizedBox(height: 12),
+       if (_error != null) Notice(_error!),
+       Row(
+@@ -1128,7 +1023,6 @@ class _AddVehicleScreenState extends State<AddVehicleScreen> {
+         _preview('Owner', _owner.text.trim()),
+         _preview('Mobile', _phone.text.trim()),
+         if (_altPhone.text.trim().isNotEmpty) _preview('Alternate mobile', _altPhone.text.trim()),
+-        _preview('Driving licence', _licence.text.trim().toUpperCase()),
+         if (_lookup != null) ...<Widget>[
+           _preview('Maker / model', '${_lookup!['maker_desc'] ?? ''} ${_lookup!['maker_model'] ?? ''}'.trim()),
+           _preview('Vehicle class', _lookup!['vehicle_class']),
+@@ -1137,8 +1031,6 @@ class _AddVehicleScreenState extends State<AddVehicleScreen> {
+             if (_rcText[r.$1]!.text.trim().isNotEmpty) _preview(r.$2.split(' (').first, _rcText[r.$1]!.text.trim()),
+         for (final (String, String) d in _rcDates) _preview(d.$2, _dates[d.$1]),
+         _preview('Road tax', _lifetimeTax ? 'Lifetime (LTT)' : _dates['tax_valid_until']),
+-        for (final (String, String) d in kManualDates)
+-          if (_dates[d.$1] != null) _preview(d.$2, _dates[d.$1]),
+       ],
+     ),
+     const SizedBox(height: 12),
+diff --git a/app/lib/src/management/customer_records.dart b/app/lib/src/management/customer_records.dart
+new file mode 100644
+index 0000000..5e93faa
+--- /dev/null
++++ b/app/lib/src/management/customer_records.dart
+@@ -0,0 +1,243 @@
++import 'package:material_ui/material_ui.dart';
++import 'package:url_launcher/url_launcher.dart';
++
++import '../core/api.dart';
++import '../core/format.dart';
++import '../core/image_upload.dart';
++import '../core/session.dart';
++import '../core/widgets.dart';
++
++Tone _uploadTone(String? status) => switch (status) {
++  'verified' => Tone.good('Verified'),
++  'rejected' => Tone.bad('Rejected'),
++  'pending' => Tone.warn('To check'),
++  _ => Tone.neutral('Not uploaded'),
++};
++
++/// Verify or reject a customer's photo. Rejecting asks for a reason, which the customer sees.
++Future<bool> reviewUpload(BuildContext context, Json item, String status) async {
++  String note = '';
++  if (status == 'rejected') {
++    final String? reason = await promptText(context, 'Reject ${item['label']}', label: 'Reason the customer will see (e.g. photo is blurred)');
++    if (reason == null || reason.trim().isEmpty) return false;
++    note = reason.trim();
++  }
++  if (!context.mounted) return false;
++  return runAction(
++    context,
++    () => ApiClient.instance.patch('/api/vehicle-uploads/${item['id']}', <String, dynamic>{'status': status, 'note': note}),
++    success: status == 'verified' ? 'Marked verified. The customer was told.' : 'Rejected. The customer was asked to upload again.',
++  );
++}
++
++/// One uploaded photo with its status and Verify / Reject buttons.
++class UploadReviewTile extends StatelessWidget {
++  const UploadReviewTile({super.key, required this.item, required this.onChanged, this.subtitle});
++  final Json item;
++  final VoidCallback onChanged;
++  final String? subtitle;
++
++  @override
++  Widget build(BuildContext context) {
++    final String status = '${item['status']}';
++    return Padding(
++      padding: const EdgeInsets.symmetric(vertical: 8),
++      child: Row(
++        crossAxisAlignment: CrossAxisAlignment.start,
++        children: <Widget>[
++          InkWell(
++            onTap: () => showApiImage(context, '${item['image_url']}', '${item['label']}'),
++            borderRadius: BorderRadius.circular(8),
++            child: Container(
++              width: 96,
++              height: 72,
++              clipBehavior: Clip.antiAlias,
++              decoration: BoxDecoration(color: const Color(0xFFF2F4F7), borderRadius: BorderRadius.circular(8)),
++              child: ApiImage('${item['image_url']}', width: 96, height: 72),
++            ),
++          ),
++          const SizedBox(width: 12),
++          Expanded(
++            child: Column(
++              crossAxisAlignment: CrossAxisAlignment.start,
++              children: <Widget>[
++                Wrap(
++                  spacing: 8,
++                  crossAxisAlignment: WrapCrossAlignment.center,
++                  children: <Widget>[
++                    Text(text(item['label']), style: const TextStyle(fontWeight: FontWeight.w700)),
++                    Pill(_uploadTone(status)),
++                  ],
++                ),
++                if (subtitle != null) Text(subtitle!, style: const TextStyle(color: kMuted, fontSize: 13)),
++                Text(
++                  'Uploaded ${formatDateTime(item['created_at'])} · ${((num.tryParse('${item['size_bytes']}') ?? 0) / 1024).round()} KB'
++                  '${item['reviewed_by_name'] != null ? ' · ${humanize(status)} by ${item['reviewed_by_name']}' : ''}',
++                  style: const TextStyle(color: kMuted, fontSize: 12),
++                ),
++                if ('${item['review_note'] ?? ''}'.isNotEmpty) Text('Note: ${item['review_note']}', style: const TextStyle(fontSize: 12)),
++                Wrap(
++                  spacing: 8,
++                  children: <Widget>[
++                    if (status != 'verified')
++                      TextButton.icon(
++                        onPressed: () async {
++                          if (await reviewUpload(context, item, 'verified')) onChanged();
++                        },
++                        icon: const Icon(Icons.check_circle_outline, size: 18),
++                        label: const Text('Verify'),
++                      ),
++                    if (status != 'rejected')
++                      TextButton.icon(
++                        onPressed: () async {
++                          if (await reviewUpload(context, item, 'rejected')) onChanged();
++                        },
++                        icon: const Icon(Icons.cancel_outlined, size: 18),
++                        label: const Text('Reject'),
++                      ),
++                  ],
++                ),
++              ],
++            ),
++          ),
++        ],
++      ),
++    );
++  }
++}
++
++/// "Vehicle photos" on the admin / staff vehicle page: the C-book and front photo the customer uploaded.
++class VehicleUploadsReview extends StatelessWidget {
++  const VehicleUploadsReview({super.key, required this.vehicleId});
++  final String vehicleId;
++
++  @override
++  Widget build(BuildContext context) {
++    return Loader<List<Json>>(
++      load: () => ApiClient.instance.items('/api/vehicles/$vehicleId/uploads'),
++      builder: (BuildContext context, List<Json> items, Future<void> Function() reload) => items.isEmpty
++          ? const Text('The customer has not uploaded the C-book or a front photo yet.', style: TextStyle(color: kMuted))
++          : Column(children: <Widget>[for (final Json item in items) UploadReviewTile(item: item, onChanged: reload)]),
++    );
++  }
++}
++
++/// "Photo checks": C-book and vehicle photos waiting for review (staff see their vehicles only).
++class PhotoChecksPage extends StatefulWidget {
++  const PhotoChecksPage({super.key, required this.account});
++  final Account account;
++
++  @override
++  State<PhotoChecksPage> createState() => _PhotoChecksPageState();
++}
++
++class _PhotoChecksPageState extends State<PhotoChecksPage> {
++  String _status = 'pending';
++
++  @override
++  Widget build(BuildContext context) {
++    return Loader<List<Json>>(
++      reloadKey: _status,
++      load: () => ApiClient.instance.items('/api/vehicle-uploads', query: <String, String>{'status': _status}),
++      builder: (BuildContext context, List<Json> items, Future<void> Function() reload) => PageBody(
++        children: <Widget>[
++          const PageTitle('Photo checks', subtitle: 'C-book (RC book) and vehicle front photos customers uploaded. PUC renewals need both; road tax needs the C-book.'),
++          Wrap(
++            spacing: 8,
++            children: <Widget>[
++              for (final (String, String) f in const <(String, String)>[('pending', 'To check'), ('verified', 'Verified'), ('rejected', 'Rejected'), ('all', 'All')])
++                ChoiceChip(label: Text(f.$2), selected: _status == f.$1, onSelected: (_) => setState(() => _status = f.$1)),
++            ],
++          ),
++          const SizedBox(height: 12),
++          Panel(
++            title: '${items.length} photo${items.length == 1 ? '' : 's'}',
++            child: items.isEmpty
++                ? const EmptyState('Nothing here.', icon: Icons.photo_library_outlined)
++                : Column(
++                    children: <Widget>[
++                      for (final Json item in items)
++                        UploadReviewTile(
++                          item: item,
++                          onChanged: reload,
++                          subtitle: '${text(item['vehicle_number'])} · ${text(item['customer_name'])} · ${text(item['customer_phone'])}',
++                        ),
++                    ],
++                  ),
++          ),
++        ],
++      ),
++    );
++  }
++}
++
++/// The customer's own driving licence on the admin / staff customer page: details, photo, signature and the JMR Licence Card.
++class CustomerLicencePanel extends StatelessWidget {
++  const CustomerLicencePanel({super.key, required this.customerId});
++  final String customerId;
++
++  Future<void> _openCard(BuildContext context) async {
++    try {
++      final Json link = asMap(await ApiClient.instance.post('/api/download-links', <String, dynamic>{'kind': 'my_licence', 'customer_id': customerId}));
++      await launchUrl(ApiClient.instance.uri('${link['path']}'), mode: LaunchMode.externalApplication, webOnlyWindowName: '_blank');
++    } on ApiException catch (error) {
++      if (context.mounted) showMessage(context, error.message);
++    }
++  }
++
++  @override
++  Widget build(BuildContext context) {
++    return Panel(
++      title: 'Driving licence',
++      subtitle: 'The customer adds this in the app (My driving licence). It is not tied to a vehicle.',
++      child: Loader<Json>(
++        load: () => ApiClient.instance.getMap('/api/customers/$customerId/licence'),
++        builder: (BuildContext context, Json data, Future<void> Function() reload) {
++          final Json l = asMap(data['licence']);
++          if ('${l['driving_license'] ?? ''}'.isEmpty && l['photo_url'] == null) {
++            return const Text('No licence added yet.', style: TextStyle(color: kMuted));
++          }
++          return Wrap(
++            spacing: 16,
++            runSpacing: 12,
++            crossAxisAlignment: WrapCrossAlignment.start,
++            children: <Widget>[
++              if (l['photo_url'] != null)
++                InkWell(
++                  onTap: () => showApiImage(context, '${l['photo_url']}', 'Passport-size photo'),
++                  child: ApiImage('${l['photo_url']}', width: 84, height: 108, fit: BoxFit.contain),
++                ),
++              SizedBox(
++                width: 520,
++                child: Wrap(
++                  children: <Widget>[
++                    Field('Licence number', text(l['driving_license'])),
++                    Field('Name on licence', text(l['holder_name'])),
++                    Field('Date of birth', formatDate(l['date_of_birth'])),
++                    Field('Vahan', l['verified_at'] == null ? 'Not verified' : 'Verified ${formatDate(l['verified_at'])}'),
++                    Field('LMV / MCWG until', formatDate(l['lmv_mcmg_valid_until'])),
++                    Field('TRANS until', formatDate(l['transport_valid_until'])),
++                    if ('${l['licence_classes'] ?? ''}'.isNotEmpty) Field('Classes', text(l['licence_classes'])),
++                    if ('${l['licence_status'] ?? ''}'.isNotEmpty) Field('Status', text(l['licence_status'])),
++                  ],
++                ),
++              ),
++              Column(
++                crossAxisAlignment: CrossAxisAlignment.start,
++                children: <Widget>[
++                  if (l['signature_url'] != null) ...<Widget>[
++                    ApiImage('${l['signature_url']}', width: 160, height: 56, fit: BoxFit.contain),
++                    const Text('Signature', style: TextStyle(color: kMuted, fontSize: 12)),
++                    const SizedBox(height: 8),
++                  ],
++                  if ('${l['driving_license'] ?? ''}'.isNotEmpty)
++                    OutlinedButton.icon(onPressed: () => _openCard(context), icon: const Icon(Icons.badge_outlined), label: const Text('JMR Licence Card')),
++                ],
++              ),
++            ],
++          );
++        },
++      ),
++    );
++  }
++}
+diff --git a/app/lib/src/management/management_shell.dart b/app/lib/src/management/management_shell.dart
+index 838d452..709ff65 100644
+--- a/app/lib/src/management/management_shell.dart
++++ b/app/lib/src/management/management_shell.dart
+@@ -6,6 +6,7 @@ import '../core/brand.dart';
+ import '../core/session.dart';
+ import '../core/widgets.dart';
+ import '../customer/profile_page.dart';
++import 'customer_records.dart';
+ import 'dashboard_page.dart';
+ import 'fines_page.dart';
+ import 'messaging.dart';
+@@ -54,6 +55,7 @@ class _ManagementShellState extends State<ManagementShell> {
+       _Section('Vehicles', Icons.directions_car_outlined, () => ManagementVehiclesPage(account: a)),
+       _Section('Reminders', Icons.event_note_outlined, () => const RemindersPage()),
+       _Section('Renewal requests', Icons.autorenew, () => RenewalRequestsPage(account: a)),
++      _Section('Photo checks', Icons.photo_library_outlined, () => PhotoChecksPage(account: a)),
+       _Section('Customers', Icons.people_outline, () => CustomersPage(account: a)),
+       _Section('Payments', Icons.receipt_long_outlined, () => const PaymentsAdminPage()),
+       _Section('Fines', Icons.gavel_outlined, () => ManagementFinesPage(account: a)),
+@@ -76,6 +78,7 @@ class _ManagementShellState extends State<ManagementShell> {
+       _Section('Vehicles', Icons.directions_car_outlined, () => ManagementVehiclesPage(account: a)),
+       _Section('Reminders', Icons.event_note_outlined, () => const RemindersPage()),
+       _Section('Renewal requests', Icons.autorenew, () => RenewalRequestsPage(account: a)),
++      _Section('Photo checks', Icons.photo_library_outlined, () => PhotoChecksPage(account: a)),
+       _Section('Customers', Icons.people_outline, () => CustomersPage(account: a)),
+       _Section('Fines', Icons.gavel_outlined, () => ManagementFinesPage(account: a)),
+       _Section('Messaging', Icons.forum_outlined, () => MessagingPage(account: a)),
+diff --git a/app/lib/src/management/people_pages.dart b/app/lib/src/management/people_pages.dart
+index d381551..9ce27da 100644
+--- a/app/lib/src/management/people_pages.dart
++++ b/app/lib/src/management/people_pages.dart
+@@ -5,6 +5,7 @@ import '../core/downloads.dart';
+ import '../core/format.dart';
+ import '../core/session.dart';
+ import '../core/widgets.dart';
++import 'customer_records.dart';
+ import 'messaging.dart';
+ import 'vehicles_page.dart' show ManagementVehicleDetail;
+ 
+@@ -186,6 +187,7 @@ class CustomerDetailScreen extends StatelessWidget {
+                   ],
+                 ),
+               ),
++              CustomerLicencePanel(customerId: customerId),
+               Panel(
+                 title: 'Vehicles (${vehicles.length})',
+                 child: vehicles.isEmpty
+diff --git a/app/lib/src/management/vehicle_form.dart b/app/lib/src/management/vehicle_form.dart
+index ac452fe..1d81d69 100644
+--- a/app/lib/src/management/vehicle_form.dart
++++ b/app/lib/src/management/vehicle_form.dart
+@@ -342,14 +342,6 @@ class _VehicleFormScreenState extends State<VehicleFormScreen> {
+               ],
+             ),
+           ),
+-          Panel(
+-            title: 'Permits (optional)',
+-            subtitle: 'Not part of the Vahan RC. Add them when the vehicle has them; they get expiry alerts too.',
+-            child: _grid(<Widget>[
+-              _dateInput('permit_valid_until', 'Permit valid until'),
+-              _dateInput('national_permit_valid_until', 'National permit valid until'),
+-            ]),
+-          ),
+           Align(
+             alignment: Alignment.centerRight,
+             child: FilledButton.icon(
+diff --git a/app/lib/src/management/vehicles_page.dart b/app/lib/src/management/vehicles_page.dart
+index dd4e957..3539730 100644
+--- a/app/lib/src/management/vehicles_page.dart
++++ b/app/lib/src/management/vehicles_page.dart
+@@ -10,6 +10,7 @@ import '../core/session.dart';
+ import '../core/widgets.dart';
+ import '../customer/customer_shell.dart' show VehicleFacts;
+ import '../core/vehicle_files.dart';
++import 'customer_records.dart';
+ import 'fines_page.dart';
+ import 'vehicle_alert.dart';
+ import 'vehicle_form.dart';
+@@ -697,6 +698,11 @@ class _ManagementVehicleDetailState extends State<ManagementVehicleDetail> {
+               title: 'Details',
+               child: VehicleFacts(vehicle: _v, showStaff: false),
+             ),
++            Panel(
++              title: 'Vehicle photos',
++              subtitle: 'C-book (RC book) and front photo uploaded by the customer. PUC needs both; road tax needs the C-book.',
++              child: VehicleUploadsReview(vehicleId: '${_v['id']}'),
++            ),
+             Panel(
+               title: 'Files on record',
+               subtitle: 'Scanned copies of the owner\'s papers. The owner sees these in their Documents.',
+diff --git a/backend/migrations/031_licence_uploads_recovery.sql b/backend/migrations/031_licence_uploads_recovery.sql
+new file mode 100644
+index 0000000..a551cfc
+--- /dev/null
++++ b/backend/migrations/031_licence_uploads_recovery.sql
+@@ -0,0 +1,55 @@
++-- 1) Password recovery without WhatsApp: customers prove who they are with their date of birth
++--    (plus their licence or a vehicle number when they have one on file).
++ALTER TABLE accounts ADD COLUMN IF NOT EXISTS date_of_birth DATE;
++
++-- 2) The driving licence is now the customer's own record, not part of a vehicle.
++--    One licence per customer, with a passport-size photo and a signature for the JMR Licence Card.
++CREATE TABLE IF NOT EXISTS customer_licences (
++  account_id BIGINT PRIMARY KEY REFERENCES accounts(id) ON DELETE CASCADE,
++  driving_license TEXT NOT NULL DEFAULT '',
++  date_of_birth DATE,
++  holder_name TEXT NOT NULL DEFAULT '',
++  licence_status TEXT NOT NULL DEFAULT '',
++  licence_type TEXT NOT NULL DEFAULT '',
++  licence_classes TEXT NOT NULL DEFAULT '',
++  issue_date DATE,
++  lmv_mcmg_valid_until DATE,
++  transport_valid_until DATE,
++  verified_at TIMESTAMPTZ,
++  photo_data BYTEA,
++  photo_mime TEXT NOT NULL DEFAULT '',
++  photo_updated_at TIMESTAMPTZ,
++  signature_data BYTEA,
++  signature_mime TEXT NOT NULL DEFAULT '',
++  signature_updated_at TIMESTAMPTZ,
++  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
++  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
++);
++
++-- Carry over the licence customers already entered on a vehicle (latest one wins).
++INSERT INTO customer_licences (account_id, driving_license, lmv_mcmg_valid_until, transport_valid_until)
++SELECT DISTINCT ON (v.customer_id) v.customer_id, upper(regexp_replace(v.driving_license, '\s+', '', 'g')), v.lmv_mcmg_valid_until, v.transport_valid_until
++FROM vehicles v
++WHERE v.customer_id IS NOT NULL AND v.deleted_at IS NULL AND COALESCE(trim(v.driving_license), '') <> ''
++ORDER BY v.customer_id, v.updated_at DESC
++ON CONFLICT (account_id) DO NOTHING;
++
++-- 3) Photos customers upload for a vehicle: the C-book (RC book) and a front photo of the vehicle.
++--    JMR staff verify them. PUC renewal needs both; road tax renewal needs the C-book.
++CREATE TABLE IF NOT EXISTS vehicle_uploads (
++  id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
++  vehicle_id BIGINT NOT NULL REFERENCES vehicles(id) ON DELETE CASCADE,
++  kind TEXT NOT NULL CHECK (kind IN ('rc_book', 'vehicle_front')),
++  file_data BYTEA NOT NULL,
++  mime TEXT NOT NULL,
++  size_bytes INTEGER NOT NULL DEFAULT 0,
++  uploaded_by BIGINT REFERENCES accounts(id) ON DELETE SET NULL,
++  status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'verified', 'rejected')),
++  review_note TEXT NOT NULL DEFAULT '',
++  reviewed_by BIGINT REFERENCES accounts(id) ON DELETE SET NULL,
++  reviewed_at TIMESTAMPTZ,
++  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
++);
++-- The latest upload of each kind is the one that counts; uploading again replaces it.
++CREATE UNIQUE INDEX IF NOT EXISTS vehicle_uploads_vehicle_kind_idx ON vehicle_uploads(vehicle_id, kind);
++CREATE INDEX IF NOT EXISTS vehicle_uploads_review_idx ON vehicle_uploads(status, created_at DESC);
+diff --git a/backend/src/customer-records.ts b/backend/src/customer-records.ts
+new file mode 100644
+index 0000000..3bb0669
+--- /dev/null
++++ b/backend/src/customer-records.ts
+@@ -0,0 +1,87 @@
++// Rules for the customer's own records: password recovery checks, the driving licence,
++// and photos uploaded for a vehicle (C-book / RC book and a front photo of the vehicle).
++// Pure functions only, so they can be unit tested without a database.
++
++/** A strict YYYY-MM-DD calendar date (e.g. 1993-02-26), or null. Also accepts DD-MM-YYYY. */
++export function parseIsoDate(value: unknown): string | null {
++  const s = String(value ?? '').trim();
++  let y: number, m: number, d: number;
++  let match = s.match(/^(\d{4})-(\d{2})-(\d{2})$/);
++  if (match) [y, m, d] = [Number(match[1]), Number(match[2]), Number(match[3])];
++  else if ((match = s.match(/^(\d{2})[-/](\d{2})[-/](\d{4})$/))) [d, m, y] = [Number(match[1]), Number(match[2]), Number(match[3])];
++  else return null;
++  const date = new Date(Date.UTC(y, m - 1, d));
++  if (date.getUTCFullYear() !== y || date.getUTCMonth() !== m - 1 || date.getUTCDate() !== d) return null;
++  return `${String(y).padStart(4, '0')}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
++}
++
++/** A date of birth for someone aged 16 to 100 today, as YYYY-MM-DD, or null. */
++export function validDateOfBirth(value: unknown, now = new Date()): string | null {
++  const iso = parseIsoDate(value);
++  if (!iso) return null;
++  const [y, m, d] = iso.split('-').map(Number);
++  let age = now.getFullYear() - y;
++  if (now.getMonth() + 1 < m || (now.getMonth() + 1 === m && now.getDate() < d)) age--;
++  return age >= 16 && age <= 100 ? iso : null;
++}
++
++/** Licence and registration numbers compared without spaces, dashes or case ("AP09 2011-0012345" = "AP0920110012345"). */
++export const normalizeId = (value: unknown) => String(value ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '');
++
++/**
++ * Password recovery without a code: the date of birth must match one on file (account or licence), and when the
++ * customer has a licence or any vehicle on file, one of those numbers must be given too.
++ * An account with no date of birth on file can never be recovered this way.
++ */
++export function recoveryMatches(onFile: { dobs: (string | null | undefined)[]; proofs: (string | null | undefined)[] }, given: { dob: string | null; proof: string }): boolean {
++  const dobs = onFile.dobs.map(v => parseIsoDate(String(v ?? '').slice(0, 10))).filter((v): v is string => Boolean(v));
++  if (!given.dob || dobs.length === 0 || !dobs.includes(given.dob)) return false;
++  const proofs = onFile.proofs.map(normalizeId).filter(p => p.length >= 4);
++  if (proofs.length === 0) return true;
++  const proof = normalizeId(given.proof);
++  return proof.length >= 4 && proofs.includes(proof);
++}
++
++export type ImageKind = 'licence_photo' | 'licence_signature' | 'rc_book' | 'vehicle_front';
++
++/** Size limits after the app has shrunk the picture. The app sends a JPEG; PNG is accepted for signatures drawn on white. */
++export const IMAGE_LIMITS: Record<ImageKind, { maxBytes: number; label: string }> = {
++  licence_photo: { maxBytes: 400 * 1024, label: 'Passport-size photo' },
++  licence_signature: { maxBytes: 300 * 1024, label: 'Signature' },
++  rc_book: { maxBytes: 3 * 1024 * 1024, label: 'C-book (RC book) photo' },
++  vehicle_front: { maxBytes: 3 * 1024 * 1024, label: 'Vehicle front photo' },
++};
++
++export function imageMime(data: Buffer): 'image/jpeg' | 'image/png' | null {
++  if (data.length > 3 && data[0] === 0xff && data[1] === 0xd8 && data[2] === 0xff) return 'image/jpeg';
++  if (data.length > 8 && data.subarray(0, 8).toString('hex') === '89504e470d0a1a0a') return 'image/png';
++  return null;
++}
++
++/** Decodes a base64 image (with or without a data: prefix) and checks its type and size. */
++export function checkImage(base64: unknown, kind: ImageKind): { ok: true; data: Buffer; mime: string } | { ok: false; error: string } {
++  const { maxBytes, label } = IMAGE_LIMITS[kind];
++  const raw = String(base64 ?? '').replace(/^data:[^,]*,/, '').replace(/\s+/g, '');
++  if (!raw || !/^[A-Za-z0-9+/]+={0,2}$/.test(raw)) return { ok: false, error: `Choose a ${label.toLowerCase()} (JPG).` };
++  const data = Buffer.from(raw, 'base64');
++  const mime = imageMime(data);
++  if (!mime) return { ok: false, error: `${label} must be a JPG image.` };
++  if (data.length > maxBytes) return { ok: false, error: `${label} is too large (${Math.ceil(data.length / 1024)} KB). The limit is ${Math.round(maxBytes / 1024)} KB.` };
++  return { ok: true, data, mime };
++}
++
++export type UploadKind = 'rc_book' | 'vehicle_front';
++export const UPLOAD_LABELS: Record<UploadKind, string> = { rc_book: 'C-book (RC book)', vehicle_front: 'Vehicle front photo' };
++
++/** Photos a renewal needs before payment: PUC needs the C-book and a front photo, road tax needs the C-book. */
++export const RENEWAL_UPLOADS: Record<string, UploadKind[]> = {
++  'PUC certificate': ['rc_book', 'vehicle_front'],
++  'Road tax': ['rc_book'],
++};
++
++/** Upload kinds still missing for these renewal documents (a rejected upload counts as missing). */
++export function missingUploads(documents: string[], uploads: { kind: string; status: string }[]): UploadKind[] {
++  const have = new Set(uploads.filter(u => u.status !== 'rejected').map(u => u.kind));
++  const needed = new Set<UploadKind>(documents.flatMap(d => RENEWAL_UPLOADS[d] || []));
++  return [...needed].filter(k => !have.has(k));
++}
+diff --git a/backend/src/document-templates.ts b/backend/src/document-templates.ts
+index df496da..cbe9484 100644
+--- a/backend/src/document-templates.ts
++++ b/backend/src/document-templates.ts
+@@ -56,10 +56,16 @@ export const FIELD_CATALOGUE: Record<string, string> = {
+   driving_license: 'Licence number',
+   lmv_mcmg_valid_until: 'LMV / MCWG valid until',
+   transport_valid_until: 'TRANS valid until',
++  date_of_birth: 'Date of birth',
++  licence_classes: 'Vehicle classes',
++  licence_status: 'Licence status',
++  issue_date: 'Licence issued on',
+ };
++/** Fields that only belong on the Licence Card. */
++const LICENCE_ONLY = ['driving_license', 'lmv_mcmg_valid_until', 'transport_valid_until', 'date_of_birth', 'licence_classes', 'licence_status', 'issue_date'];
+ export const TEMPLATE_FIELDS: Record<TemplateKey, string[]> = {
+-  rc: Object.keys(FIELD_CATALOGUE).filter(k => !['driving_license', 'lmv_mcmg_valid_until', 'transport_valid_until'].includes(k)),
+-  dl: ['owner_name', 'owner_phone', 'driving_license', 'lmv_mcmg_valid_until', 'transport_valid_until', 'registering_authority'],
++  rc: Object.keys(FIELD_CATALOGUE).filter(k => !LICENCE_ONLY.includes(k)),
++  dl: ['owner_name', 'owner_phone', 'driving_license', 'date_of_birth', 'licence_classes', 'licence_status', 'issue_date', 'lmv_mcmg_valid_until', 'transport_valid_until', 'registering_authority'],
+ };
+ 
+ export const DEFAULT_TEMPLATES: Record<TemplateKey, DocumentTemplate> = {
+@@ -85,7 +91,7 @@ export const DEFAULT_TEMPLATES: Record<TemplateKey, DocumentTemplate> = {
+     color: '#D92D20',
+     show_qr: true,
+     show_validity: true,
+-    fields: ['owner_name', 'driving_license', 'owner_phone', 'lmv_mcmg_valid_until', 'transport_valid_until'],
++    fields: ['owner_name', 'date_of_birth', 'licence_classes', 'lmv_mcmg_valid_until', 'transport_valid_until', 'owner_phone'],
+     footer: '',
+     statement: '',
+     signatory_name: '',
+@@ -155,7 +161,7 @@ const isLtt = (v: any) => latin(v.tax_valid_until_text).toUpperCase() === 'LTT'
+ /** How one field prints. */
+ function fieldValue(v: any, key: string): string {
+   const raw = latin(v[key]);
+-  if (key.endsWith('_date') || key.endsWith('_until')) return fmtDate(v[key]);
++  if (key.endsWith('_date') || key.endsWith('_until') || key === 'date_of_birth') return fmtDate(v[key]);
+   if (key === 'sale_amount') return raw ? `Rs ${Number(raw).toLocaleString('en-IN', { maximumFractionDigits: 0 })}` : '-';
+   if (['unladen_weight', 'wheelbase', 'seat_capacity', 'cylinder_count'].includes(key)) return raw ? raw.replace(/\.0+$/, '') : '-';
+   if (key === 'vehicle_type') return ({ T: 'Transport', N: 'Non-transport' } as Record<string, string>)[raw.toUpperCase()] || raw || '-';
+@@ -215,7 +221,7 @@ function qrTarget(v: any, branding: SummaryBranding, site: string) {
+ /** A short reference printed on the document, e.g. JMR-CERT-GJ12BT6533-20261119. */
+ export function documentNumber(key: TemplateKey, v: any, now = new Date()) {
+   const ymd = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}${String(now.getDate()).padStart(2, '0')}`;
+-  return `JMR-${{ rc: 'RC', dl: 'DL' }[key]}-${latin(v.vehicle_number).toUpperCase().replace(/[^A-Z0-9]/g, '')}-${ymd}`;
++  return `JMR-${{ rc: 'RC', dl: 'DL' }[key]}-${latin(key === 'dl' && v.driving_license ? v.driving_license : v.vehicle_number).toUpperCase().replace(/[^A-Z0-9]/g, '')}-${ymd}`;
+ }
+ 
+ // ---------------------------------------------------------------- card templates (RC and Licence)
+@@ -273,8 +279,12 @@ function cardBack(doc: PDFKit.PDFDocument, v: any, t: DocumentTemplate, branding
+     }
+   }
+   if (t.show_qr) {
+-    drawQr(doc, qrTarget(v, branding, site), W - 58, 18, 50);
+-    doc.fillColor('#6B7280').font('Helvetica').fontSize(3.8).text(site ? 'Scan to check status' : 'Scan for a text copy', W - 62, 70, { width: 58, align: 'center' });
++    // The licence QR holds a short text copy (no date of birth); the RC QR links to the public vehicle status page.
++    const qr = key === 'dl'
++      ? `${latin(branding.business_name)} (JMR information document)\nLicence: ${latin(v.driving_license).toUpperCase()}\nLMV / MCWG: ${fmtDate(v.lmv_mcmg_valid_until)}\nTRANS: ${fmtDate(v.transport_valid_until)}`
++      : qrTarget(v, branding, site);
++    drawQr(doc, qr, W - 58, 18, 50);
++    doc.fillColor('#6B7280').font('Helvetica').fontSize(3.8).text(site && key !== 'dl' ? 'Scan to check status' : 'Scan for a text copy', W - 62, 70, { width: 58, align: 'center' });
+   }
+   const foot = [latin(t.footer), latin(branding.contact_line)].filter(Boolean).join('  |  ');
+   if (foot) doc.fillColor('#374151').font('Helvetica').fontSize(4.6).text(foot, 8, H - 32, { width: W - 16, align: 'center', lineBreak: false, ellipsis: true });
+@@ -301,10 +311,25 @@ export async function buildDlCardPdf(v: any, branding: SummaryBranding, t: Docum
+   const licence = latin(v.driving_license).toUpperCase();
+   const { doc, done } = startDoc(CARD, `${licence || latin(v.vehicle_number)} ${t.name}`, latin(branding.business_name));
+   cardHeader(doc, t, branding, logo);
++  // The holder's passport-size photo and signature (uploaded in the app) sit in a column on the right.
++  const photo = Buffer.isBuffer(v.holder_photo) ? v.holder_photo : null, signature = Buffer.isBuffer(v.holder_signature) ? v.holder_signature : null;
++  const side = photo || signature ? 50 : 0, textW = W - 16 - side;
++  if (side) {
++    const x = W - 8 - 44;
++    if (photo) {
++      doc.roundedRect(x, 34, 44, 54, 2).lineWidth(0.5).strokeColor('#D0D5DD').stroke();
++      try { doc.image(photo, x + 1, 35, { fit: [42, 52], align: 'center', valign: 'center' }); } catch { /* unreadable image: leave the frame empty */ }
++    }
++    if (signature) {
++      doc.rect(x, 91, 44, 17).fill('#FFFFFF');
++      try { doc.image(signature, x + 1, 92, { fit: [42, 15], align: 'center', valign: 'center' }); } catch { /* skip */ }
++      doc.fillColor('#6B7280').font('Helvetica').fontSize(3.6).text('Holder signature', x, 109.5, { width: 44, align: 'center', lineBreak: false });
++    }
++  }
+   doc.fillColor('#6B7280').font('Helvetica').fontSize(4.6).text('LICENCE NUMBER', 8, 35, { characterSpacing: 0.4 });
+-  doc.fillColor('#111827').font('Helvetica-Bold').fontSize(12).text(licence || '-', 8, 41, { width: W - 16, lineBreak: false, ellipsis: true });
+-  if (t.subtitle) doc.fillColor('#6B7280').font('Helvetica').fontSize(4.8).text(latin(t.subtitle), 8, 55, { width: W - 16, lineBreak: false, ellipsis: true });
+-  cardFields(doc, v, t.fields.filter(k => k !== 'driving_license'), 8, 64, W - 16, H - 34);
++  doc.fillColor('#111827').font('Helvetica-Bold').fontSize(12).text(licence || '-', 8, 41, { width: textW, lineBreak: false, ellipsis: true });
++  if (t.subtitle) doc.fillColor('#6B7280').font('Helvetica').fontSize(4.8).text(latin(t.subtitle), 8, 55, { width: textW, lineBreak: false, ellipsis: true });
++  cardFields(doc, v, t.fields.filter(k => k !== 'driving_license'), 8, 64, textW, H - 34);
+   cardNotice(doc);
+   cardBack(doc, v, t, branding, site, now, 'dl');
+   doc.end();
+@@ -399,4 +424,5 @@ export const SAMPLE_VEHICLE = {
+   insurance_valid_until: '2027-06-03', fitness_valid_until: '2027-08-23', pucc_valid_until: '2026-10-12', tax_valid_until: null, tax_valid_until_text: 'LTT',
+   present_address: '****************', permanent_address: '****************', driving_license: 'GJ1220100012345',
+   lmv_mcmg_valid_until: '2030-05-14', transport_valid_until: '2027-01-31',
++  date_of_birth: '1990-01-01', licence_classes: 'MCWG, LMV, TRANS', licence_status: 'ACTIVE', issue_date: '2010-05-15',
+ };
+diff --git a/backend/src/index.ts b/backend/src/index.ts
+index 61705ed..c33ce0b 100644
+--- a/backend/src/index.ts
++++ b/backend/src/index.ts
+@@ -13,6 +13,7 @@ import { buildCompliancePdf, buildTemplatePdf, FIELD_CATALOGUE, FIXED_NOTICE, lo
+ import { buildRcFullHtml, type RcTemplateData } from './rc-html-template.js';
+ import { buildDlFullHtml, type DlTemplateData } from './dl-html-template.js';
+ import { requestOtp, verifyOtp, normalizeMobile as normalizeMobileOtp } from './otp.js';
++import { parseIsoDate, validDateOfBirth, recoveryMatches, checkImage, normalizeId, missingUploads, RENEWAL_UPLOADS, UPLOAD_LABELS, type UploadKind } from './customer-records.js';
+ import { getAlertSettings, collectPendingAlerts, dispatchAlerts, pruneOldMessageLogs, pickTemplateForThreshold, creditStaffAlert, MONITORED_DOCUMENTS, alertBand, displayDate } from './alerts-engine.js';
+ import { callPeriOneApi, locateRcRecord, verifyVehicleWithVahan, autoApproveIfReady, runWeeklyReVerification, normalizeDateStr, getPeriOneBaseConfig, mapRcRecord, rcMatchesVehicle } from './perione.js';
+ import { fetchReportData, generateReportCsv, generateReportPdf, generateComplianceXlsx, type ReportType } from './reports.js';
+@@ -370,125 +371,50 @@ app.post('/api/auth/2fa/verify', asyncRoute(async (req, res) => {
+   res.json({ account: { id: account.id, full_name: account.full_name, email: account.email, role: account.role }, ...(isMobileClient(req) ? { token } : {}) });
+ }));
+ 
+-// Customer WhatsApp / SMS OTP Request
+-app.post('/api/auth/otp/request', asyncRoute(async (req, res) => {
+-  const phone = String(req.body?.phone || req.body?.mobile || '').trim();
+-  const purpose = (String(req.body?.purpose || 'login')) as 'login' | 'register' | 'reset';
+-  if (!['login', 'register', 'reset'].includes(purpose)) {
+-    return res.status(400).json({ error: 'Invalid purpose.' });
+-  }
+-
+-  const normalized = normalizeMobile(phone);
+-  if (!normalized) return res.status(400).json({ error: 'Enter a valid 10-digit mobile number.' });
+-
+-  if (purpose === 'login' || purpose === 'reset') {
+-    const found = await pool.query("SELECT id FROM accounts WHERE right(regexp_replace(COALESCE(phone,''),'\\D','','g'),10) = $1 AND role = 'customer' AND status = 'active'", [normalized]);
+-    if (!found.rows[0]) {
+-      return res.status(404).json({ error: 'No active customer account found with this mobile number. Please register.' });
+-    }
+-  } else {
+-    // Registration is only for numbers not used by any account (customer, staff or admin).
+-    const taken = await pool.query("SELECT 1 FROM accounts WHERE right(regexp_replace(COALESCE(phone,''),'\\D','','g'),10) = $1 LIMIT 1", [normalized]);
+-    if (taken.rows[0]) return res.status(409).json({ error: 'This mobile number is already registered. Sign in instead.' });
+-    if (!(await registrationOpen())) return res.status(403).json({ error: 'Customer registration is paused until the terms and privacy policy are configured.' });
+-  }
+-
+-  const result = await sendOtpOrFail(res, `+91${normalized}`, purpose, req.ip || 'local');
+-  if (result) res.json(result);
+-}));
+-
+-// Customer WhatsApp / SMS OTP Verify & Sign-in
+-app.post('/api/auth/otp/verify', asyncRoute(async (req, res) => {
+-  const phone = String(req.body?.phone || req.body?.mobile || '').trim();
+-  const code = String(req.body?.code || '').trim();
+-  const purpose = (String(req.body?.purpose || 'login')) as 'login' | 'register' | 'reset';
+-
+-  const normalized = normalizeMobile(phone);
+-  if (!normalized) return res.status(400).json({ error: 'Enter a valid 10-digit mobile number.' });
+-
+-  const result = await verifyOtp(`+91${normalized}`, code, purpose);
+-  if (!result.valid) {
+-    return res.status(400).json({ error: result.error || 'Invalid verification code.' });
+-  }
+-
+-  if (purpose === 'login') {
+-    const { rows } = await pool.query<Account>(
+-      "SELECT id, full_name, email, role, status FROM accounts WHERE right(regexp_replace(COALESCE(phone,''),'\\D','','g'),10) = $1 AND role = 'customer'",
+-      [normalized]
+-    );
+-    const account = rows[0];
+-    if (!account) return res.status(404).json({ error: 'Account not found.' });
+-    if (account.status !== 'active') return res.status(403).json({ error: 'This account has been suspended or blocked.' });
+-
+-    const token = randomBytes(32).toString('base64url');
+-    const expiresAt = new Date(Date.now() + ttlDays * 86400000);
+-    await pool.query('INSERT INTO auth_sessions (account_id, token_hash, expires_at) VALUES ($1, $2, $3)', [account.id, hash(token), expiresAt]);
+-    await pool.query('UPDATE accounts SET last_login_at = NOW() WHERE id = $1', [account.id]);
+-    setSessionCookie(res, token, ttlDays * 86400);
+-    await logActivity(req, account.id, 'customer_login_otp', 'Customer signed in via WhatsApp/SMS OTP');
+-    return res.json({ account: { id: account.id, full_name: account.full_name, email: account.email, role: account.role }, ...(isMobileClient(req) ? { token } : {}) });
+-  }
+-
+-  if (purpose === 'register') {
+-    const fullName = String(req.body?.full_name || '').trim();
+-    const rawEmail = String(req.body?.email || '').trim().toLowerCase();
+-    if (fullName.length < 2 || fullName.length > 180) return res.status(400).json({ error: 'Enter your full name.' });
+-    if (!/^\S+@\S+\.\S+$/.test(rawEmail)) return res.status(400).json({ error: 'Enter a valid email address.' });
+-    if (req.body?.accept_terms !== true) return res.status(400).json({ error: 'Accept the terms and privacy notice to continue.' });
+-    if (!(await registrationOpen())) return res.status(403).json({ error: 'Customer registration is paused until the terms and privacy policy are configured.' });
+-    // The code proves the person owns this phone, not that they own an existing account on it.
+-    const taken = await pool.query(
+-      "SELECT 1 FROM accounts WHERE right(regexp_replace(COALESCE(phone,''),'\\D','','g'),10) = $1 OR ($2::text IS NOT NULL AND lower(COALESCE(email,'')) = $2) LIMIT 1",
+-      [normalized, rawEmail || null]);
+-    if (taken.rows[0]) return res.status(409).json({ error: 'An account with this mobile number or email already exists. Sign in instead.' });
+-    const unusablePasswordHash = await bcrypt.hash(randomBytes(16).toString('hex'), 12);
+-    const { rows } = await pool.query(
+-      `INSERT INTO accounts (full_name, email, phone, password_hash, role, status, terms_accepted_at, whatsapp_opt_in, whatsapp_opt_in_updated_at)
+-       VALUES ($1, $2, $3, $4, 'customer', 'active', NOW(), $5, NOW())
+-       RETURNING id, full_name, email, role`,
+-      [fullName, rawEmail || null, `+91${normalized}`, unusablePasswordHash, req.body?.whatsapp_opt_in !== false]
+-    );
+-    const account = rows[0];
+-    await logActivity(req, account.id, 'customer_registered_otp', 'Customer registered via WhatsApp OTP');
+-    const token = randomBytes(32).toString('base64url');
+-    const expiresAt = new Date(Date.now() + ttlDays * 86400000);
+-    await pool.query('INSERT INTO auth_sessions (account_id, token_hash, expires_at) VALUES ($1, $2, $3)', [account.id, hash(token), expiresAt]);
+-    await pool.query('UPDATE accounts SET last_login_at = NOW() WHERE id = $1', [account.id]);
+-    setSessionCookie(res, token, ttlDays * 86400);
+-    return res.status(201).json({ account, ...(isMobileClient(req) ? { token } : {}) });
+-  }
+-
+-  res.json({ ok: true });
+-}));
+-
+-app.post('/api/auth/reset-password-otp', asyncRoute(async (req, res) => {
+-  const phone = String(req.body?.phone || req.body?.mobile || '').trim();
+-  const code = String(req.body?.code || '').trim();
+-  const newPassword = String(req.body?.new_password || req.body?.password || '');
+-
+-  if (newPassword.length < minPasswordLength('customer') || newPassword.length > 200) return res.status(400).json({ error: `Password must be at least ${minPasswordLength('customer')} characters long.` });
+-  const normalized = normalizeMobile(phone);
+-  if (!normalized) return res.status(400).json({ error: 'Enter a valid 10-digit mobile number.' });
+-
+-  const verify = await verifyOtp(`+91${normalized}`, code, 'reset');
+-  if (!verify.valid) return res.status(400).json({ error: verify.error || 'Invalid or expired code.' });
+-
+-  // Phone resets are for customer accounts only; staff and admins reset by email.
+-  const { rows: owners } = await pool.query(
+-    "SELECT id FROM accounts WHERE right(regexp_replace(COALESCE(phone,''),'\\D','','g'),10) = $1 AND role = 'customer' AND status = 'active' LIMIT 2", [normalized]);
+-  if (owners.length !== 1) return res.status(owners.length ? 409 : 404).json({ error: owners.length ? 'More than one account uses this number. Reset by email or contact JMR.' : 'Account not found.' });
+-  await pool.query('UPDATE accounts SET password_hash = $1, updated_at = NOW() WHERE id = $2', [await bcrypt.hash(newPassword, 12), owners[0].id]);
+-  await pool.query('DELETE FROM auth_sessions WHERE account_id = $1', [owners[0].id]);
+-  await logActivity(req, owners[0].id, 'password_reset_otp', 'Password reset with a phone code');
+-
+-  res.json({ ok: true, message: 'Password reset successfully. Sign in with your new password.' });
++// Customers sign in with a password. There is no WhatsApp / SMS code anywhere in sign-in, sign-up or password reset.
++// A forgotten password is reset with the mobile number, date of birth and (when on file) the licence or a vehicle number.
++const recoveryAttempts = new Map<string, { count: number; resetAt: number }>();
++function recoveryAllowed(key: string, max: number) {
++  const now = Date.now(), entry = recoveryAttempts.get(key);
++  if (!entry || entry.resetAt <= now) { recoveryAttempts.set(key, { count: 0, resetAt: now + 60 * 60_000 }); return true; }
++  return entry.count < max;
++}
++function recoveryFailed(...keys: string[]) {
++  for (const key of keys) { const entry = recoveryAttempts.get(key); if (entry) entry.count += 1; }
++}
++app.post('/api/auth/recover-password', asyncRoute(async (req, res) => {
++  const mobile = normalizeMobile(String(req.body?.phone || ''));
++  const dob = parseIsoDate(req.body?.date_of_birth);
++  const proof = String(req.body?.proof || '');
++  const password = String(req.body?.new_password || '');
++  if (!mobile) return res.status(400).json({ error: 'Enter the 10-digit mobile number on your account.' });
++  if (!dob) return res.status(400).json({ error: 'Choose your date of birth.' });
++  if (password.length < minPasswordLength('customer') || password.length > 200) return res.status(400).json({ error: `Choose a new password with at least ${minPasswordLength('customer')} characters.` });
++  // 5 wrong tries per number and 20 per network address in an hour.
++  const phoneKey = `phone:${mobile}`, ipKey = `ip:${req.ip || 'local'}`;
++  if (!recoveryAllowed(phoneKey, 5) || !recoveryAllowed(ipKey, 20)) return res.status(429).json({ error: 'Too many attempts. Try again in an hour, or ask JMR to reset your password.' });
++  const fail = () => { recoveryFailed(phoneKey, ipKey); return res.status(400).json({ error: 'Those details do not match our records. Check your date of birth and licence / vehicle number.' }); };
++  const { rows } = await pool.query(
++    `SELECT a.id, a.date_of_birth::text AS dob, l.date_of_birth::text AS licence_dob, l.driving_license
++     FROM accounts a LEFT JOIN customer_licences l ON l.account_id = a.id
++     WHERE right(regexp_replace(COALESCE(a.phone,''),'\\D','','g'),10) = $1 AND a.role = 'customer' AND a.status = 'active' LIMIT 2`, [mobile]);
++  if (rows.length !== 1) return fail();
++  const account = rows[0];
++  const plates = (await pool.query('SELECT vehicle_number FROM vehicles WHERE customer_id = $1 AND deleted_at IS NULL', [account.id])).rows.map((r: any) => r.vehicle_number);
++  if (!recoveryMatches({ dobs: [account.dob, account.licence_dob], proofs: [account.driving_license, ...plates] }, { dob, proof })) return fail();
++  await pool.query('UPDATE accounts SET password_hash = $1, updated_at = NOW() WHERE id = $2', [await bcrypt.hash(password, 12), account.id]);
++  await pool.query('DELETE FROM auth_sessions WHERE account_id = $1', [account.id]);
++  recoveryAttempts.delete(phoneKey);
++  await logActivity(req, account.id, 'password_recovered', 'Password reset with date of birth check');
++  void notifyCustomer(account.id, 'Password changed', 'Your JMR password was just reset. If this was not you, contact JMR right away.', { type: 'update' });
++  res.json({ ok: true, message: 'Password changed. Sign in with your new password.' });
+ }));
+ app.post('/api/auth/register', asyncRoute(async (req, res) => {
+   const fullName = String(req.body?.full_name || '').trim();
+   const rawEmail = String(req.body?.email || '').trim().toLowerCase();
+   const phone = String(req.body?.phone || '').trim();
+   const password = String(req.body?.password || '');
+-  const otpCode = String(req.body?.otp_code || '').trim();
++  const dateOfBirth = validDateOfBirth(req.body?.date_of_birth);
+ 
+   if (fullName.length < 2 || fullName.length > 180) {
+     return res.status(400).json({ error: 'Enter your full name.' });
+@@ -503,13 +429,8 @@ app.post('/api/auth/register', asyncRoute(async (req, res) => {
+   const mobileNorm = normalizeMobile(phone);
+   if (!mobileNorm) return res.status(400).json({ error: 'Enter a valid 10-digit mobile number.' });
+ 
+-  // If OTP code is provided, verify it
+-  if (otpCode) {
+-    const verifyResult = await verifyOtp(phone, otpCode, 'register');
+-    if (!verifyResult.valid) {
+-      return res.status(400).json({ error: verifyResult.error || 'Invalid or expired WhatsApp verification code.' });
+-    }
+-  }
++  // Date of birth is how a customer resets a forgotten password (no WhatsApp code).
++  if (!dateOfBirth) return res.status(400).json({ error: 'Choose your date of birth (you must be at least 16).' });
+ 
+   if (req.body?.accept_terms !== true) return res.status(400).json({ error: 'Accept the terms and privacy notice to continue.' });
+ 
+@@ -536,10 +457,10 @@ app.post('/api/auth/register', asyncRoute(async (req, res) => {
+   try {
+     await client.query('BEGIN');
+     const { rows } = await client.query(
+-      `INSERT INTO accounts(full_name, email, phone, password_hash, role, status, terms_accepted_at, whatsapp_opt_in, whatsapp_opt_in_updated_at)
+-       VALUES($1, $2, $3, $4, 'customer', 'active', NOW(), $5, CASE WHEN $5 THEN NOW() ELSE NULL END)
++      `INSERT INTO accounts(full_name, email, phone, password_hash, role, status, terms_accepted_at, whatsapp_opt_in, whatsapp_opt_in_updated_at, date_of_birth)
++       VALUES($1, $2, $3, $4, 'customer', 'active', NOW(), $5, CASE WHEN $5 THEN NOW() ELSE NULL END, $6)
+        RETURNING id, full_name, email, role`,
+-      [fullName, email, `+91${mobileNorm}`, passwordHash, req.body?.whatsapp_opt_in !== false]
++      [fullName, email, `+91${mobileNorm}`, passwordHash, req.body?.whatsapp_opt_in !== false, dateOfBirth]
+     );
+     account = rows[0];
+     if (initialPlate) {
+@@ -623,7 +544,7 @@ app.post('/api/auth/logout', asyncRoute(async (req, res) => {
+   res.json({ ok: true });
+ }));
+ app.get('/api/profile', requireAccount, asyncRoute(async (req,res) => {
+-  const {rows}=await pool.query(`SELECT id,full_name,email,phone,address,city,state,postal_code,role,status,whatsapp_opt_in,created_at
++  const {rows}=await pool.query(`SELECT id,full_name,email,phone,address,city,state,postal_code,role,status,whatsapp_opt_in,created_at,date_of_birth::text AS date_of_birth
+     FROM accounts WHERE id=$1`,[req.account!.id]);
+   res.json({profile:rows[0]});
+ }));
+@@ -641,8 +562,10 @@ app.patch('/api/profile', requireAccount, asyncRoute(async (req,res) => {
+   const values:unknown[]=[fullName,phone||null], sets=['full_name=$1','phone=$2'];
+   if(req.account!.role==='customer'&&Object.hasOwn(req.body||{},'whatsapp_opt_in')){values.push(req.body.whatsapp_opt_in===true);sets.push(`whatsapp_opt_in=$${values.length}`,`whatsapp_opt_in_updated_at=NOW()`);}
+   for(const key of fields) if(Object.hasOwn(req.body||{},key)){values.push(String(req.body[key]||'').trim()||null);sets.push(`${key}=$${values.length}`);}
++  // Date of birth is the customer's password-recovery check.
++  if(req.account!.role==='customer'&&Object.hasOwn(req.body||{},'date_of_birth')){const dob=validDateOfBirth(req.body.date_of_birth);if(!dob)return res.status(400).json({error:'Choose a valid date of birth (you must be at least 16).'});values.push(dob);sets.push(`date_of_birth=$${values.length}`);}
+   values.push(req.account!.id);
+-  const {rows}=await pool.query(`UPDATE accounts SET ${sets.join(',')},updated_at=NOW() WHERE id=$${values.length} RETURNING id,full_name,email,phone,address,city,state,postal_code,role,status,whatsapp_opt_in`,values);
++  const {rows}=await pool.query(`UPDATE accounts SET ${sets.join(',')},updated_at=NOW() WHERE id=$${values.length} RETURNING id,full_name,email,phone,address,city,state,postal_code,role,status,whatsapp_opt_in,date_of_birth::text AS date_of_birth`,values);
+   res.json({profile:rows[0]});
+ }));
+ app.patch('/api/profile/password', requireAccount, asyncRoute(async(req,res)=>{
+@@ -771,16 +694,10 @@ app.post('/api/customer/vehicles', requireAccount, requireRole('customer'), asyn
+   const columns=['customer_id','created_by','vehicle_number','owner_name','owner_phone','approval_status','registration_fee_status'];
+   const ownerName=String(req.body?.owner_name||customer.rows[0].full_name).trim(),ownerPhone=String(req.body?.owner_phone||customer.rows[0].phone||'').trim();
+   if(ownerName.length<2||ownerName.length>180)return res.status(400).json({error:'Enter a valid registered owner name.'});
+-  // A driving licence is required. When the Vahan licence lookup is on, it must be one this customer verified
+-  // in the last day, and its LMV / TRANS validity comes from that check, not from the app.
+-  const licence=String(req.body?.driving_license||'').trim().toUpperCase().replace(/\s+/g,'');
+-  if(licence.length<6)return res.status(400).json({error:'Enter your driving licence number.'});
+-  const dlLookup=(await pool.query("SELECT enabled FROM perione_api_configs WHERE api_key='vahan_dl'")).rows[0]?.enabled===true&&(await getPeriOneBaseConfig()).isConfigured;
+-  if(dlLookup){
+-    const check=(await pool.query("SELECT lmv_mcmg_valid_until::text AS lmv, transport_valid_until::text AS trans FROM licence_checks WHERE account_id=$1 AND driving_license=$2 AND checked_at > NOW() - INTERVAL '1 day' ORDER BY checked_at DESC LIMIT 1",[req.account!.id,licence])).rows[0];
+-    if(!check)return res.status(400).json({error:'Fetch your driving licence from Vahan first (enter the number and your date of birth, then tap "Fill from my licence").'});
+-    req.body={...req.body,driving_license:licence,lmv_mcmg_valid_until:check.lmv,transport_valid_until:check.trans};
+-  }else req.body={...req.body,driving_license:licence};
++  // The driving licence is the customer's own record now (My licence), not something entered per vehicle.
++  // Its number and validity are copied onto the vehicle only so existing reminders and admin views keep working.
++  const own=(await pool.query("SELECT driving_license, lmv_mcmg_valid_until::text AS lmv, transport_valid_until::text AS trans FROM customer_licences WHERE account_id=$1 AND driving_license<>''",[req.account!.id])).rows[0];
++  req.body={...req.body,driving_license:own?.driving_license||null,lmv_mcmg_valid_until:own?.lmv||null,transport_valid_until:own?.trans||null};
+   const fee=await registrationFee();
+   const values:unknown[]=[customer.rows[0].id,customer.rows[0].id,plate,ownerName,ownerPhone||null,'pending',fee.enabled?'unpaid':'not_required'];
+   for(const key of fields){columns.push(key);values.push(key==='vahan_data'?(typeof req.body?.[key]==='string'?(req.body[key]||'{}'):JSON.stringify(req.body?.[key]||{})):(new Set(['insurance_policy_no','financer','manufacturer_month_year','insurance_company','present_address','permanent_address','body_type_desc','tax_valid_until_text','maker_desc','maker_model','vehicle_type','emission_norm','color']).has(key)?String(req.body?.[key]||''):(req.body?.[key]===''||req.body?.[key]===undefined?null:req.body?.[key])));}
+@@ -1457,6 +1374,12 @@ async function upsertRenewalRequestsForPayment(transactionId: string | number, s
+   }
+ }
+ 
++/** C-book / front photos still needed before these documents can be renewed (PUC: both, road tax: C-book). */
++async function uploadsMissingFor(vehicleId: string | number, docs: string[]): Promise<UploadKind[]> {
++  if (!docs.some(d => RENEWAL_UPLOADS[d])) return [];
++  const { rows } = await pool.query('SELECT kind, status FROM vehicle_uploads WHERE vehicle_id = $1', [vehicleId]);
++  return missingUploads(docs, rows);
++}
+ /** Documents on this vehicle that already have an open renewal with a payment made or awaiting review. */
+ async function documentsAlreadyInRenewal(vehicleId: string | number, docs: string[]): Promise<string[]> {
+   if (docs.length === 0) return [];
+@@ -1584,6 +1507,8 @@ app.post('/api/customer/payments/link', requireAccount, requireRole('customer'),
+   if (docKeys.some((d) => !(d in RENEWAL_DOCUMENT_COLUMNS))) return res.status(400).json({ error: 'Choose valid documents to renew.' });
+   const busy = await documentsAlreadyInRenewal(vehicle.id, docKeys.length > 0 ? docKeys : renewal ? [renewal.document_key] : []);
+   if (busy.length > 0) return res.status(409).json({ error: `${busy.join(', ')} renewal is already being processed for this vehicle.`, documents: busy });
++  const needUploads = await uploadsMissingFor(vehicle.id, docKeys.length > 0 ? docKeys : renewal ? [renewal.document_key] : []);
++  if (needUploads.length > 0) return res.status(409).json({ error: `Upload the ${needUploads.map(k => UPLOAD_LABELS[k]).join(' and ')} for this vehicle first. Our team checks them before renewing.`, missing_uploads: needUploads });
+   const fee = await resolvePaymentFee(forRegistration ? 'registration' : undefined, renewal ? renewal.document_key : undefined, docKeys.length > 0 ? docKeys : undefined);
+   if (!Number.isFinite(fee) || fee <= 0) return res.status(400).json({ error: 'The online payment amount is not valid.' });
+   const customer = (await pool.query('SELECT full_name,email,phone FROM accounts WHERE id=$1', [req.account!.id])).rows[0];
+@@ -1745,6 +1670,8 @@ app.post('/api/customer/payments/manual', requireAccount, requireRole('customer'
+   if (docKeys.some((d) => !(d in RENEWAL_DOCUMENT_COLUMNS))) return res.status(400).json({ error: 'Choose valid documents to renew.' });
+   const busy = await documentsAlreadyInRenewal(vehicleId, docKeys.length > 0 ? docKeys : renewal ? [renewal.document_key] : []);
+   if (busy.length > 0) return res.status(409).json({ error: `${busy.join(', ')} renewal is already being processed for this vehicle.`, documents: busy });
++  const needUploads = await uploadsMissingFor(vehicleId, docKeys.length > 0 ? docKeys : renewal ? [renewal.document_key] : []);
++  if (needUploads.length > 0) return res.status(409).json({ error: `Upload the ${needUploads.map(k => UPLOAD_LABELS[k]).join(' and ')} for this vehicle first. Our team checks them before renewing.`, missing_uploads: needUploads });
+   const fee = await resolvePaymentFee(forRegistration ? 'registration' : undefined, renewal ? renewal.document_key : undefined, docKeys.length > 0 ? docKeys : undefined);
+   const reference=`JMR-${Date.now()}-${randomBytes(3).toString('hex').toUpperCase()}`;
+   const metadata={
+@@ -2065,10 +1992,20 @@ async function sendVehicleSummary(res: Response, vehicle: any, kind: 'card' | 'l
+ const summaryKinds={'card.pdf':'card','licence.pdf':'licence'} as const;
+ // Short-lived, single-use download links. The Flutter apps open these in the device browser,
+ // which does not carry the app's session cookie.
+-const downloadLinks=new Map<string,{accountId:string;role:Account['role'];vehicleId:string;kind:'card'|'licence'|'rc_html'|'dl_html'|'file'|'receipt';documentId?:string;transactionId?:string;expires:number}>();
++const downloadLinks=new Map<string,{accountId:string;role:Account['role'];vehicleId:string;kind:'card'|'licence'|'rc_html'|'dl_html'|'file'|'receipt'|'my_licence';customerId?:string;documentId?:string;transactionId?:string;expires:number}>();
+ const vehicleForAccount=(vehicleId:string,accountId:string,role:Account['role'])=>pool.query(`SELECT v.* FROM vehicles v WHERE v.id=$1 AND ($2='admin' OR ($2='staff' AND v.assigned_staff_id=$3) OR ($2='customer' AND v.customer_id=$3 AND v.approval_status='approved'))`,[vehicleId,role,accountId]);
+ app.post('/api/download-links',requireAccount,asyncRoute(async(req,res)=>{
+   const kind=String(req.body?.kind||''),vehicleId=String(req.body?.vehicle_id||'');
++  if(kind==='my_licence'){
++    // The JMR Licence Card from the customer's own licence (admin / staff pass customer_id).
++    const customerId=req.account!.role==='customer'?String(req.account!.id):String(req.body?.customer_id||'');
++    if(req.account!.role!=='customer'&&!(await canSeeCustomer(req,customerId)))return res.status(404).json({error:'Customer not found.'});
++    const has=(await pool.query("SELECT 1 FROM customer_licences WHERE account_id=$1 AND driving_license<>''",[customerId])).rows[0];
++    if(!has)return res.status(404).json({error:'Add your driving licence first (Profile > My driving licence).'});
++    const token=randomBytes(24).toString('base64url');
++    downloadLinks.set(token,{accountId:String(req.account!.id),role:req.account!.role,vehicleId:'',kind,customerId,expires:Date.now()+120_000});
++    return res.status(201).json({path:`/api/downloads/${token}`,expires_in:120});
++  }
+   if(kind==='file'||kind==='receipt'){
+     const id=String(req.body?.[kind==='file'?'document_id':'transaction_id']||'');
+     if(!/^\d+$/.test(id))return res.status(400).json({error:'Choose a document to download.'});
+@@ -2095,6 +2032,7 @@ app.get('/api/downloads/:token',asyncRoute(async(req,res)=>{
+     if(!rows[0])return res.status(404).send('Document not found.');
+     res.setHeader('Content-Type',rows[0].mime_type);res.setHeader('Content-Disposition',`inline; filename="${String(rows[0].file_name).replace(/["\\\r\n]/g,'_')}"`);return res.send(rows[0].file_data);
+   }
++  if(link.kind==='my_licence')return sendLicenceCard(res,String(link.customerId),link.role);
+   if(link.kind==='receipt'){
+     const receipt=await buildReceipt(String(link.transactionId),link.role,link.accountId);
+     if(!receipt)return res.status(404).send('Receipt not found.');
+@@ -3061,6 +2999,205 @@ app.post('/api/integrations/perione/dl', requireAccount, asyncRoute(async (req,
+   }
+ }));
+ 
++// ---------------------------------------------------------------- the customer's driving licence (separate from vehicles)
++const LICENCE_COLUMNS = `l.account_id, l.driving_license, l.date_of_birth::text AS date_of_birth, l.holder_name, l.licence_status, l.licence_type,
++  l.licence_classes, l.issue_date::text AS issue_date, l.lmv_mcmg_valid_until::text AS lmv_mcmg_valid_until,
++  l.transport_valid_until::text AS transport_valid_until, l.verified_at, (l.photo_data IS NOT NULL) AS has_photo, l.photo_updated_at,
++  (l.signature_data IS NOT NULL) AS has_signature, l.signature_updated_at, l.updated_at`;
++async function licenceLookupEnabled() {
++  return (await pool.query("SELECT enabled FROM perione_api_configs WHERE api_key='vahan_dl'")).rows[0]?.enabled === true && (await getPeriOneBaseConfig()).isConfigured;
++}
++/** Licence JSON with image links; [base] is /api/customer/licence or /api/customers/:id/licence. */
++function licenceJson(row: any, base: string) {
++  if (!row) return null;
++  const v = (at: any) => (at ? new Date(at).getTime() : 0);
++  return { ...row, photo_url: row.has_photo ? `${base}/photo?v=${v(row.photo_updated_at)}` : null, signature_url: row.has_signature ? `${base}/signature?v=${v(row.signature_updated_at)}` : null };
++}
++/** Customers whose licence this admin / staff member may see: admins all, staff those with a vehicle assigned to them. */
++async function canSeeCustomer(req: AuthRequest, customerId: string) {
++  if (!/^\d+$/.test(customerId)) return false;
++  if (req.account!.role === 'admin') return true;
++  return Boolean((await pool.query('SELECT 1 FROM vehicles WHERE customer_id=$1 AND assigned_staff_id=$2 AND deleted_at IS NULL LIMIT 1', [customerId, req.account!.id])).rows[0]);
++}
++async function sendLicenceImage(res: Response, accountId: string, which: 'photo' | 'signature') {
++  const { rows } = await pool.query(`SELECT ${which}_data AS data, ${which}_mime AS mime FROM customer_licences WHERE account_id=$1 AND ${which}_data IS NOT NULL`, [accountId]);
++  if (!rows[0]) return res.status(404).json({ error: which === 'photo' ? 'No photo uploaded yet.' : 'No signature uploaded yet.' });
++  res.setHeader('Content-Type', rows[0].mime || 'image/jpeg');
++  res.setHeader('Cache-Control', 'private, max-age=86400');
++  res.send(rows[0].data);
++}
++/** The JMR Licence Card (JMR's own design with the fixed "not a government document" notice), from the customer's licence. */
++async function sendLicenceCard(res: Response, accountId: string, role: Account['role'], inline = false) {
++  const { rows } = await pool.query(
++    `SELECT a.full_name, a.phone, l.* FROM accounts a JOIN customer_licences l ON l.account_id=a.id WHERE a.id=$1 AND l.driving_license<>''`, [accountId]);
++  if (!rows[0]) return res.status(404).json({ error: 'Add your driving licence first (Profile > My driving licence).' });
++  const { templates, images } = await loadTemplates();
++  const t = templates.dl;
++  if (role === 'customer' && !t.enabled) return res.status(404).json({ error: `${t.name} is not available right now.` });
++  const l = rows[0];
++  const card = {
++    owner_name: l.holder_name || l.full_name, owner_phone: l.phone, driving_license: l.driving_license, date_of_birth: l.date_of_birth,
++    licence_classes: l.licence_classes, licence_status: l.licence_status, issue_date: l.issue_date,
++    lmv_mcmg_valid_until: l.lmv_mcmg_valid_until, transport_valid_until: l.transport_valid_until,
++    holder_photo: l.photo_data || null, holder_signature: l.signature_data || null,
++  };
++  const { branding, logo } = await loadBranding();
++  const pdf = await buildTemplatePdf('dl', card, branding, t, images.dl, logo, branding.site_url || fallbackSiteUrl());
++  res.setHeader('Content-Type', 'application/pdf');
++  res.setHeader('Content-Disposition', `${inline ? 'inline' : 'attachment'}; filename="${String(l.driving_license).replace(/[^A-Z0-9-]/gi, '_')}-${t.name.replace(/[^A-Za-z0-9]+/g, '-')}.pdf"`);
++  res.send(pdf);
++}
++app.get('/api/customer/licence', requireAccount, requireRole('customer'), asyncRoute(async (req, res) => {
++  const { rows } = await pool.query(`SELECT ${LICENCE_COLUMNS} FROM customer_licences l WHERE l.account_id=$1`, [req.account!.id]);
++  const account = (await pool.query('SELECT full_name, date_of_birth::text AS date_of_birth FROM accounts WHERE id=$1', [req.account!.id])).rows[0];
++  res.json({ licence: licenceJson(rows[0], '/api/customer/licence'), lookup_enabled: await licenceLookupEnabled(), account_name: account?.full_name || '', account_dob: account?.date_of_birth || null });
++}));
++/**
++ * Save the customer's licence: {driving_license, date_of_birth, holder_name?}. When the Vahan licence lookup is on, the number must
++ * have been fetched by this customer in the last day and validity comes from that check; otherwise validity dates are typed in.
++ */
++app.post('/api/customer/licence', requireAccount, requireRole('customer'), asyncRoute(async (req, res) => {
++  const number = normalizeId(req.body?.driving_license);
++  if (number.length < 8 || number.length > 20) return res.status(400).json({ error: 'Enter your driving licence number, for example AP0920110012345.' });
++  const dob = validDateOfBirth(req.body?.date_of_birth);
++  if (!dob) return res.status(400).json({ error: 'Choose your date of birth as printed on the licence.' });
++  const holder = String(req.body?.holder_name || '').trim().slice(0, 180);
++  let lmv: string | null, trans: string | null, status = '', type = '', classes = '', issued: string | null = null, verified = false;
++  if (await licenceLookupEnabled()) {
++    const check = (await pool.query(
++      `SELECT lmv_mcmg_valid_until::text AS lmv, transport_valid_until::text AS trans, details FROM licence_checks
++       WHERE account_id=$1 AND regexp_replace(upper(driving_license),'[^A-Z0-9]','','g')=$2 AND checked_at > NOW() - INTERVAL '1 day'
++       ORDER BY checked_at DESC LIMIT 1`, [req.account!.id, number])).rows[0];
++    if (!check) return res.status(400).json({ error: 'Tap "Verify on Vahan" first, then save.' });
++    ({ lmv, trans } = check);
++    status = String(check.details?.status || ''); type = String(check.details?.type || ''); classes = String(check.details?.classes || '');
++    issued = parseIsoDate(check.details?.issued);
++    verified = true;
++  } else {
++    lmv = parseIsoDate(req.body?.lmv_mcmg_valid_until);
++    trans = parseIsoDate(req.body?.transport_valid_until);
++  }
++  const { rows } = await pool.query(
++    `INSERT INTO customer_licences(account_id, driving_license, date_of_birth, holder_name, licence_status, licence_type, licence_classes, issue_date,
++       lmv_mcmg_valid_until, transport_valid_until, verified_at)
++     VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,CASE WHEN $11 THEN NOW() END)
++     ON CONFLICT(account_id) DO UPDATE SET driving_license=EXCLUDED.driving_license, date_of_birth=EXCLUDED.date_of_birth, holder_name=EXCLUDED.holder_name,
++       licence_status=EXCLUDED.licence_status, licence_type=EXCLUDED.licence_type, licence_classes=EXCLUDED.licence_classes, issue_date=EXCLUDED.issue_date,
++       lmv_mcmg_valid_until=EXCLUDED.lmv_mcmg_valid_until, transport_valid_until=EXCLUDED.transport_valid_until, verified_at=EXCLUDED.verified_at, updated_at=NOW()
++     RETURNING account_id`,
++    [req.account!.id, number, dob, holder, status, type, classes, issued, lmv, trans, verified]);
++  // The date of birth also lets the customer reset a forgotten password.
++  await pool.query('UPDATE accounts SET date_of_birth=COALESCE(date_of_birth,$2), updated_at=NOW() WHERE id=$1', [req.account!.id, dob]);
++  // Keep expiry reminders and admin views (which read the vehicle record) in step with the licence.
++  await pool.query('UPDATE vehicles SET driving_license=$2, lmv_mcmg_valid_until=$3, transport_valid_until=$4, updated_at=NOW() WHERE customer_id=$1 AND deleted_at IS NULL', [req.account!.id, number, lmv, trans]);
++  await logActivity(req, req.account!.id, 'licence_saved', `Saved driving licence ${number}${verified ? ' (verified on Vahan)' : ''}`);
++  const saved = (await pool.query(`SELECT ${LICENCE_COLUMNS} FROM customer_licences l WHERE l.account_id=$1`, [rows[0].account_id])).rows[0];
++  res.json({ licence: licenceJson(saved, '/api/customer/licence') });
++}));
++for (const which of ['photo', 'signature'] as const) {
++  /** Upload a passport-size photo or a signature (JPG; the app shrinks it first). It is printed on the JMR Licence Card. */
++  app.post(`/api/customer/licence/${which}`, requireAccount, requireRole('customer'), asyncRoute(async (req, res) => {
++    const image = checkImage(req.body?.image, which === 'photo' ? 'licence_photo' : 'licence_signature');
++    if (!image.ok) return res.status(400).json({ error: image.error });
++    await pool.query(
++      `INSERT INTO customer_licences(account_id, ${which}_data, ${which}_mime, ${which}_updated_at) VALUES($1,$2,$3,NOW())
++       ON CONFLICT(account_id) DO UPDATE SET ${which}_data=EXCLUDED.${which}_data, ${which}_mime=EXCLUDED.${which}_mime, ${which}_updated_at=NOW(), updated_at=NOW()`,
++      [req.account!.id, image.data, image.mime]);
++    await logActivity(req, req.account!.id, `licence_${which}_uploaded`, which === 'photo' ? 'Uploaded passport-size photo' : 'Uploaded signature');
++    res.json({ ok: true, url: `/api/customer/licence/${which}?v=${Date.now()}`, size_bytes: image.data.length });
++  }));
++  app.get(`/api/customer/licence/${which}`, requireAccount, requireRole('customer'), asyncRoute(async (req, res) => sendLicenceImage(res, String(req.account!.id), which)));
++  app.get(`/api/customers/:id/licence/${which}`, requireAccount, requireRole('admin', 'staff'), asyncRoute(async (req, res) => {
++    if (!(await canSeeCustomer(req, String(req.params.id)))) return res.status(404).json({ error: 'Customer not found.' });
++    await sendLicenceImage(res, String(req.params.id), which);
++  }));
++}
++app.get('/api/customer/licence/card.pdf', requireAccount, requireRole('customer'), asyncRoute(async (req, res) => sendLicenceCard(res, String(req.account!.id), 'customer')));
++app.get('/api/customers/:id/licence', requireAccount, requireRole('admin', 'staff'), asyncRoute(async (req, res) => {
++  if (!(await canSeeCustomer(req, String(req.params.id)))) return res.status(404).json({ error: 'Customer not found.' });
++  const { rows } = await pool.query(`SELECT ${LICENCE_COLUMNS} FROM customer_licences l WHERE l.account_id=$1`, [req.params.id]);
++  res.json({ licence: licenceJson(rows[0], `/api/customers/${req.params.id}/licence`) });
++}));
++app.get('/api/customers/:id/licence/card.pdf', requireAccount, requireRole('admin', 'staff'), asyncRoute(async (req, res) => {
++  if (!(await canSeeCustomer(req, String(req.params.id)))) return res.status(404).json({ error: 'Customer not found.' });
++  await sendLicenceCard(res, String(req.params.id), req.account!.role, true);
++}));
++
++// ---------------------------------------------------------------- vehicle photos: C-book (RC book) and vehicle front
++const UPLOAD_COLUMNS = `u.id, u.vehicle_id, u.kind, u.mime, u.size_bytes, u.status, u.review_note, u.reviewed_at, u.created_at, rv.full_name AS reviewed_by_name`;
++const uploadJson = (row: any) => ({ ...row, label: UPLOAD_LABELS[row.kind as UploadKind] || row.kind, image_url: `/api/vehicle-uploads/${row.id}/image?v=${new Date(row.created_at).getTime()}` });
++async function listUploads(vehicleId: string) {
++  const { rows } = await pool.query(`SELECT ${UPLOAD_COLUMNS} FROM vehicle_uploads u LEFT JOIN accounts rv ON rv.id=u.reviewed_by WHERE u.vehicle_id=$1 ORDER BY u.kind`, [vehicleId]);
++  return rows.map(uploadJson);
++}
++app.get('/api/customer/vehicles/:id/uploads', requireAccount, requireRole('customer'), asyncRoute(async (req, res) => {
++  const owned = (await pool.query('SELECT id FROM vehicles WHERE id=$1 AND customer_id=$2 AND deleted_at IS NULL', [req.params.id, req.account!.id])).rows[0];
++  if (!owned) return res.status(404).json({ error: 'Vehicle not found in your account.' });
++  res.json({ items: await listUploads(String(req.params.id)), required: RENEWAL_UPLOADS });
++}));
++/** Upload or replace the C-book (kind rc_book) or a front photo of the vehicle (kind vehicle_front): {kind, image: base64 JPG}. */
++app.post('/api/customer/vehicles/:id/uploads', requireAccount, requireRole('customer'), asyncRoute(async (req, res) => {
++  const kind = String(req.body?.kind || '') as UploadKind;
++  if (!(kind in UPLOAD_LABELS)) return res.status(400).json({ error: 'Choose what you are uploading: C-book or vehicle front photo.' });
++  const vehicle = (await pool.query('SELECT id, vehicle_number FROM vehicles WHERE id=$1 AND customer_id=$2 AND deleted_at IS NULL', [req.params.id, req.account!.id])).rows[0];
++  if (!vehicle) return res.status(404).json({ error: 'Vehicle not found in your account.' });
++  const image = checkImage(req.body?.image, kind);
++  if (!image.ok) return res.status(400).json({ error: image.error });
++  await pool.query(
++    `INSERT INTO vehicle_uploads(vehicle_id, kind, file_data, mime, size_bytes, uploaded_by) VALUES($1,$2,$3,$4,$5,$6)
++     ON CONFLICT(vehicle_id, kind) DO UPDATE SET file_data=EXCLUDED.file_data, mime=EXCLUDED.mime, size_bytes=EXCLUDED.size_bytes, uploaded_by=EXCLUDED.uploaded_by,
++       status='pending', review_note='', reviewed_by=NULL, reviewed_at=NULL, created_at=NOW()`,
++    [vehicle.id, kind, image.data, image.mime, image.data.length, req.account!.id]);
++  await logActivity(req, req.account!.id, 'vehicle_upload', `Uploaded ${UPLOAD_LABELS[kind]} for ${vehicle.vehicle_number}`);
++  res.status(201).json({ items: await listUploads(String(vehicle.id)) });
++}));
++app.get('/api/vehicles/:id/uploads', requireAccount, requireRole('admin', 'staff'), asyncRoute(async (req, res) => {
++  if (!(await canManageVehicle(req, req.params.id))) return res.status(404).json({ error: 'Vehicle not found.' });
++  res.json({ items: await listUploads(String(req.params.id)) });
++}));
++/** Uploads waiting for review (admin: all, staff: their vehicles), newest first. ?status=pending|verified|rejected|all */
++app.get('/api/vehicle-uploads', requireAccount, requireRole('admin', 'staff'), asyncRoute(async (req, res) => {
++  const status = String(req.query.status || 'pending');
++  const values: unknown[] = [req.account!.role, req.account!.id];
++  let where = `v.deleted_at IS NULL AND ($1='admin' OR v.assigned_staff_id=$2)`;
++  if (['pending', 'verified', 'rejected'].includes(status)) { values.push(status); where += ` AND u.status=$${values.length}`; }
++  const { rows } = await pool.query(
++    `SELECT ${UPLOAD_COLUMNS}, v.vehicle_number, v.customer_id, c.full_name AS customer_name, c.phone AS customer_phone
++     FROM vehicle_uploads u JOIN vehicles v ON v.id=u.vehicle_id LEFT JOIN accounts c ON c.id=v.customer_id LEFT JOIN accounts rv ON rv.id=u.reviewed_by
++     WHERE ${where} ORDER BY u.created_at DESC LIMIT 300`, values);
++  res.json({ items: rows.map(uploadJson) });
++}));
++app.get('/api/vehicle-uploads/:id/image', requireAccount, asyncRoute(async (req, res) => {
++  if (!/^\d+$/.test(String(req.params.id))) return res.status(404).json({ error: 'Photo not found.' });
++  const { rows } = await pool.query(
++    `SELECT u.file_data, u.mime FROM vehicle_uploads u JOIN vehicles v ON v.id=u.vehicle_id
++     WHERE u.id=$1 AND ($2='admin' OR ($2='staff' AND v.assigned_staff_id=$3) OR ($2='customer' AND v.customer_id=$3))`,
++    [req.params.id, req.account!.role, req.account!.id]);
++  if (!rows[0]) return res.status(404).json({ error: 'Photo not found.' });
++  res.setHeader('Content-Type', rows[0].mime);
++  res.setHeader('Cache-Control', 'private, max-age=3600');
++  res.send(rows[0].file_data);
++}));
++/** Admin / staff verify or reject an upload: {status: 'verified'|'rejected', note}. A rejection tells the customer to upload again. */
++app.patch('/api/vehicle-uploads/:id', requireAccount, requireRole('admin', 'staff'), asyncRoute(async (req, res) => {
++  const status = String(req.body?.status || ''), note = String(req.body?.note || '').trim().slice(0, 500);
++  if (!['verified', 'rejected'].includes(status)) return res.status(400).json({ error: 'Choose Verify or Reject.' });
++  if (status === 'rejected' && !note) return res.status(400).json({ error: 'Tell the customer why (for example: photo is blurred).' });
++  if (!/^\d+$/.test(String(req.params.id))) return res.status(404).json({ error: 'Upload not found.' });
++  const { rows } = await pool.query(
++    `UPDATE vehicle_uploads u SET status=$1, review_note=$2, reviewed_by=$3, reviewed_at=NOW() FROM vehicles v
++     WHERE u.id=$4 AND v.id=u.vehicle_id AND v.deleted_at IS NULL AND ($5='admin' OR v.assigned_staff_id=$3)
++     RETURNING u.id, u.kind, v.id AS vehicle_id, v.vehicle_number, v.customer_id`,
++    [status, note, req.account!.id, req.params.id, req.account!.role]);
++  if (!rows[0]) return res.status(404).json({ error: 'Upload not found or not assigned to you.' });
++  const r = rows[0], label = UPLOAD_LABELS[r.kind as UploadKind];
++  await logActivity(req, req.account!.id, `vehicle_upload_${status}`, `${label} for ${r.vehicle_number} ${status}${note ? `: ${note}` : ''}`);
++  if (r.customer_id) void notifyCustomer(r.customer_id, status === 'verified' ? `${label} verified` : `${label} needs a new photo`,
++    status === 'verified' ? `Your ${label.toLowerCase()} for ${r.vehicle_number} is verified.` : `Please upload your ${label.toLowerCase()} for ${r.vehicle_number} again. ${note}`,
++    { type: 'update', vehicle_id: String(r.vehicle_id) });
++  res.json({ items: await listUploads(String(r.vehicle_id)) });
++}));
++
+ // Notification channels test triggers
+ /** Test SMS: the saved SMS expiry message filled with sample values, so it can be checked against the DLT template. */
+ app.post('/api/settings/notifications/sms/test', requireAccount, requireRole('admin'), asyncRoute(async (req: AuthRequest, res) => {
+diff --git a/backend/src/perione.ts b/backend/src/perione.ts
+index 26ba00a..4af9038 100644
+--- a/backend/src/perione.ts
++++ b/backend/src/perione.ts
+@@ -171,9 +171,22 @@ export function mapRcRecord(raw: any): Record<string, any> {
+       out[field] = field === 'vehicle_number' ? text.toUpperCase().replace(/\s+/g, '') : text;
+     }
+   }
++  // Permit validity: PeriOne is adding these to the RC reply. Accept the likely key names; the first date found wins.
++  for (const [field, paths] of Object.entries(PERMIT_PATHS)) {
++    for (const path of paths) {
++      const date = normalizeDateStr(rc[path]);
++      if (date) { out[field] = date; break; }
++    }
++  }
+   return out;
+ }
+ 
++/** RC keys that may carry the state permit and the national (all-India) permit validity. */
++export const PERMIT_PATHS: Record<'permit_valid_until' | 'national_permit_valid_until', string[]> = {
++  permit_valid_until: ['rcPermitValidUpto', 'rcPermitValidUpTo', 'rcPermitUpto', 'rcStatePermitUpto', 'rcStatePermitValidUpto', 'statePermitValidUpto', 'permitValidUpto'],
++  national_permit_valid_until: ['rcNpUpto', 'rcNpValidUpto', 'rcNationalPermitUpto', 'rcNationalPermitValidUpto', 'nationalPermitValidUpto', 'npValidUpto'],
++};
++
+ /**
+  * Maps a PeriOne driving-licence reply to JMR fields. Seen shape:
+  * {"response":[{"response":{"drivingLicenseNumber","nonTransportValidity":"2039-12-19","transportValidity":null,
+@@ -579,7 +592,8 @@ export async function runWeeklyReVerification(limit = 20): Promise<{ checkedCoun
+   const api = (await pool.query("SELECT enabled FROM perione_api_configs WHERE api_key = 'vehicledetailsbynumber'")).rows[0];
+   if (!isConfigured || !api?.enabled) return { checkedCount: 0, updatedCount: 0, notifiedCount: 0 };
+   const { rows: vehicles } = await pool.query(
+-    `SELECT id, vehicle_number, customer_id, assigned_staff_id, insurance_valid_until, fitness_valid_until, tax_valid_until, pucc_valid_until
++    `SELECT id, vehicle_number, customer_id, assigned_staff_id, insurance_valid_until, fitness_valid_until, tax_valid_until, pucc_valid_until,
++            permit_valid_until, national_permit_valid_until
+      FROM vehicles
+      WHERE approval_status = 'approved' AND deleted_at IS NULL
+      ORDER BY vahan_checked_at ASC NULLS FIRST
+@@ -592,6 +606,7 @@ export async function runWeeklyReVerification(limit = 20): Promise<{ checkedCoun
+   let notifiedCount = 0;
+   const labels: Record<string, string> = {
+     insurance_valid_until: 'Insurance', fitness_valid_until: 'Fitness', tax_valid_until: 'Road tax', pucc_valid_until: 'PUC',
++    permit_valid_until: 'State permit', national_permit_valid_until: 'National permit',
+   };
+ 
+   for (const v of vehicles) {
+diff --git a/backend/test/customer-records.test.ts b/backend/test/customer-records.test.ts
+new file mode 100644
+index 0000000..3ddc1a8
+--- /dev/null
++++ b/backend/test/customer-records.test.ts
+@@ -0,0 +1,57 @@
++import { test } from 'node:test';
++import assert from 'node:assert/strict';
++import { parseIsoDate, validDateOfBirth, recoveryMatches, checkImage, missingUploads, normalizeId } from '../src/customer-records.js';
++import { mapRcRecord } from '../src/perione.js';
++
++const jpeg = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(100)]).toString('base64');
++
++test('dates: strict ISO or DD-MM-YYYY, real calendar days only', () => {
++  assert.equal(parseIsoDate('1993-02-26'), '1993-02-26');
++  assert.equal(parseIsoDate('26-02-1993'), '1993-02-26');
++  assert.equal(parseIsoDate('1993-02-30'), null);
++  assert.equal(parseIsoDate('yesterday'), null);
++  const now = new Date(2026, 10, 28);
++  assert.equal(validDateOfBirth('2010-11-28', now), '2010-11-28'); // 16 today
++  assert.equal(validDateOfBirth('2010-11-29', now), null); // 15
++  assert.equal(validDateOfBirth('1900-01-01', now), null);
++});
++
++test('password recovery needs the date of birth, plus licence / vehicle number when on file', () => {
++  const onFile = { dobs: ['1990-05-01', null], proofs: ['AP0920110012345', 'AP05TA6605'] };
++  assert.equal(recoveryMatches(onFile, { dob: '1990-05-01', proof: 'ap05 ta 6605' }), true);
++  assert.equal(recoveryMatches(onFile, { dob: '1990-05-01', proof: 'AP09-2011-0012345' }), true);
++  assert.equal(recoveryMatches(onFile, { dob: '1990-05-01', proof: '' }), false);
++  assert.equal(recoveryMatches(onFile, { dob: '1990-05-02', proof: 'AP05TA6605' }), false);
++  // Nothing else on file: the date of birth alone.
++  assert.equal(recoveryMatches({ dobs: ['1990-05-01'], proofs: [] }, { dob: '1990-05-01', proof: '' }), true);
++  // No date of birth on file: never.
++  assert.equal(recoveryMatches({ dobs: [null], proofs: [] }, { dob: '1990-05-01', proof: '' }), false);
++  // The licence date of birth counts too.
++  assert.equal(recoveryMatches({ dobs: [null, '1990-05-01'], proofs: [] }, { dob: '1990-05-01', proof: '' }), true);
++  assert.equal(normalizeId(' ap-09 2011 '), 'AP092011');
++});
++
++test('images: JPG / PNG only, within the size limit', () => {
++  assert.equal(checkImage(jpeg, 'licence_photo').ok, true);
++  assert.equal(checkImage(`data:image/jpeg;base64,${jpeg}`, 'rc_book').ok, true);
++  assert.equal(checkImage(Buffer.from('GIF89a....').toString('base64'), 'rc_book').ok, false);
++  assert.equal(checkImage('', 'rc_book').ok, false);
++  const big = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff]), Buffer.alloc(500 * 1024)]).toString('base64');
++  const r = checkImage(big, 'licence_photo');
++  assert.equal(r.ok, false);
++  assert.match((r as any).error, /too large/);
++});
++
++test('renewal uploads: PUC needs C-book and front photo, road tax the C-book', () => {
++  assert.deepEqual(missingUploads(['PUC certificate'], []).sort(), ['rc_book', 'vehicle_front']);
++  assert.deepEqual(missingUploads(['Road tax'], [{ kind: 'rc_book', status: 'pending' }]), []);
++  assert.deepEqual(missingUploads(['Road tax'], [{ kind: 'rc_book', status: 'rejected' }]), ['rc_book']);
++  assert.deepEqual(missingUploads(['Insurance'], []), []);
++});
++
++test('permit dates come from the RC reply when PeriOne sends them', () => {
++  const m = mapRcRecord({ data: { rcRegnNo: 'AP05TA6605', rcPermitValidUpto: '15-Mar-2027', rcNpUpto: '2026-12-31' } });
++  assert.equal(m.permit_valid_until, '2027-03-15');
++  assert.equal(m.national_permit_valid_until, '2026-12-31');
++  assert.equal(mapRcRecord({ rcRegnNo: 'X1' }).permit_valid_until, undefined);
++});
+diff --git a/backend/test/fees-documents.test.ts b/backend/test/fees-documents.test.ts
+index 1c453c5..e6d982d 100644
+--- a/backend/test/fees-documents.test.ts
++++ b/backend/test/fees-documents.test.ts
+@@ -11,6 +11,8 @@ import { pool } from '../src/db.js';
+ let server: Server;
+ let base = '';
+ const PASSWORD = 'Feedocs-test-pass-1';
++// The smallest valid JPEG (1x1 px), as the app would send after shrinking a photo.
++const JPEG_1PX = '/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAP//////////////////////////////////////////////////////////////////////////////////////wgALCAABAAEBAREA/8QAFBABAAAAAAAAAAAAAAAAAAAAAP/aAAgBAQABPxA=';
+ const PDF = `data:application/pdf;base64,${Buffer.from('%PDF-1.4\n%test\n').toString('base64')}`;
+ 
+ async function api(path: string, method: string, body?: unknown, cookie?: string) {
+@@ -37,6 +39,7 @@ async function cleanup() {
+   await pool.query("DELETE FROM activity_logs WHERE account_id IN (SELECT id FROM accounts WHERE email LIKE '%@feedocs.test')");
+   await pool.query("DELETE FROM customer_notifications WHERE account_id IN (SELECT id FROM accounts WHERE email LIKE '%@feedocs.test')");
+   await pool.query("DELETE FROM auth_sessions WHERE account_id IN (SELECT id FROM accounts WHERE email LIKE '%@feedocs.test')");
++  await pool.query("DELETE FROM customer_licences WHERE account_id IN (SELECT id FROM accounts WHERE email LIKE '%@feedocs.test')");
+   await pool.query("DELETE FROM accounts WHERE email LIKE '%@feedocs.test'");
+ }
+ 
+@@ -61,10 +64,65 @@ async function verifiedLicence(email: string, licence: string) {
+   await pool.query("INSERT INTO licence_checks(account_id, driving_license, lmv_mcmg_valid_until) VALUES($1,$2,'2039-12-19')", [id, licence]);
+ }
+ 
+-test('customers must give a driving licence when they add a vehicle', async () => {
+-  const add = await api('/api/customer/vehicles', 'POST', { vehicle_number: 'FDTEST09', owner_name: 'No Licence', owner_phone: '9811112222' }, customer);
+-  assert.equal(add.status, 400);
+-  assert.match(add.data.error, /driving licence/i);
++test('the driving licence is the customer\'s own record, copied onto vehicles they add', async () => {
++  const noLicence = await api('/api/customer/vehicles', 'POST', { vehicle_number: 'FDTEST09', owner_name: 'No Licence', owner_phone: '9811112222' }, customer);
++  assert.equal(noLicence.status, 201, 'a licence is no longer needed to add a vehicle');
++  // Lookup is off in tests, so the number and dates are taken as typed.
++  const bad = await api('/api/customer/licence', 'POST', { driving_license: 'TS2082019', date_of_birth: '2015-01-01' }, customer);
++  assert.equal(bad.status, 400);
++  const saved = await api('/api/customer/licence', 'POST', { driving_license: 'ts20 8201 9001 4925', date_of_birth: '1990-04-05', holder_name: 'Fee Owner', lmv_mcmg_valid_until: '2039-12-19' }, customer);
++  assert.equal(saved.status, 200);
++  assert.equal(saved.data.licence.driving_license, 'TS20820190014925');
++  const v = (await pool.query("SELECT driving_license, lmv_mcmg_valid_until::text AS lmv FROM vehicles WHERE vehicle_number='FDTEST09'")).rows[0];
++  assert.deepEqual([v.driving_license, v.lmv], ['TS20820190014925', '2039-12-19']);
++  const dob = (await pool.query("SELECT date_of_birth::text AS d FROM accounts WHERE email='customer1@feedocs.test'")).rows[0].d;
++  assert.equal(dob, '1990-04-05', 'the licence date of birth is used for password recovery');
++  // Photo and signature go on the JMR Licence Card.
++  assert.equal((await api('/api/customer/licence/photo', 'POST', { image: JPEG_1PX }, customer)).status, 200);
++  assert.equal((await api('/api/customer/licence/signature', 'POST', { image: JPEG_1PX }, customer)).status, 200);
++  assert.equal((await api('/api/customer/licence/photo', 'POST', { image: Buffer.from('not an image').toString('base64') }, customer)).status, 400);
++  const card = await fetch(`${base}/api/customer/licence/card.pdf`, { headers: { Cookie: customer } });
++  assert.equal(card.status, 200);
++  assert.equal((await card.arrayBuffer()).byteLength > 1000, true);
++  // Other customers never see it; admins do.
++  const ownerId = (await pool.query("SELECT id FROM accounts WHERE email='customer1@feedocs.test'")).rows[0].id;
++  assert.equal((await api(`/api/customers/${ownerId}/licence`, 'GET', undefined, otherCustomer)).status, 403);
++  const asAdmin = await api(`/api/customers/${ownerId}/licence`, 'GET', undefined, admin);
++  assert.equal(asAdmin.status, 200);
++  assert.equal(asAdmin.data.licence.has_photo, true);
++  assert.equal((await api('/api/download-links', 'POST', { kind: 'my_licence' }, customer)).status, 201);
++});
++
++test('PUC and road tax renewals need the C-book (and a front photo for PUC); staff verify them', async () => {
++  const id = (await pool.query("SELECT id FROM vehicles WHERE vehicle_number='FDTEST09'")).rows[0].id;
++  // Pay by UPI reference: needs JMR's UPI details on file (restored afterwards).
++  const saved = (await pool.query("SELECT value FROM settings WHERE key='payment_instructions'")).rows[0]?.value;
++  await pool.query(`INSERT INTO settings(key,value) VALUES('payment_instructions','{"upi_id":"jmr@upi"}'::jsonb) ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value`);
++  const pay = (documents: string[]) => api('/api/customer/payments/manual', 'POST', { vehicle_id: id, documents, utr: 'UTR12345', paid_on: '2026-11-27' }, customer);
++  const blocked = await pay(['PUC certificate']);
++  assert.equal(blocked.status, 409);
++  assert.deepEqual(blocked.data.missing_uploads.sort(), ['rc_book', 'vehicle_front']);
++  assert.equal((await api(`/api/customer/vehicles/${id}/uploads`, 'POST', { kind: 'rc_book', image: JPEG_1PX }, otherCustomer)).status, 404);
++  const up = await api(`/api/customer/vehicles/${id}/uploads`, 'POST', { kind: 'rc_book', image: JPEG_1PX }, customer);
++  assert.equal(up.status, 201);
++  const taxNow = await pay(['Road tax']);
++  assert.equal(taxNow.data.missing_uploads, undefined, 'road tax only needs the C-book');
++  const stillPuc = await pay(['PUC certificate']);
++  assert.deepEqual(stillPuc.data.missing_uploads, ['vehicle_front']);
++  // The admin sees it in the queue and rejects it with a reason; a rejected photo counts as missing again.
++  const queue = await api('/api/vehicle-uploads?status=pending', 'GET', undefined, admin);
++  const item = queue.data.items.find((x: any) => x.vehicle_number === 'FDTEST09');
++  assert.ok(item);
++  assert.equal((await api(`/api/vehicle-uploads/${item.id}`, 'PATCH', { status: 'rejected' }, admin)).status, 400, 'a reason is required');
++  assert.equal((await api(`/api/vehicle-uploads/${item.id}`, 'PATCH', { status: 'rejected', note: 'Blurred' }, admin)).status, 200);
++  const again = await pay(['Road tax']);
++  assert.deepEqual(again.data.missing_uploads, ['rc_book']);
++  const image = await fetch(`${base}/api/vehicle-uploads/${item.id}/image`, { headers: { Cookie: otherCustomer } });
++  assert.equal(image.status, 404);
++  assert.equal((await api(`/api/vehicle-uploads/${item.id}`, 'PATCH', { status: 'verified' }, customer)).status, 403);
++  await pool.query("DELETE FROM transactions WHERE vehicle_id=$1", [id]);
++  if (saved === undefined) await pool.query("DELETE FROM settings WHERE key='payment_instructions'");
++  else await pool.query("UPDATE settings SET value=$1::jsonb WHERE key='payment_instructions'", [JSON.stringify(saved)]);
+ });
+ 
+ test('a customer-added vehicle owes the registration fee until the payment is confirmed', async () => {
+diff --git a/backend/test/security.test.ts b/backend/test/security.test.ts
+index c47cd8c..f5a9fc8 100644
+--- a/backend/test/security.test.ts
++++ b/backend/test/security.test.ts
+@@ -43,6 +43,7 @@ async function cleanup() {
+   await pool.query("DELETE FROM vehicles WHERE vehicle_number LIKE 'SECTEST%'");
+   await pool.query("DELETE FROM otp_codes WHERE phone LIKE '+9190000001%'");
+   await pool.query("DELETE FROM activity_logs WHERE account_id IN (SELECT id FROM accounts WHERE email LIKE '%@security.test')");
++  await pool.query("DELETE FROM customer_notifications WHERE account_id IN (SELECT id FROM accounts WHERE email LIKE '%@security.test')");
+   await pool.query("DELETE FROM accounts WHERE email LIKE '%@security.test'");
+   await pool.query("UPDATE settings SET value='false'::jsonb WHERE key='two_factor_admin_staff'");
+ }
+@@ -58,15 +59,12 @@ after(async () => {
+   await pool.end();
+ });
+ 
+-test('OTP registration never signs into an existing staff account', async () => {
+-  await account('staff', 1);
+-  const request = await api('/api/auth/otp/request', { phone: phone(1), purpose: 'register' });
+-  assert.equal(request.status, 409);
+-  await plantOtp(1, 'register');
+-  const verify = await api('/api/auth/otp/verify', { phone: phone(1), code: '123456', purpose: 'register', full_name: 'Intruder', accept_terms: true });
+-  assert.notEqual(verify.status, 200);
+-  assert.notEqual(verify.status, 201);
+-  assert.equal(verify.data.account, undefined);
++test('there is no WhatsApp / SMS code sign-in, sign-up or reset any more', async () => {
++  await account('customer', 1);
++  for (const path of ['/api/auth/otp/request', '/api/auth/otp/verify', '/api/auth/reset-password-otp']) {
++    const r = await api(path, { phone: phone(1), purpose: 'login', code: '123456' });
++    assert.equal(r.status, 404, path);
++  }
+ });
+ 
+ test('two-step verification cannot be skipped when staff have no phone', async () => {
+@@ -87,22 +85,35 @@ test('two-step verification is required for staff when switched on', async () =>
+   await pool.query("UPDATE settings SET value='false'::jsonb WHERE key='two_factor_admin_staff'");
+ });
+ 
+-test('phone password reset only changes the customer account', async () => {
+-  await account('staff', 4);
+-  await plantOtp(4, 'reset');
+-  const reset = await api('/api/auth/reset-password-otp', { phone: phone(4), code: '123456', new_password: 'Another-pass-123' });
+-  assert.equal(reset.status, 404);
+-  const login = await api('/api/auth/login', { identifier: 'staff4@security.test', password: PASSWORD });
+-  assert.equal(login.status, 200, 'staff password must be unchanged');
++test('password recovery by date of birth only works for customers, with the right details', async () => {
++  const staff = await account('staff', 4);
++  await pool.query("UPDATE accounts SET date_of_birth='1990-05-01' WHERE id=$1", [staff]);
++  const asStaff = await api('/api/auth/recover-password', { phone: phone(4), date_of_birth: '1990-05-01', proof: '', new_password: 'Another-pass-123' });
++  assert.equal(asStaff.status, 400);
++  assert.equal((await api('/api/auth/login', { identifier: 'staff4@security.test', password: PASSWORD })).status, 200, 'staff password must be unchanged');
++
++  const customer = await account('customer', 5);
++  await pool.query("UPDATE accounts SET date_of_birth='1991-02-03' WHERE id=$1", [customer]);
++  await pool.query("INSERT INTO vehicles(customer_id,vehicle_number,owner_name,approval_status) VALUES($1,'SECTEST0005','Owner','approved')", [customer]);
++  // A vehicle is on file, so the date of birth alone is not enough.
++  const dobOnly = await api('/api/auth/recover-password', { phone: phone(5), date_of_birth: '1991-02-03', proof: '', new_password: 'New-pass-12345' });
++  assert.equal(dobOnly.status, 400);
++  const wrongDob = await api('/api/auth/recover-password', { phone: phone(5), date_of_birth: '1991-02-04', proof: 'SECTEST0005', new_password: 'New-pass-12345' });
++  assert.equal(wrongDob.status, 400);
++  const ok = await api('/api/auth/recover-password', { phone: phone(5), date_of_birth: '03-02-1991', proof: 'sectest 0005', new_password: 'New-pass-12345' });
++  assert.equal(ok.status, 200);
++  assert.equal((await api('/api/auth/login', { identifier: 'customer5@security.test', password: 'New-pass-12345' })).status, 200);
+ });
+ 
+-test('OTP cooldown returns 429 with a readable message, not a 500', async () => {
+-  await account('customer', 5);
+-  const first = await api('/api/auth/otp/request', { phone: phone(5), purpose: 'login' });
+-  assert.equal(first.status, 200);
+-  const second = await api('/api/auth/otp/request', { phone: phone(5), purpose: 'login' });
+-  assert.equal(second.status, 429);
+-  assert.match(second.data.error, /wait/i);
++test('password recovery locks after 5 wrong tries for a number', async () => {
++  const customer = await account('customer', 7);
++  await pool.query("UPDATE accounts SET date_of_birth='1985-01-01' WHERE id=$1", [customer]);
++  for (let i = 0; i < 5; i++) {
++    const r = await api('/api/auth/recover-password', { phone: phone(7), date_of_birth: '1985-01-02', proof: '', new_password: 'Guess-pass-123' });
++    assert.equal(r.status, 400);
++  }
++  const locked = await api('/api/auth/recover-password', { phone: phone(7), date_of_birth: '1985-01-01', proof: '', new_password: 'Guess-pass-123' });
++  assert.equal(locked.status, 429, 'even the right answer is refused once locked');
+ });
+ 
+ test('staff cannot run or accept Vahan checks on vehicles not assigned to them', async () => {
+-- 
+2.43.0
+

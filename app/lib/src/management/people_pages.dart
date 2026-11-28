@@ -5,6 +5,7 @@ import '../core/downloads.dart';
 import '../core/format.dart';
 import '../core/session.dart';
 import '../core/widgets.dart';
+import 'customer_records.dart';
 import 'messaging.dart';
 import 'vehicles_page.dart' show ManagementVehicleDetail;
 
@@ -186,6 +187,7 @@ class CustomerDetailScreen extends StatelessWidget {
                   ],
                 ),
               ),
+              CustomerLicencePanel(customerId: customerId),
               Panel(
                 title: 'Vehicles (${vehicles.length})',
                 child: vehicles.isEmpty

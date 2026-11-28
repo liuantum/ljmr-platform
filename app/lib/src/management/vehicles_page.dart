@@ -10,6 +10,7 @@ import '../core/session.dart';
 import '../core/widgets.dart';
 import '../customer/customer_shell.dart' show VehicleFacts;
 import '../core/vehicle_files.dart';
+import 'customer_records.dart';
 import 'fines_page.dart';
 import 'vehicle_alert.dart';
 import 'vehicle_form.dart';
@@ -696,6 +697,11 @@ class _ManagementVehicleDetailState extends State<ManagementVehicleDetail> {
             Panel(
               title: 'Details',
               child: VehicleFacts(vehicle: _v, showStaff: false),
+            ),
+            Panel(
+              title: 'Vehicle photos',
+              subtitle: 'C-book (RC book) and front photo uploaded by the customer. PUC needs both; road tax needs the C-book.',
+              child: VehicleUploadsReview(vehicleId: '${_v['id']}'),
             ),
             Panel(
               title: 'Files on record',

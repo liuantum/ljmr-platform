@@ -342,14 +342,6 @@ class _VehicleFormScreenState extends State<VehicleFormScreen> {
               ],
             ),
           ),
-          Panel(
-            title: 'Permits (optional)',
-            subtitle: 'Not part of the Vahan RC. Add them when the vehicle has them; they get expiry alerts too.',
-            child: _grid(<Widget>[
-              _dateInput('permit_valid_until', 'Permit valid until'),
-              _dateInput('national_permit_valid_until', 'National permit valid until'),
-            ]),
-          ),
           Align(
             alignment: Alignment.centerRight,
             child: FilledButton.icon(

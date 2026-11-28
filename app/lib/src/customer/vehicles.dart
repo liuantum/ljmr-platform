@@ -5,11 +5,11 @@ import '../core/downloads.dart';
 import '../core/format.dart';
 import '../core/rc_fields.dart';
 import '../core/widgets.dart';
-import '../management/licence_lookup.dart';
 import '../management/vehicle_lookup.dart';
 import 'checkout.dart';
 import 'documents_page.dart';
 import 'ui.dart';
+import 'vehicle_uploads.dart';
 
 /// "My Vehicles": search, colour-coded status, swipe left to renew, tap for details.
 class VehiclesPage extends StatefulWidget {
@@ -312,6 +312,8 @@ Future<bool> renewVehicle(BuildContext context, Json vehicle, {String? document,
   }
 
   if (selectedDocs == null || selectedDocs.isEmpty || !context.mounted) return false;
+  // PUC needs the C-book and a front photo, road tax the C-book, before payment.
+  if (!await ensureRenewalUploads(context, '${vehicle['id']}', selectedDocs) || !context.mounted) return false;
 
   await Navigator.of(context).push<bool>(
     MaterialPageRoute<bool>(
@@ -497,6 +499,8 @@ class _VehicleDetailScreenState extends State<VehicleDetailScreen> {
                 onRenew: (String doc) => _renew(document: doc),
               ),
             ),
+            const SectionTitle('Vehicle photos'),
+            VehicleUploadsCard(vehicleId: '${v['id']}'),
             SectionTitle(
               'Documents',
               action: 'All documents',
@@ -683,6 +687,8 @@ class _AddVehicleScreenState extends State<AddVehicleScreen> {
   ];
   static const List<(String, String)> _rcDates = <(String, String)>[
     ('insurance_valid_until', 'Insurance valid until'),
+    ('permit_valid_until', 'State permit valid until'),
+    ('national_permit_valid_until', 'National permit valid until'),
     ('fitness_valid_until', 'Fitness valid until'),
     ('pucc_valid_until', 'PUC valid until'),
   ];
@@ -691,51 +697,11 @@ class _AddVehicleScreenState extends State<AddVehicleScreen> {
   final TextEditingController _owner = TextEditingController();
   final TextEditingController _phone = TextEditingController();
   final TextEditingController _altPhone = TextEditingController();
-  final TextEditingController _licence = TextEditingController();
-  final TextEditingController _dob = TextEditingController();
-  bool _licenceBusy = false;
-  bool _licenceOk = false;
-  String? _licenceNote;
-  // True once the licence now in the box was fetched from Vahan; typing a different number clears it.
-  bool _licenceVerified = false;
-  // Vahan licence lookup not switched on by JMR: the number alone is accepted.
-  bool _licenceLookupOff = false;
-
-  /// Licence number and LMV / MCWG and TRANS validity from Vahan.
-  Future<void> _fetchLicence() async {
-    setState(() {
-      _licenceBusy = true;
-      _licenceNote = null;
-    });
-    try {
-      final Json licence = await lookupLicence(_licence.text, _dob.text);
-      setState(() {
-        _licence.text = '${licence['driving_license']}';
-        _licenceVerified = true;
-        for (final String key in <String>['lmv_mcmg_valid_until', 'transport_valid_until']) {
-          final DateTime? date = parseDate(licence[key]);
-          if (date != null) _dates[key] = date;
-        }
-        _licenceOk = true;
-        _licenceNote = licenceSummary(licence);
-      });
-    } on ApiException catch (error) {
-      setState(() {
-        _licenceOk = false;
-        _licenceVerified = false;
-        _licenceLookupOff = error.statusCode == 503;
-        _licenceNote = _licenceLookupOff ? 'Licence lookup is not available right now. Enter your licence number and continue.' : error.message;
-      });
-    } finally {
-      if (mounted) setState(() => _licenceBusy = false);
-    }
-  }
   final Map<String, TextEditingController> _rcText = <String, TextEditingController>{for (final (String, String) f in _manualRc) f.$1: TextEditingController()};
   final Map<String, DateTime?> _dates = <String, DateTime?>{
     'registration_date': null,
     'tax_valid_until': null,
     for (final (String, String) d in _rcDates) d.$1: null,
-    for (final (String, String) d in kManualDates) d.$1: null,
   };
   bool _lifetimeTax = false;
 
@@ -759,7 +725,7 @@ class _AddVehicleScreenState extends State<AddVehicleScreen> {
 
   @override
   void dispose() {
-    for (final TextEditingController c in <TextEditingController>[_number, _owner, _phone, _altPhone, _licence, _dob, ..._rcText.values]) {
+    for (final TextEditingController c in <TextEditingController>[_number, _owner, _phone, _altPhone, ..._rcText.values]) {
       c.dispose();
     }
     super.dispose();
@@ -821,14 +787,6 @@ class _AddVehicleScreenState extends State<AddVehicleScreen> {
       setState(() => _error = 'Enter the owner\'s 10-digit mobile number so we can send expiry reminders.');
       return;
     }
-    if (_licence.text.trim().length < 6) {
-      setState(() => _error = 'Enter your driving licence number.');
-      return;
-    }
-    if (!_licenceVerified && !_licenceLookupOff) {
-      setState(() => _error = 'Fetch your driving licence from Vahan: enter your date of birth and tap "Fill from my licence".');
-      return;
-    }
     setState(() {
       _error = null;
       _step = 2;
@@ -847,7 +805,6 @@ class _AddVehicleScreenState extends State<AddVehicleScreen> {
       'owner_name': _owner.text.trim(),
       'owner_phone': _phone.text.trim(),
       'alternate_phone': _altPhone.text.trim(),
-      'driving_license': _licence.text.trim().toUpperCase(),
       'data_source': _lookup == null ? 'manual' : 'perione',
       if (_lookup == null)
         for (final MapEntry<String, TextEditingController> e in _rcText.entries) e.key: e.value.text.trim(),
@@ -1001,52 +958,6 @@ class _AddVehicleScreenState extends State<AddVehicleScreen> {
         ),
       ]),
       const Divider(height: 24),
-      _section('Your driving licence *', 'Required. Enter the licence number and your date of birth, then fetch it from Vahan.'),
-      _twoColumns(<Widget>[
-        TextField(
-          controller: _licence,
-          textCapitalization: TextCapitalization.characters,
-          onChanged: (_) {
-            if (_licenceVerified) setState(() => _licenceVerified = false);
-          },
-          decoration: const InputDecoration(labelText: 'Driving licence number *', isDense: true),
-        ),
-        TextField(
-          controller: _dob,
-          keyboardType: TextInputType.datetime,
-          decoration: const InputDecoration(labelText: 'Date of birth (DD-MM-YYYY) *', helperText: 'Only used to look up the licence', isDense: true),
-        ),
-      ]),
-      Align(
-        alignment: Alignment.centerLeft,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: 8),
-          child: _licenceVerified
-              ? const Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: <Widget>[
-                    Icon(Icons.verified_outlined, color: Color(0xFF067647)),
-                    SizedBox(width: 6),
-                    Text('Licence verified on Vahan', style: TextStyle(color: Color(0xFF067647), fontWeight: FontWeight.w600)),
-                  ],
-                )
-              : FilledButton.tonalIcon(
-                  onPressed: _licenceBusy ? null : _fetchLicence,
-                  icon: _licenceBusy
-                      ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
-                      : const Icon(Icons.cloud_download_outlined),
-                  label: Text(_licenceBusy ? 'Looking up…' : 'Fill from my licence'),
-                ),
-        ),
-      ),
-      if (_licenceNote != null) Notice(_licenceNote!, success: _licenceOk),
-      if (_licenceVerified)
-        Wrap(
-          children: <Widget>[
-            _preview('LMV / MCWG valid until', _dates['lmv_mcmg_valid_until']),
-            _preview('TRANS valid until', _dates['transport_valid_until'] ?? 'Not on this licence'),
-          ],
-        ),
       if (f == null) ...<Widget>[
         const Divider(height: 24),
         _section('Vehicle', 'Our team fills in the rest of the RC details from Vahan when they check your vehicle.'),
@@ -1065,7 +976,7 @@ class _AddVehicleScreenState extends State<AddVehicleScreen> {
         ]),
       ],
       const Divider(height: 24),
-      _section('Document expiry dates', 'Check them against your documents. Leave any you do not have.'),
+      _section('Insurance and validity', 'Check the dates against your documents. Leave any you do not have (permits only for vehicles that have them).'),
       _twoColumns(<Widget>[
         for (final (String, String) d in _rcDates) DateField(label: d.$2, value: _dates[d.$1], onChanged: (DateTime? v) => setState(() => _dates[d.$1] = v)),
         if (_lifetimeTax)
@@ -1082,22 +993,6 @@ class _AddVehicleScreenState extends State<AddVehicleScreen> {
         value: _lifetimeTax,
         onChanged: (bool? v) => setState(() => _lifetimeTax = v ?? false),
         title: const Text('Road tax is lifetime (LTT)'),
-      ),
-      Theme(
-        data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
-        child: ExpansionTile(
-          tilePadding: EdgeInsets.zero,
-          title: const Text('Permits (optional)', style: TextStyle(fontWeight: FontWeight.w700)),
-          subtitle: const Text('Permit and national permit validity, if your vehicle has them.', style: TextStyle(fontSize: 12)),
-          childrenPadding: const EdgeInsets.only(bottom: 8),
-          children: <Widget>[
-            _twoColumns(<Widget>[
-              for (final (String, String) d in kManualDates)
-                if (d.$1 == 'permit_valid_until' || d.$1 == 'national_permit_valid_until')
-                  DateField(label: d.$2, value: _dates[d.$1], onChanged: (DateTime? v) => setState(() => _dates[d.$1] = v)),
-            ]),
-          ],
-        ),
       ),
       const SizedBox(height: 12),
       if (_error != null) Notice(_error!),
@@ -1128,7 +1023,6 @@ class _AddVehicleScreenState extends State<AddVehicleScreen> {
         _preview('Owner', _owner.text.trim()),
         _preview('Mobile', _phone.text.trim()),
         if (_altPhone.text.trim().isNotEmpty) _preview('Alternate mobile', _altPhone.text.trim()),
-        _preview('Driving licence', _licence.text.trim().toUpperCase()),
         if (_lookup != null) ...<Widget>[
           _preview('Maker / model', '${_lookup!['maker_desc'] ?? ''} ${_lookup!['maker_model'] ?? ''}'.trim()),
           _preview('Vehicle class', _lookup!['vehicle_class']),
@@ -1137,8 +1031,6 @@ class _AddVehicleScreenState extends State<AddVehicleScreen> {
             if (_rcText[r.$1]!.text.trim().isNotEmpty) _preview(r.$2.split(' (').first, _rcText[r.$1]!.text.trim()),
         for (final (String, String) d in _rcDates) _preview(d.$2, _dates[d.$1]),
         _preview('Road tax', _lifetimeTax ? 'Lifetime (LTT)' : _dates['tax_valid_until']),
-        for (final (String, String) d in kManualDates)
-          if (_dates[d.$1] != null) _preview(d.$2, _dates[d.$1]),
       ],
     ),
     const SizedBox(height: 12),

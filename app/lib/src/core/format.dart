@@ -129,11 +129,11 @@ Tone statusTone(dynamic raw) {
 /// Each row: label, vehicle field, and the document name used for renewal requests.
 const List<List<String>> kValidityFields = <List<String>>[
   <String>['Insurance', 'insurance_valid_until', 'Insurance'],
+  <String>['State permit', 'permit_valid_until', 'Permit'],
+  <String>['National permit', 'national_permit_valid_until', 'National permit'],
   <String>['Fitness', 'fitness_valid_until', 'Fitness certificate'],
   <String>['Pollution (PUC)', 'pucc_valid_until', 'PUC certificate'],
   <String>['Road tax', 'tax_valid_until', 'Road tax'],
-  <String>['Permit', 'permit_valid_until', 'Permit'],
-  <String>['National permit', 'national_permit_valid_until', 'National permit'],
   <String>['LMV / MCWG licence', 'lmv_mcmg_valid_until', 'LMV / MC / MG'],
   <String>['Transport licence', 'transport_valid_until', 'Transport certificate'],
 ];

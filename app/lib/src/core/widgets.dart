@@ -408,8 +408,8 @@ class ValidityList extends StatelessWidget {
   Widget build(BuildContext context) {
     final String taxText = '${vehicle['tax_valid_until_text'] ?? ''}'.trim();
     final bool lifetime = taxText.toUpperCase() == 'LTT';
-    // Permit and licence dates are not on the Vahan RC; list them only when JMR has added one.
-    const Set<String> optional = <String>{'permit_valid_until', 'national_permit_valid_until', 'lmv_mcmg_valid_until', 'transport_valid_until'};
+    // Licence dates belong to the customer's licence; list them here only when one is on the vehicle record.
+    const Set<String> optional = <String>{'lmv_mcmg_valid_until', 'transport_valid_until'};
     return Column(
       children: kValidityFields.where((List<String> row) => !optional.contains(row[1]) || parseDate(vehicle[row[1]]) != null).map((List<String> row) {
         final dynamic value = vehicle[row[1]];

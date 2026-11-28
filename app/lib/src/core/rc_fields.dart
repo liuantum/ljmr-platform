@@ -57,6 +57,8 @@ const List<(String, List<RcField>)> kRcGroups = <(String, List<RcField>)>[
       RcField('insurance_company', 'Insurance company', 'rcInsuranceComp'),
       RcField('insurance_policy_no', 'Insurance policy number', 'rcInsurancePolicyNo'),
       RcField('insurance_valid_until', 'Insurance valid until', 'rcInsuranceUpto', kind: RcKind.date),
+      RcField('permit_valid_until', 'State permit valid until', 'rcPermitValidUpto', kind: RcKind.date),
+      RcField('national_permit_valid_until', 'National permit valid until', 'rcNpUpto', kind: RcKind.date),
       RcField('fitness_valid_until', 'Fitness valid until', 'rcFitUpto', kind: RcKind.date),
       RcField('pucc_valid_until', 'PUC valid until', 'rcPuccUpto', kind: RcKind.date),
       RcField('tax_valid_until', 'Road tax valid until', 'rcTaxUpto', kind: RcKind.tax),
@@ -74,10 +76,9 @@ const List<(String, List<RcField>)> kRcGroups = <(String, List<RcField>)>[
 /// All 27 RC fields in display order.
 final List<RcField> kRcFields = <RcField>[for (final (String, List<RcField>) g in kRcGroups) ...g.$2];
 
-/// Dates staff can add by hand because Vahan's RC record does not include them. Each still gets expiry alerts.
+/// Licence dates kept on the vehicle record (copied from the customer's own licence). Each still gets expiry alerts.
+/// Permits are in "Insurance and validity" above: PeriOne returns them with the RC.
 const List<(String, String)> kManualDates = <(String, String)>[
-  ('permit_valid_until', 'Permit valid until'),
-  ('national_permit_valid_until', 'National permit valid until'),
   ('lmv_mcmg_valid_until', 'LMV / MCWG licence valid until'),
   ('transport_valid_until', 'TRANS licence valid until'),
 ];
