@@ -100,9 +100,9 @@ class ApiClient {
         default:
           request = _client.get(target, headers: _headers(false));
       }
-      response = await request.timeout(const Duration(seconds: 30));
-    } catch (_) {
-      throw ApiException('Could not reach the JMR server. Check your connection and try again.', 0);
+      response = await request.timeout(const Duration(seconds: 45));
+    } catch (e) {
+      throw ApiException('Could not reach the JMR server ($baseUrl): $e', 0);
     }
     dynamic data;
     try {

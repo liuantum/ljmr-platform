@@ -9,6 +9,7 @@ class AppConfig {
   static String get apiBaseUrl {
     if (_apiBase.isNotEmpty) return _apiBase.replaceAll(RegExp(r'/+$'), '');
     if (kIsWeb) return kReleaseMode ? Uri.base.origin : 'http://localhost:4000';
+    if (kReleaseMode) return 'https://ljmr-platform.vercel.app';
     // Android emulator reaches the host computer at 10.0.2.2; the iOS simulator uses localhost.
     if (defaultTargetPlatform == TargetPlatform.android) return 'http://10.0.2.2:4000';
     return 'http://localhost:4000';
