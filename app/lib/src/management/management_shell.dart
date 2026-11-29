@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../admin/admin_pages.dart';
 import '../admin/settings_page.dart';
+import '../admin/transactions_audit_page.dart';
 import '../core/brand.dart';
 import '../core/session.dart';
 import '../core/widgets.dart';
@@ -58,6 +59,7 @@ class _ManagementShellState extends State<ManagementShell> {
       _Section('Uploads verify', Icons.photo_library_outlined, () => PhotoChecksPage(account: a)),
       _Section('Customers', Icons.people_outline, () => CustomersPage(account: a)),
       _Section('Payments', Icons.receipt_long_outlined, () => const PaymentsAdminPage()),
+      _Section('Transactions', Icons.swap_horiz_outlined, () => const TransactionsAuditPage()),
       _Section('Fines', Icons.gavel_outlined, () => ManagementFinesPage(account: a)),
       _Section('Messaging', Icons.forum_outlined, () => MessagingPage(account: a)),
       _Section('Ads', Icons.campaign_outlined, () => const PromotionsPage()),

@@ -2169,6 +2169,109 @@ app.post('/api/customer/generated-rcs', requireAccount, requireRole('customer'),
   res.status(201).json({ item: rows[0] });
 }));
 
+app.get('/api/admin/transactions-audit', requireAccount, requireRole('admin'), asyncRoute(async (req, res) => {
+  const filter = String(req.query.filter || 'all');
+  const statusFilter = String(req.query.status || 'all');
+
+  const txRows = (filter === 'all' || filter === 'transactions')
+    ? (await pool.query(
+        `SELECT t.id, t.reference, t.amount, t.status, t.payment_type, t.gateway, t.method, t.created_at,
+           t.metadata->>'purpose' AS purpose,
+           t.metadata->>'document' AS document,
+           COALESCE(v.vehicle_number, t.metadata->>'vehicle_number', '') AS vehicle_number,
+           COALESCE(a.full_name, '') AS customer_name,
+           COALESCE(a.phone, '') AS customer_phone
+         FROM transactions t
+         LEFT JOIN accounts a ON a.id = t.customer_id
+         LEFT JOIN vehicles v ON v.id = t.vehicle_id
+         ORDER BY t.created_at DESC
+         LIMIT 300`
+      )).rows.map(r => ({
+        source: 'app',
+        reference: r.reference,
+        customer: r.customer_name || 'Customer',
+        phone: r.customer_phone || '',
+        identifier: r.vehicle_number || '-',
+        detail: r.purpose || r.document || r.payment_type || 'Payment',
+        method: [r.payment_type, r.gateway, r.method].filter(Boolean).join(' / '),
+        amount: Number(r.amount),
+        status: r.status,
+        created_at: r.created_at,
+      }))
+    : [];
+
+  const walletRows = (filter === 'all' || filter === 'wallet')
+    ? (await pool.query(
+        `SELECT w.id, w.type, w.amount, w.balance_after, w.description, w.reference, w.created_at,
+           COALESCE(a.full_name, '') AS customer_name,
+           COALESCE(a.phone, '') AS customer_phone
+         FROM wallet_transactions w
+         LEFT JOIN accounts a ON a.id = w.customer_id
+         ORDER BY w.created_at DESC
+         LIMIT 300`
+      )).rows.map(r => ({
+        source: r.type === 'credit' ? 'wallet_credit' : 'wallet_debit',
+        reference: r.reference || `WTX-${r.id}`,
+        customer: r.customer_name || 'Customer',
+        phone: r.customer_phone || '',
+        identifier: `Bal: ₹${Number(r.balance_after).toFixed(2)}`,
+        detail: r.description,
+        method: r.type === 'credit' ? 'Wallet Credit' : 'Wallet Debit',
+        amount: Number(r.amount),
+        status: 'success',
+        created_at: r.created_at,
+      }))
+    : [];
+
+  const publicRows = (filter === 'all' || filter === 'public')
+    ? (await pool.query(
+        `SELECT id, order_ref, doc_kind, identifier, amount, paid, created_at,
+           COALESCE(doc_data->>'owner_name', doc_data->>'holder_name', 'Public User') AS holder_name
+         FROM public_document_orders
+         ORDER BY created_at DESC
+         LIMIT 300`
+      )).rows.map(r => ({
+        source: 'public',
+        reference: r.order_ref,
+        customer: r.holder_name || 'Public User',
+        phone: '',
+        identifier: r.identifier,
+        detail: `Public ${String(r.doc_kind).toUpperCase()} Download`,
+        method: 'Online Link',
+        amount: Number(r.amount),
+        status: r.paid ? 'success' : 'pending',
+        created_at: r.created_at,
+      }))
+    : [];
+
+  let items = [...txRows, ...walletRows, ...publicRows].sort(
+    (a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
+  );
+  if (statusFilter !== 'all') {
+    items = items.filter(x => x.status === statusFilter);
+  }
+
+  const summaryRes = await pool.query(`
+    SELECT
+      COALESCE((SELECT SUM(amount) FROM transactions WHERE status='success'), 0) AS app_success_total,
+      COALESCE((SELECT COUNT(*) FROM transactions WHERE status='pending'), 0) AS app_pending_count,
+      COALESCE((SELECT SUM(amount) FROM wallet_transactions WHERE type='credit'), 0) AS wallet_credits,
+      COALESCE((SELECT SUM(amount) FROM wallet_transactions WHERE type='debit'), 0) AS wallet_debits,
+      COALESCE((SELECT SUM(amount) FROM public_document_orders WHERE paid=TRUE), 0) AS public_paid_total
+  `);
+  const s = summaryRes.rows[0] || {};
+  res.json({
+    summary: {
+      app_success_total: Number(s.app_success_total ?? 0),
+      app_pending_count: Number(s.app_pending_count ?? 0),
+      wallet_credits: Number(s.wallet_credits ?? 0),
+      wallet_debits: Number(s.wallet_debits ?? 0),
+      public_paid_total: Number(s.public_paid_total ?? 0),
+    },
+    items: items.slice(0, 400),
+  });
+}));
+
 app.get('/api/admin/generated-rcs', requireAccount, requireRole('admin'), asyncRoute(async (_req, res) => {
   const { rows } = await pool.query(
     `SELECT g.id, g.customer_id, g.vehicle_number, g.vehicle_id, g.paid, g.created_at, g.updated_at,
