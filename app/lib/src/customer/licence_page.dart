@@ -7,6 +7,7 @@ import '../core/i18n.dart';
 import '../core/image_upload.dart';
 import '../core/widgets.dart';
 import '../management/licence_lookup.dart';
+import 'checkout.dart';
 import 'ui.dart';
 
 /// "My driving licence": the customer's own licence, separate from their vehicles.
@@ -26,6 +27,7 @@ class _MyLicenceScreenState extends State<MyLicenceScreen> {
   DateTime? _lmv;
   DateTime? _trans;
   Json? _licence;
+  num _dlFee = 25;
   bool _lookupEnabled = false;
   bool _loading = true;
   bool _busy = false;
@@ -53,6 +55,7 @@ class _MyLicenceScreenState extends State<MyLicenceScreen> {
       final Json? l = data['licence'] == null ? null : asMap(data['licence']);
       setState(() {
         _licence = l;
+        _dlFee = (data['dl_fee'] as num?) ?? 25;
         _lookupEnabled = data['lookup_enabled'] == true;
         _number.text = '${l?['driving_license'] ?? ''}';
         _holder.text = '${(l?['holder_name'] ?? '').toString().isNotEmpty ? l!['holder_name'] : data['account_name'] ?? ''}';
@@ -152,6 +155,31 @@ class _MyLicenceScreenState extends State<MyLicenceScreen> {
   }
 
   Future<void> _openCard() async {
+    final bool paid = _licence?['dl_paid'] == true || _dlFee <= 0;
+    if (!paid) {
+      final bool? payNow = await showDialog<bool>(
+        context: context,
+        builder: (BuildContext dialogContext) => AlertDialog(
+          title: const Text('DL Download Charges'),
+          content: Text('A fee of ₹${_dlFee.toStringAsFixed(0)} from your JMR Wallet applies to download your Driving Licence PDF.'),
+          actions: <Widget>[
+            TextButton(onPressed: () => Navigator.of(dialogContext).pop(false), child: const Text('Cancel')),
+            FilledButton(onPressed: () => Navigator.of(dialogContext).pop(true), child: Text('Pay ₹${_dlFee.toStringAsFixed(0)}')),
+          ],
+        ),
+      );
+      if (payNow != true || !mounted) return;
+      final bool? ok = await Navigator.of(context).push<bool>(
+        MaterialPageRoute<bool>(
+          builder: (_) => CheckoutScreen(
+            vehicle: <String, dynamic>{'vehicle_number': _number.text.trim()},
+            purpose: 'my_licence_download',
+          ),
+        ),
+      );
+      await _load();
+      if (ok != true || !mounted) return;
+    }
     try {
       final Json link = asMap(await ApiClient.instance.post('/api/download-links', <String, dynamic>{'kind': 'my_licence'}));
       final bool opened = await launchUrl(ApiClient.instance.uri('${link['path']}'), mode: LaunchMode.externalApplication, webOnlyWindowName: '_blank');
@@ -300,7 +328,11 @@ class _MyLicenceScreenState extends State<MyLicenceScreen> {
                           crossAxisAlignment: WrapCrossAlignment.center,
                           children: <Widget>[
                             Pill(validityOf(l!['lmv_mcmg_valid_until'])),
-                            FilledButton.icon(onPressed: _openCard, icon: const Icon(Icons.download_outlined), label: const Text('Download DL (Govt Format)')),
+                            FilledButton.icon(
+                              onPressed: _openCard,
+                              icon: Icon((_licence?['dl_paid'] == true || _dlFee <= 0) ? Icons.download_outlined : Icons.lock_open_outlined),
+                              label: Text((_licence?['dl_paid'] == true || _dlFee <= 0) ? 'Download DL (Govt Format)' : 'Pay ₹${_dlFee.toStringAsFixed(0)} & Download DL'),
+                            ),
                           ],
                         ),
                     ],

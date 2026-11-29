@@ -11,11 +11,20 @@ var __require = /* @__PURE__ */ ((x2) => typeof require !== "undefined" ? requir
   if (typeof require !== "undefined") return require.apply(this, arguments);
   throw Error('Dynamic require of "' + x2 + '" is not supported');
 });
-var __esm = (fn, res) => function __init() {
-  return fn && (res = (0, fn[__getOwnPropNames(fn)[0]])(fn = 0)), res;
+var __esm = (fn, res, err) => function __init() {
+  if (err) throw err[0];
+  try {
+    return fn && (res = (0, fn[__getOwnPropNames(fn)[0]])(fn = 0)), res;
+  } catch (e2) {
+    throw err = [e2], e2;
+  }
 };
 var __commonJS = (cb, mod3) => function __require2() {
-  return mod3 || (0, cb[__getOwnPropNames(cb)[0]])((mod3 = { exports: {} }).exports, mod3), mod3.exports;
+  try {
+    return mod3 || (0, cb[__getOwnPropNames(cb)[0]])((mod3 = { exports: {} }).exports, mod3), mod3.exports;
+  } catch (e2) {
+    throw mod3 = 0, e2;
+  }
 };
 var __export = (target, all) => {
   for (var name in all)
@@ -17024,7 +17033,7 @@ var require_shams = __commonJS({
         return true;
       }
       var obj2 = {};
-      var sym = Symbol("test");
+      var sym = /* @__PURE__ */ Symbol("test");
       var symObj = Object(sym);
       if (typeof sym === "string") {
         return false;
@@ -17083,7 +17092,7 @@ var require_has_symbols = __commonJS({
       if (typeof origSymbol("foo") !== "symbol") {
         return false;
       }
-      if (typeof Symbol("bar") !== "symbol") {
+      if (typeof /* @__PURE__ */ Symbol("bar") !== "symbol") {
         return false;
       }
       return hasSymbolSham();
@@ -39556,8 +39565,8 @@ var require_split2 = __commonJS({
     "use strict";
     var { Transform } = __require("stream");
     var { StringDecoder } = __require("string_decoder");
-    var kLast = Symbol("last");
-    var kDecoder = Symbol("decoder");
+    var kLast = /* @__PURE__ */ Symbol("last");
+    var kDecoder = /* @__PURE__ */ Symbol("decoder");
     function transform(chunk, enc, cb) {
       let list;
       if (this.overflow) {
@@ -41752,7 +41761,7 @@ var require_common2 = __commonJS({
     var extend_1 = __importDefault(require_extend());
     var util_cjs_1 = __importDefault(require_util());
     var pkg = util_cjs_1.default.pkg;
-    exports2.GAXIOS_ERROR_SYMBOL = Symbol.for(`${pkg.name}-gaxios-error`);
+    exports2.GAXIOS_ERROR_SYMBOL = /* @__PURE__ */ Symbol.for(`${pkg.name}-gaxios-error`);
     var GaxiosError = class _GaxiosError extends Error {
       config;
       response;
@@ -42209,7 +42218,7 @@ var require_dist5 = __commonJS({
     var http3 = __importStar(__require("http"));
     var https_1 = __require("https");
     __exportStar(require_helpers(), exports2);
-    var INTERNAL = Symbol("AgentBaseInternalState");
+    var INTERNAL = /* @__PURE__ */ Symbol("AgentBaseInternalState");
     var Agent = class extends http3.Agent {
       constructor(opts) {
         super(opts);
@@ -42780,11 +42789,11 @@ var require_ponyfill_es2018 = __commonJS({
           return front._elements[cursor];
         }
       }
-      const AbortSteps = Symbol("[[AbortSteps]]");
-      const ErrorSteps = Symbol("[[ErrorSteps]]");
-      const CancelSteps = Symbol("[[CancelSteps]]");
-      const PullSteps = Symbol("[[PullSteps]]");
-      const ReleaseSteps = Symbol("[[ReleaseSteps]]");
+      const AbortSteps = /* @__PURE__ */ Symbol("[[AbortSteps]]");
+      const ErrorSteps = /* @__PURE__ */ Symbol("[[ErrorSteps]]");
+      const CancelSteps = /* @__PURE__ */ Symbol("[[CancelSteps]]");
+      const PullSteps = /* @__PURE__ */ Symbol("[[PullSteps]]");
+      const ReleaseSteps = /* @__PURE__ */ Symbol("[[ReleaseSteps]]");
       function ReadableStreamReaderGenericInitialize(reader, stream) {
         reader._ownerReadableStream = stream;
         stream._reader = reader;
@@ -47848,7 +47857,7 @@ var init_body = __esm({
     init_base();
     init_is();
     pipeline = promisify(Stream.pipeline);
-    INTERNALS = Symbol("Body internals");
+    INTERNALS = /* @__PURE__ */ Symbol("Body internals");
     Body = class {
       constructor(body, {
         size = 0
@@ -48218,7 +48227,7 @@ var init_headers = __esm({
       /**
        * For better console.log(headers) and also to convert Headers into Node.js Request compatible format
        */
-      [Symbol.for("nodejs.util.inspect.custom")]() {
+      [/* @__PURE__ */ Symbol.for("nodejs.util.inspect.custom")]() {
         return [...this.keys()].reduce((result, key) => {
           const values = this.getAll(key);
           if (key === "host") {
@@ -48258,7 +48267,7 @@ var init_response = __esm({
     init_headers();
     init_body();
     init_is_redirect();
-    INTERNALS2 = Symbol("Response internals");
+    INTERNALS2 = /* @__PURE__ */ Symbol("Response internals");
     Response2 = class _Response extends Body {
       constructor(body = null, options = {}) {
         super(body, options);
@@ -48548,7 +48557,7 @@ var init_request = __esm({
     init_is();
     init_get_search();
     init_referrer();
-    INTERNALS3 = Symbol("Request internals");
+    INTERNALS3 = /* @__PURE__ */ Symbol("Request internals");
     isRequest = (object) => {
       return typeof object === "object" && typeof object[INTERNALS3] === "object";
     };
@@ -48729,7 +48738,7 @@ var init_request = __esm({
         path: parsedURL.pathname + search,
         // The following options are not expressed in the URL
         method: request.method,
-        headers: headers[Symbol.for("nodejs.util.inspect.custom")](),
+        headers: headers[/* @__PURE__ */ Symbol.for("nodejs.util.inspect.custom")](),
         insecureHTTPParser: request.insecureHTTPParser,
         agent
       };
@@ -49848,7 +49857,7 @@ var require_common3 = __commonJS({
     var extend_1 = __importDefault(require_extend());
     var util_cjs_1 = __importDefault(require_util2());
     var pkg = util_cjs_1.default.pkg;
-    exports2.GAXIOS_ERROR_SYMBOL = Symbol.for(`${pkg.name}-gaxios-error`);
+    exports2.GAXIOS_ERROR_SYMBOL = /* @__PURE__ */ Symbol.for(`${pkg.name}-gaxios-error`);
     var GaxiosError = class _GaxiosError extends Error {
       config;
       response;
@@ -54187,8 +54196,8 @@ var require_authclient = __commonJS({
        * making an RPC call, for logging purposes, as well as a string ID that can be
        * used to correlate calls and responses.
        */
-      static RequestMethodNameSymbol = Symbol("request method name");
-      static RequestLogIdSymbol = Symbol("request log id");
+      static RequestMethodNameSymbol = /* @__PURE__ */ Symbol("request method name");
+      static RequestLogIdSymbol = /* @__PURE__ */ Symbol("request log id");
       constructor(opts = {}) {
         super();
         const options = (0, util_1.originalOrCamelOptions)(opts);
@@ -59405,7 +59414,7 @@ var require_gdchclient = __commonJS({
           }
         };
       }
-      [Symbol.for("nodejs.util.inspect.custom")]() {
+      [/* @__PURE__ */ Symbol.for("nodejs.util.inspect.custom")]() {
         return this.toJSON();
       }
       base64UrlEncode(str) {
@@ -241287,13 +241296,13 @@ var require_async_iterator = __commonJS({
       return (hint === "string" ? String : Number)(input);
     }
     var finished = require_end_of_stream();
-    var kLastResolve = Symbol("lastResolve");
-    var kLastReject = Symbol("lastReject");
-    var kError = Symbol("error");
-    var kEnded = Symbol("ended");
-    var kLastPromise = Symbol("lastPromise");
-    var kHandlePromise = Symbol("handlePromise");
-    var kStream = Symbol("stream");
+    var kLastResolve = /* @__PURE__ */ Symbol("lastResolve");
+    var kLastReject = /* @__PURE__ */ Symbol("lastReject");
+    var kError = /* @__PURE__ */ Symbol("error");
+    var kEnded = /* @__PURE__ */ Symbol("ended");
+    var kLastPromise = /* @__PURE__ */ Symbol("lastPromise");
+    var kHandlePromise = /* @__PURE__ */ Symbol("handlePromise");
+    var kStream = /* @__PURE__ */ Symbol("stream");
     function createIterResult(value, done) {
       return {
         value,
@@ -260241,7 +260250,7 @@ var require_minimatch = __commonJS({
     module2.exports = minimatch;
     var path4 = require_path();
     minimatch.sep = path4.sep;
-    var GLOBSTAR = Symbol("globstar **");
+    var GLOBSTAR = /* @__PURE__ */ Symbol("globstar **");
     minimatch.GLOBSTAR = GLOBSTAR;
     var expand = require_brace_expansion();
     var plTypes = {
@@ -260305,7 +260314,7 @@ var require_minimatch = __commonJS({
         throw new TypeError("pattern is too long");
       }
     };
-    var SUBPARSE = Symbol("subparse");
+    var SUBPARSE = /* @__PURE__ */ Symbol("subparse");
     minimatch.makeRe = (pattern, options) => new Minimatch(pattern, options || {}).makeRe();
     minimatch.match = (list, pattern, options = {}) => {
       const mm = new Minimatch(pattern, options);
@@ -261444,7 +261453,7 @@ var require_async = __commonJS({
       }
       var mapSeries$1 = awaitify(mapSeries, 3);
       var applyEachSeries = applyEach$1(mapSeries$1);
-      const PROMISE_SYMBOL = Symbol("promiseCallback");
+      const PROMISE_SYMBOL = /* @__PURE__ */ Symbol("promiseCallback");
       function promiseCallback() {
         let resolve2, reject2;
         function callback(err, ...args) {
@@ -263381,8 +263390,8 @@ var require_graceful_fs = __commonJS({
     var gracefulQueue;
     var previousSymbol;
     if (typeof Symbol === "function" && typeof Symbol.for === "function") {
-      gracefulQueue = Symbol.for("graceful-fs.queue");
-      previousSymbol = Symbol.for("graceful-fs.previous");
+      gracefulQueue = /* @__PURE__ */ Symbol.for("graceful-fs.queue");
+      previousSymbol = /* @__PURE__ */ Symbol.for("graceful-fs.previous");
     } else {
       gracefulQueue = "___graceful-fs.queue";
       previousSymbol = "___graceful-fs.previous";
@@ -273696,7 +273705,7 @@ var require_BufferList4 = __commonJS({
   "backend/node_modules/bl/BufferList.js"(exports2, module2) {
     "use strict";
     var { Buffer: Buffer4 } = __require("buffer");
-    var symbol = Symbol.for("BufferList");
+    var symbol = /* @__PURE__ */ Symbol.for("BufferList");
     function BufferList(buf) {
       if (!(this instanceof BufferList)) {
         return new BufferList(buf);
@@ -276858,7 +276867,7 @@ var require_define_properties = __commonJS({
   "backend/node_modules/define-properties/index.js"(exports2, module2) {
     "use strict";
     var keys = require_object_keys();
-    var hasSymbols = typeof Symbol === "function" && typeof Symbol("foo") === "symbol";
+    var hasSymbols = typeof Symbol === "function" && typeof /* @__PURE__ */ Symbol("foo") === "symbol";
     var toStr = Object.prototype.toString;
     var concat = Array.prototype.concat;
     var defineDataProperty = require_define_data_property();
@@ -301630,7 +301639,7 @@ async function resolvePaymentFee(purpose, renewalDocKey, docKeys) {
   if (purpose === "rc_download") {
     return (await getDocumentDownloadFees()).rc_download_fee;
   }
-  if (purpose === "dl_download") {
+  if (purpose === "dl_download" || purpose === "my_licence_download") {
     return (await getDocumentDownloadFees()).dl_download_fee;
   }
   if (purpose === "registration") {
@@ -301778,6 +301787,9 @@ async function onPaymentConfirmed(transactionId) {
       `UPDATE generated_rcs SET paid = TRUE, transaction_id = $1, updated_at = NOW() WHERE id = $2`,
       [tx.id, meta.generated_rc_id]
     );
+  }
+  if (meta.purpose === "my_licence_download" && tx.customer_id) {
+    await pool.query(`UPDATE customer_licences SET dl_paid = TRUE, updated_at = NOW() WHERE account_id = $1`, [tx.customer_id]);
   }
   if ((meta.purpose === "rc_download" || meta.purpose === "dl_download") && tx.vehicle_id && tx.customer_id) {
     const docKind = meta.purpose === "dl_download" ? "dl" : "rc";
@@ -302822,13 +302834,18 @@ app.post("/api/customer/wallet/pay", requireAccount, requireRole("customer"), as
   const purpose = String(req.body?.purpose || "");
   const generatedRcId = String(req.body?.generated_rc_id || "");
   const vehicleIdInput = String(req.body?.vehicle_id || "");
-  if (!["rc_download", "dl_download", "registration"].includes(purpose)) {
-    return res.status(400).json({ error: "Unsupported wallet payment purpose." });
-  }
+  const docKeys = [...new Set(Array.isArray(req.body?.documents) ? req.body.documents.map((d) => String(d).trim()).filter(Boolean) : [])];
+  if (docKeys.some((d) => !(d in RENEWAL_DOCUMENT_COLUMNS))) return res.status(400).json({ error: "Choose valid documents to renew." });
   let vehicleId = null;
   let vehicleNumber = "";
   let generatedRc = null;
-  if (purpose === "rc_download" && /^\d+$/.test(generatedRcId)) {
+  let renewal = null;
+  if (purpose === "my_licence_download") {
+    const lic = (await pool.query("SELECT driving_license, dl_paid FROM customer_licences WHERE account_id=$1 AND driving_license<>''", [req.account.id])).rows[0];
+    if (!lic) return res.status(404).json({ error: "Add your driving licence first." });
+    if (lic.dl_paid) return res.status(409).json({ error: "Your Driving Licence download is already paid." });
+    vehicleNumber = lic.driving_license;
+  } else if (purpose === "rc_download" && /^\d+$/.test(generatedRcId)) {
     generatedRc = (await pool.query("SELECT id, vehicle_number, vehicle_id, paid FROM generated_rcs WHERE id=$1 AND customer_id=$2", [generatedRcId, req.account.id])).rows[0];
     if (!generatedRc) return res.status(404).json({ error: "Generated RC record not found." });
     if (generatedRc.paid) return res.status(409).json({ error: "This RC download is already paid." });
@@ -302840,16 +302857,27 @@ app.post("/api/customer/wallet/pay", requireAccount, requireRole("customer"), as
     if (!v) return res.status(404).json({ error: "Vehicle not found in your account." });
     vehicleId = String(v.id);
     vehicleNumber = v.vehicle_number;
+    renewal = await customerRenewalFor(req.body?.renewal_request_id, req.account.id, v.id);
+    if (renewal === false) return res.status(404).json({ error: "Renewal request not found for this vehicle." });
+    const isDocDownload = purpose === "rc_download" || purpose === "dl_download";
+    if (!isDocDownload && purpose !== "registration") {
+      const busy = await documentsAlreadyInRenewal(v.id, docKeys.length > 0 ? docKeys : renewal ? [renewal.document_key] : []);
+      if (busy.length > 0) return res.status(409).json({ error: `${busy.join(", ")} renewal is already being processed for this vehicle.`, documents: busy });
+      const needUploads = await uploadsMissingFor(v.id, docKeys.length > 0 ? docKeys : renewal ? [renewal.document_key] : []);
+      if (needUploads.length > 0) return res.status(409).json({ error: `Upload the ${needUploads.map((k) => UPLOAD_LABELS[k]).join(" and ")} for this vehicle first.`, missing_uploads: needUploads });
+    }
   }
-  const fee = await resolvePaymentFee(purpose, void 0, void 0);
+  const fee = await resolvePaymentFee(purpose || void 0, renewal ? renewal.document_key : void 0, docKeys.length > 0 ? docKeys : void 0);
   if (!Number.isFinite(fee) || fee <= 0) return res.status(400).json({ error: "No fee required for this item." });
   const reference = `JMRWP${Date.now().toString(36).toUpperCase()}${randomBytes3(3).toString("hex").toUpperCase()}`;
   const metaObj = {
     flow: "wallet",
-    purpose,
-    ...generatedRc ? { generated_rc_id: String(generatedRc.id), vehicle_number: vehicleNumber } : {}
+    ...purpose ? { purpose } : {},
+    ...generatedRc ? { generated_rc_id: String(generatedRc.id), vehicle_number: vehicleNumber } : {},
+    ...renewal ? { renewal_request_id: String(renewal.id), document: renewal.document_key } : {},
+    ...docKeys.length > 0 ? { documents: docKeys } : {}
   };
-  const desc = purpose === "rc_download" ? `RC PDF download (${vehicleNumber})` : purpose === "dl_download" ? `DL PDF download (${vehicleNumber})` : `Vehicle registration fee (${vehicleNumber})`;
+  const desc = purpose === "rc_download" ? `RC PDF download (${vehicleNumber})` : purpose === "dl_download" || purpose === "my_licence_download" ? `DL PDF download (${vehicleNumber})` : purpose === "registration" ? `Vehicle registration fee (${vehicleNumber})` : docKeys.length > 0 ? `${docKeys.join(", ")} renewal (${vehicleNumber})` : renewal ? `${renewal.document_key} renewal (${vehicleNumber})` : `JMR service (${vehicleNumber})`;
   const client = await pool.connect();
   let txId;
   let newBalance;
@@ -303112,8 +303140,14 @@ app.post("/api/download-links", requireAccount, asyncRoute(async (req, res) => {
   if (kind === "my_licence") {
     const customerId = req.account.role === "customer" ? String(req.account.id) : String(req.body?.customer_id || "");
     if (req.account.role !== "customer" && !await canSeeCustomer(req, customerId)) return res.status(404).json({ error: "Customer not found." });
-    const has = (await pool.query("SELECT 1 FROM customer_licences WHERE account_id=$1 AND driving_license<>''", [customerId])).rows[0];
-    if (!has) return res.status(404).json({ error: "Add your driving licence first (Profile > My driving licence)." });
+    const row = (await pool.query("SELECT driving_license, dl_paid FROM customer_licences WHERE account_id=$1 AND driving_license<>''", [customerId])).rows[0];
+    if (!row) return res.status(404).json({ error: "Add your driving licence first (Profile > My driving licence)." });
+    if (req.account.role === "customer") {
+      const { dl_download_fee } = await getDocumentDownloadFees();
+      if (dl_download_fee > 0 && !row.dl_paid) {
+        return res.status(402).json({ error: `Pay \u20B9${dl_download_fee} from your wallet to download your Driving Licence PDF.`, payment_required: true, purpose: "my_licence_download", amount: dl_download_fee });
+      }
+    }
     const token2 = randomBytes3(24).toString("base64url");
     downloadLinks.set(token2, { accountId: String(req.account.id), role: req.account.role, vehicleId: "", kind, customerId, expires: Date.now() + 12e4 });
     return res.status(201).json({ path: `/api/downloads/${token2}`, expires_in: 120 });
@@ -304455,7 +304489,7 @@ app.post("/api/integrations/perione/dl", requireAccount, asyncRoute(async (req, 
 }));
 var LICENCE_COLUMNS = `l.account_id, l.driving_license, l.date_of_birth::text AS date_of_birth, l.holder_name, l.licence_status, l.licence_type,
   l.licence_classes, l.issue_date::text AS issue_date, l.lmv_mcmg_valid_until::text AS lmv_mcmg_valid_until,
-  l.transport_valid_until::text AS transport_valid_until, l.verified_at, (l.photo_data IS NOT NULL) AS has_photo, l.photo_updated_at,
+  l.transport_valid_until::text AS transport_valid_until, l.verified_at, l.dl_paid, (l.photo_data IS NOT NULL) AS has_photo, l.photo_updated_at,
   (l.signature_data IS NOT NULL) AS has_signature, l.signature_updated_at, l.updated_at`;
 async function licenceLookupEnabled() {
   return (await pool.query("SELECT enabled FROM perione_api_configs WHERE api_key='vahan_dl'")).rows[0]?.enabled === true && (await getPeriOneBaseConfig()).isConfigured;
@@ -304503,7 +304537,8 @@ async function sendLicenceCard(res, accountId, role, inline = false) {
 app.get("/api/customer/licence", requireAccount, requireRole("customer"), asyncRoute(async (req, res) => {
   const { rows } = await pool.query(`SELECT ${LICENCE_COLUMNS} FROM customer_licences l WHERE l.account_id=$1`, [req.account.id]);
   const account = (await pool.query("SELECT full_name, date_of_birth::text AS date_of_birth FROM accounts WHERE id=$1", [req.account.id])).rows[0];
-  res.json({ licence: licenceJson(rows[0], "/api/customer/licence"), lookup_enabled: await licenceLookupEnabled(), account_name: account?.full_name || "", account_dob: account?.date_of_birth || null });
+  const { dl_download_fee } = await getDocumentDownloadFees();
+  res.json({ licence: licenceJson(rows[0], "/api/customer/licence"), lookup_enabled: await licenceLookupEnabled(), account_name: account?.full_name || "", account_dob: account?.date_of_birth || null, dl_fee: dl_download_fee });
 }));
 app.post("/api/customer/licence", requireAccount, requireRole("customer"), asyncRoute(async (req, res) => {
   const number = normalizeId(req.body?.driving_license);

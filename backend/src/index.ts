@@ -1222,7 +1222,7 @@ async function resolvePaymentFee(purpose: string | undefined, renewalDocKey: str
   if (purpose === 'rc_download') {
     return (await getDocumentDownloadFees()).rc_download_fee;
   }
-  if (purpose === 'dl_download') {
+  if (purpose === 'dl_download' || purpose === 'my_licence_download') {
     return (await getDocumentDownloadFees()).dl_download_fee;
   }
   if (purpose === 'registration') {
@@ -1377,6 +1377,9 @@ async function onPaymentConfirmed(transactionId: string | number) {
       `UPDATE generated_rcs SET paid = TRUE, transaction_id = $1, updated_at = NOW() WHERE id = $2`,
       [tx.id, meta.generated_rc_id]
     );
+  }
+  if (meta.purpose === 'my_licence_download' && tx.customer_id) {
+    await pool.query(`UPDATE customer_licences SET dl_paid = TRUE, updated_at = NOW() WHERE account_id = $1`, [tx.customer_id]);
   }
   if ((meta.purpose === 'rc_download' || meta.purpose === 'dl_download') && tx.vehicle_id && tx.customer_id) {
     const docKind = meta.purpose === 'dl_download' ? 'dl' : 'rc';
@@ -2413,13 +2416,20 @@ app.post('/api/customer/wallet/pay', requireAccount, requireRole('customer'), as
   const purpose = String(req.body?.purpose || '');
   const generatedRcId = String(req.body?.generated_rc_id || '');
   const vehicleIdInput = String(req.body?.vehicle_id || '');
-  if (!['rc_download', 'dl_download', 'registration'].includes(purpose)) {
-    return res.status(400).json({ error: 'Unsupported wallet payment purpose.' });
-  }
+  const docKeys: string[] = [...new Set<string>(Array.isArray(req.body?.documents) ? req.body.documents.map((d: any) => String(d).trim()).filter(Boolean) : [])];
+  if (docKeys.some((d) => !(d in RENEWAL_DOCUMENT_COLUMNS))) return res.status(400).json({ error: 'Choose valid documents to renew.' });
+
   let vehicleId: string | null = null;
   let vehicleNumber = '';
   let generatedRc: any = null;
-  if (purpose === 'rc_download' && /^\d+$/.test(generatedRcId)) {
+  let renewal: any = null;
+
+  if (purpose === 'my_licence_download') {
+    const lic = (await pool.query("SELECT driving_license, dl_paid FROM customer_licences WHERE account_id=$1 AND driving_license<>''", [req.account!.id])).rows[0];
+    if (!lic) return res.status(404).json({ error: 'Add your driving licence first.' });
+    if (lic.dl_paid) return res.status(409).json({ error: 'Your Driving Licence download is already paid.' });
+    vehicleNumber = lic.driving_license;
+  } else if (purpose === 'rc_download' && /^\d+$/.test(generatedRcId)) {
     generatedRc = (await pool.query('SELECT id, vehicle_number, vehicle_id, paid FROM generated_rcs WHERE id=$1 AND customer_id=$2', [generatedRcId, req.account!.id])).rows[0];
     if (!generatedRc) return res.status(404).json({ error: 'Generated RC record not found.' });
     if (generatedRc.paid) return res.status(409).json({ error: 'This RC download is already paid.' });
@@ -2431,21 +2441,38 @@ app.post('/api/customer/wallet/pay', requireAccount, requireRole('customer'), as
     if (!v) return res.status(404).json({ error: 'Vehicle not found in your account.' });
     vehicleId = String(v.id);
     vehicleNumber = v.vehicle_number;
+    renewal = await customerRenewalFor(req.body?.renewal_request_id, req.account!.id, v.id);
+    if (renewal === false) return res.status(404).json({ error: 'Renewal request not found for this vehicle.' });
+    const isDocDownload = purpose === 'rc_download' || purpose === 'dl_download';
+    if (!isDocDownload && purpose !== 'registration') {
+      const busy = await documentsAlreadyInRenewal(v.id, docKeys.length > 0 ? docKeys : renewal ? [renewal.document_key] : []);
+      if (busy.length > 0) return res.status(409).json({ error: `${busy.join(', ')} renewal is already being processed for this vehicle.`, documents: busy });
+      const needUploads = await uploadsMissingFor(v.id, docKeys.length > 0 ? docKeys : renewal ? [renewal.document_key] : []);
+      if (needUploads.length > 0) return res.status(409).json({ error: `Upload the ${needUploads.map(k => UPLOAD_LABELS[k]).join(' and ')} for this vehicle first.`, missing_uploads: needUploads });
+    }
   }
-  const fee = await resolvePaymentFee(purpose, undefined, undefined);
+  const fee = await resolvePaymentFee(purpose || undefined, renewal ? renewal.document_key : undefined, docKeys.length > 0 ? docKeys : undefined);
   if (!Number.isFinite(fee) || fee <= 0) return res.status(400).json({ error: 'No fee required for this item.' });
 
   const reference = `JMRWP${Date.now().toString(36).toUpperCase()}${randomBytes(3).toString('hex').toUpperCase()}`;
   const metaObj = {
     flow: 'wallet',
-    purpose,
+    ...(purpose ? { purpose } : {}),
     ...(generatedRc ? { generated_rc_id: String(generatedRc.id), vehicle_number: vehicleNumber } : {}),
+    ...(renewal ? { renewal_request_id: String(renewal.id), document: renewal.document_key } : {}),
+    ...(docKeys.length > 0 ? { documents: docKeys } : {}),
   };
   const desc = purpose === 'rc_download'
     ? `RC PDF download (${vehicleNumber})`
-    : purpose === 'dl_download'
+    : purpose === 'dl_download' || purpose === 'my_licence_download'
       ? `DL PDF download (${vehicleNumber})`
-      : `Vehicle registration fee (${vehicleNumber})`;
+      : purpose === 'registration'
+        ? `Vehicle registration fee (${vehicleNumber})`
+        : docKeys.length > 0
+          ? `${docKeys.join(', ')} renewal (${vehicleNumber})`
+          : renewal
+            ? `${renewal.document_key} renewal (${vehicleNumber})`
+            : `JMR service (${vehicleNumber})`;
 
   const client = await pool.connect();
   let txId: number;
@@ -2725,8 +2752,14 @@ app.post('/api/download-links',requireAccount,asyncRoute(async(req,res)=>{
     // The JMR Licence Card from the customer's own licence (admin / staff pass customer_id).
     const customerId=req.account!.role==='customer'?String(req.account!.id):String(req.body?.customer_id||'');
     if(req.account!.role!=='customer'&&!(await canSeeCustomer(req,customerId)))return res.status(404).json({error:'Customer not found.'});
-    const has=(await pool.query("SELECT 1 FROM customer_licences WHERE account_id=$1 AND driving_license<>''",[customerId])).rows[0];
-    if(!has)return res.status(404).json({error:'Add your driving licence first (Profile > My driving licence).'});
+    const row=(await pool.query("SELECT driving_license, dl_paid FROM customer_licences WHERE account_id=$1 AND driving_license<>''",[customerId])).rows[0];
+    if(!row)return res.status(404).json({error:'Add your driving licence first (Profile > My driving licence).'});
+    if(req.account!.role==='customer'){
+      const {dl_download_fee}=await getDocumentDownloadFees();
+      if(dl_download_fee>0&&!row.dl_paid){
+        return res.status(402).json({error:`Pay ₹${dl_download_fee} from your wallet to download your Driving Licence PDF.`,payment_required:true,purpose:'my_licence_download',amount:dl_download_fee});
+      }
+    }
     const token=randomBytes(24).toString('base64url');
     downloadLinks.set(token,{accountId:String(req.account!.id),role:req.account!.role,vehicleId:'',kind,customerId,expires:Date.now()+120_000});
     return res.status(201).json({path:`/api/downloads/${token}`,expires_in:120});
@@ -3821,7 +3854,7 @@ app.post('/api/integrations/perione/dl', requireAccount, asyncRoute(async (req, 
 // ---------------------------------------------------------------- the customer's driving licence (separate from vehicles)
 const LICENCE_COLUMNS = `l.account_id, l.driving_license, l.date_of_birth::text AS date_of_birth, l.holder_name, l.licence_status, l.licence_type,
   l.licence_classes, l.issue_date::text AS issue_date, l.lmv_mcmg_valid_until::text AS lmv_mcmg_valid_until,
-  l.transport_valid_until::text AS transport_valid_until, l.verified_at, (l.photo_data IS NOT NULL) AS has_photo, l.photo_updated_at,
+  l.transport_valid_until::text AS transport_valid_until, l.verified_at, l.dl_paid, (l.photo_data IS NOT NULL) AS has_photo, l.photo_updated_at,
   (l.signature_data IS NOT NULL) AS has_signature, l.signature_updated_at, l.updated_at`;
 async function licenceLookupEnabled() {
   return (await pool.query("SELECT enabled FROM perione_api_configs WHERE api_key='vahan_dl'")).rows[0]?.enabled === true && (await getPeriOneBaseConfig()).isConfigured;
@@ -3870,7 +3903,8 @@ async function sendLicenceCard(res: Response, accountId: string, role: Account["
 app.get('/api/customer/licence', requireAccount, requireRole('customer'), asyncRoute(async (req, res) => {
   const { rows } = await pool.query(`SELECT ${LICENCE_COLUMNS} FROM customer_licences l WHERE l.account_id=$1`, [req.account!.id]);
   const account = (await pool.query('SELECT full_name, date_of_birth::text AS date_of_birth FROM accounts WHERE id=$1', [req.account!.id])).rows[0];
-  res.json({ licence: licenceJson(rows[0], '/api/customer/licence'), lookup_enabled: await licenceLookupEnabled(), account_name: account?.full_name || '', account_dob: account?.date_of_birth || null });
+  const { dl_download_fee } = await getDocumentDownloadFees();
+  res.json({ licence: licenceJson(rows[0], '/api/customer/licence'), lookup_enabled: await licenceLookupEnabled(), account_name: account?.full_name || '', account_dob: account?.date_of_birth || null, dl_fee: dl_download_fee });
 }));
 /**
  * Save the customer's licence: {driving_license, date_of_birth, holder_name?}. When the Vahan licence lookup is on, the number must

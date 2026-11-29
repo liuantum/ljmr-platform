@@ -12,6 +12,7 @@ import '../core/i18n.dart';
 import '../core/widgets.dart';
 import 'ui.dart';
 import 'upi_apps.dart';
+import 'wallet_page.dart';
 
 /// Order summary and payment method for the JMR service fee, a renewal request, or a new vehicle's registration fee ([purpose] 'registration').
 /// Online payments open the provider's hosted page; the status is always read back from the provider.
@@ -31,21 +32,12 @@ class CheckoutScreen extends StatefulWidget {
 class _CheckoutScreenState extends State<CheckoutScreen> with WidgetsBindingObserver {
   Json _info = <String, dynamic>{};
   num _walletBalance = 0;
-  bool _online = true;
   bool _busy = true;
   String? _error;
   Json? _payment;
   String _status = '';
   Timer? _poll;
   int _checks = 0;
-
-  bool get _gateway => asMap(_info['gateway'])['enabled'] == true;
-  bool get _manualReady {
-    final bool allowed = _info['manual_enabled'] != false;
-    final Json i = asMap(_info['instructions']);
-    final bool configured = '${i['upi_id'] ?? ''}'.isNotEmpty || '${i['account_number'] ?? ''}'.isNotEmpty;
-    return allowed && configured;
-  }
 
   @override
   void initState() {
@@ -78,16 +70,13 @@ class _CheckoutScreenState extends State<CheckoutScreen> with WidgetsBindingObse
         },
       );
       num walletBal = 0;
-      if (widget.purpose == 'rc_download' || widget.purpose == 'dl_download' || widget.purpose == 'registration') {
-        try {
-          final Json w = await ApiClient.instance.getMap('/api/customer/wallet');
-          walletBal = num.tryParse('${w['balance']}') ?? 0;
-        } catch (_) {}
-      }
+      try {
+        final Json w = await ApiClient.instance.getMap('/api/customer/wallet');
+        walletBal = num.tryParse('${w['balance']}') ?? 0;
+      } catch (_) {}
       setState(() {
         _info = info;
         _walletBalance = walletBal;
-        _online = asMap(info['gateway'])['enabled'] == true;
       });
     } on ApiException catch (error) {
       setState(() => _error = error.message);
@@ -122,47 +111,6 @@ class _CheckoutScreenState extends State<CheckoutScreen> with WidgetsBindingObse
     }
   }
 
-  Future<void> _proceed() async {
-    if (!_online) {
-      final bool? sent = await Navigator.of(context).push<bool>(
-        MaterialPageRoute<bool>(
-          builder: (_) => ManualPaymentScreen(
-            vehicle: widget.vehicle,
-            renewalRequestId: widget.renewalRequestId,
-            documents: widget.documents,
-            purpose: widget.purpose,
-            generatedRcId: widget.generatedRcId,
-            info: _info,
-          ),
-        ),
-      );
-      if (sent == true && mounted) {
-        showMessage(context, 'Payment proof sent. We will confirm it shortly.');
-        Navigator.of(context).pop(true);
-      }
-      return;
-    }
-    setState(() {
-      _busy = true;
-      _error = null;
-    });
-    try {
-      final Json r = asMap(await ApiClient.instance.post('/api/customer/payments/link', _target));
-      setState(() {
-        _payment = r;
-        _status = 'pending';
-        _checks = 0;
-      });
-      if (mounted) await openExternal(context, Uri.parse('${r['url']}'));
-      _poll?.cancel();
-      _poll = Timer.periodic(const Duration(seconds: 6), (_) => _check());
-    } on ApiException catch (error) {
-      setState(() => _error = error.message);
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
-  }
-
   Future<void> _check() async {
     final Json? payment = _payment;
     if (payment == null) return;
@@ -177,28 +125,6 @@ class _CheckoutScreenState extends State<CheckoutScreen> with WidgetsBindingObse
     }
   }
 
-  Widget _method({required bool online, required IconData icon, required String title, required String subtitle, required bool enabled}) {
-    final bool selected = _online == online;
-    return Opacity(
-      opacity: enabled ? 1 : 0.5,
-      child: Container(
-        margin: const EdgeInsets.only(bottom: 8),
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(12),
-          border: Border.all(color: selected ? kBrand : const Color(0xFFEAECF0), width: selected ? 1.5 : 1),
-          color: selected ? kBrand.withValues(alpha: 0.04) : Colors.white,
-        ),
-        child: ListTile(
-          onTap: enabled ? () => setState(() => _online = online) : null,
-          leading: Icon(icon, color: selected ? kBrand : kMuted),
-          title: Text(title, style: const TextStyle(fontWeight: FontWeight.w700)),
-          subtitle: Text(enabled ? subtitle : 'Not available right now'),
-          trailing: Icon(selected ? Icons.radio_button_checked : Icons.radio_button_unchecked, color: selected ? kBrand : kMuted),
-        ),
-      ),
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     final Json v = widget.vehicle;
@@ -208,7 +134,7 @@ class _CheckoutScreenState extends State<CheckoutScreen> with WidgetsBindingObse
         ? 'Vehicle registration fee'
         : widget.purpose == 'rc_download'
             ? 'RC PDF download'
-            : widget.purpose == 'dl_download'
+            : (widget.purpose == 'dl_download' || widget.purpose == 'my_licence_download')
                 ? 'DL PDF download'
                 : (widget.documents != null && widget.documents!.isNotEmpty
                     ? '${widget.documents!.join(', ')} renewal'
@@ -279,55 +205,63 @@ class _CheckoutScreenState extends State<CheckoutScreen> with WidgetsBindingObse
               ),
             ),
             if (payment == null) ...<Widget>[
-              if ((widget.purpose == 'rc_download' || widget.purpose == 'dl_download' || widget.purpose == 'registration') &&
-                  _walletBalance >= (num.tryParse('${_info['fee']}') ?? 0) &&
-                  (num.tryParse('${_info['fee']}') ?? 0) > 0) ...<Widget>[
-                const SectionTitle('Instant Wallet Payment'),
-                SoftCard(
-                  child: Row(
-                    children: <Widget>[
-                      const Icon(Icons.account_balance_wallet, color: Color(0xFF047857)),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
+              const SectionTitle('Pay with JMR Wallet'),
+              Builder(
+                builder: (BuildContext context) {
+                  final num fee = num.tryParse('${_info['fee']}') ?? 0;
+                  final bool enough = _walletBalance >= fee && fee > 0;
+                  final num needed = (fee - _walletBalance) > 0 ? (fee - _walletBalance) : 0;
+                  return SoftCard(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: <Widget>[
+                        Row(
                           children: <Widget>[
-                            const Text('Pay from JMR Wallet', style: TextStyle(fontWeight: FontWeight.w700)),
-                            Text('Available balance: ₹${_walletBalance.toStringAsFixed(2)}', style: const TextStyle(color: kMuted, fontSize: 12)),
+                            const Icon(Icons.account_balance_wallet, color: Color(0xFF047857)),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: <Widget>[
+                                  const Text('JMR Wallet Balance', style: TextStyle(fontWeight: FontWeight.w700)),
+                                  Text(
+                                    'Available: ₹${_walletBalance.toStringAsFixed(2)}',
+                                    style: TextStyle(color: enough ? const Color(0xFF047857) : const Color(0xFFB42318), fontSize: 13, fontWeight: FontWeight.w600),
+                                  ),
+                                ],
+                              ),
+                            ),
                           ],
                         ),
-                      ),
-                      FilledButton(
-                        onPressed: _busy ? null : _payFromWallet,
-                        child: Text('Pay ${formatMoney(_info['fee'])}'),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-              const SectionTitle('Payment method'),
-              _method(
-                online: true,
-                icon: Icons.bolt_outlined,
-                title: 'UPI, card or net banking',
-                subtitle: 'Google Pay, PhonePe, Paytm, cards and net banking on a secure page',
-                enabled: _gateway,
+                        const SizedBox(height: 12),
+                        if (!enough && !_busy) ...<Widget>[
+                          Text(
+                            'Add at least ₹${needed.toStringAsFixed(0)} to your JMR Wallet using Razorpay or Manual UPI, then pay from your wallet.',
+                            style: const TextStyle(color: kMuted, fontSize: 12.5),
+                          ),
+                          const SizedBox(height: 12),
+                          FilledButton.icon(
+                            onPressed: () async {
+                              await Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const WalletScreen()));
+                              if (mounted) {
+                                setState(() => _busy = true);
+                                await _load();
+                              }
+                            },
+                            icon: const Icon(Icons.add_card_outlined),
+                            label: const Text('Add Money to Wallet'),
+                          ),
+                        ] else
+                          FilledButton.icon(
+                            onPressed: _busy ? null : _payFromWallet,
+                            icon: const Icon(Icons.lock_outline),
+                            label: Text(_busy ? 'Please wait...' : 'Pay ${formatMoney(_info['fee'])} from Wallet'),
+                          ),
+                      ],
+                    ),
+                  );
+                },
               ),
-              _method(
-                online: false,
-                icon: Icons.account_balance_outlined,
-                title: 'Manual UPI / bank transfer',
-                subtitle: 'Pay to JMR, then enter your UTR / transaction ID',
-                enabled: _manualReady,
-              ),
-              const SizedBox(height: 12),
-              FilledButton.icon(
-                onPressed: _busy || (_online && !_gateway) || (!_online && !_manualReady) ? null : _proceed,
-                icon: const Icon(Icons.lock_outline),
-                label: Text(_busy ? 'Please wait...' : 'Proceed to pay'),
-              ),
-              if (!_busy && !_gateway && !_manualReady)
-                const Padding(padding: EdgeInsets.only(top: 12), child: Notice('Payments are not set up yet. Please contact JMR.')),
             ] else
               _PaymentStatus(
                 payment: payment,
