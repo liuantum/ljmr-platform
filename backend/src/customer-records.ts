@@ -42,14 +42,13 @@ export function recoveryMatches(onFile: { dobs: (string | null | undefined)[]; p
   return proof.length >= 4 && proofs.includes(proof);
 }
 
-export type ImageKind = 'licence_photo' | 'licence_signature' | 'rc_book' | 'vehicle_front';
+export type ImageKind = 'licence_photo' | 'licence_signature' | 'rc_book';
 
 /** Size limits after the app has shrunk the picture. The app sends a JPEG; PNG is accepted for signatures drawn on white. */
 export const IMAGE_LIMITS: Record<ImageKind, { maxBytes: number; label: string }> = {
   licence_photo: { maxBytes: 400 * 1024, label: 'Passport-size photo' },
   licence_signature: { maxBytes: 300 * 1024, label: 'Signature' },
   rc_book: { maxBytes: 3 * 1024 * 1024, label: 'C-book (RC book) photo' },
-  vehicle_front: { maxBytes: 3 * 1024 * 1024, label: 'Vehicle front photo' },
 };
 
 export function imageMime(data: Buffer): 'image/jpeg' | 'image/png' | null {
@@ -70,8 +69,8 @@ export function checkImage(base64: unknown, kind: ImageKind): { ok: true; data: 
   return { ok: true, data, mime };
 }
 
-export type UploadKind = 'rc_book' | 'vehicle_front';
-export const UPLOAD_LABELS: Record<UploadKind, string> = { rc_book: 'C-book (RC book)', vehicle_front: 'Vehicle front photo' };
+export type UploadKind = 'rc_book';
+export const UPLOAD_LABELS: Record<UploadKind, string> = { rc_book: 'C-book (RC book)' };
 
 /** Photos a renewal needs before payment: PUC and road tax need the C-book. */
 export const RENEWAL_UPLOADS: Record<string, UploadKind[]> = {

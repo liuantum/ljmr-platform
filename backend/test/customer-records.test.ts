@@ -42,8 +42,8 @@ test('images: JPG / PNG only, within the size limit', () => {
   assert.match((r as any).error, /too large/);
 });
 
-test('renewal uploads: PUC needs C-book and front photo, road tax the C-book', () => {
-  assert.deepEqual(missingUploads(['PUC certificate'], []).sort(), ['rc_book', 'vehicle_front']);
+test('renewal uploads: PUC and road tax need the C-book', () => {
+  assert.deepEqual(missingUploads(['PUC certificate'], []).sort(), ['rc_book']);
   assert.deepEqual(missingUploads(['Road tax'], [{ kind: 'rc_book', status: 'pending' }]), []);
   assert.deepEqual(missingUploads(['Road tax'], [{ kind: 'rc_book', status: 'rejected' }]), ['rc_book']);
   assert.deepEqual(missingUploads(['Insurance'], []), []);
