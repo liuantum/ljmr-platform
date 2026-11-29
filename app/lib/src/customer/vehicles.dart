@@ -694,23 +694,10 @@ class _AddVehicleScreenState extends State<AddVehicleScreen> {
   };
   bool _lifetimeTax = false;
 
-  /// Registration fee for customer-added vehicles (0 when switched off).
-  double _fee = 0;
   Json? _lookup;
   int _step = 0;
   bool _busy = false;
   String? _error;
-
-  @override
-  void initState() {
-    super.initState();
-    ApiClient.instance
-        .getMap('/api/settings/payment-info')
-        .then((Json info) {
-          if (mounted) setState(() => _fee = double.tryParse('${info['registration_fee'] ?? 0}') ?? 0);
-        })
-        .catchError((Object _) {});
-  }
 
   @override
   void dispose() {
@@ -802,17 +789,7 @@ class _AddVehicleScreenState extends State<AddVehicleScreen> {
       'tax_valid_until_text': _lifetimeTax ? 'LTT' : '',
     };
     try {
-      final Json created = asMap(await ApiClient.instance.post('/api/customer/vehicles', body));
-      final Json vehicle = <String, dynamic>{...body, ...asMap(created['vehicle'])};
-      final double fee = double.tryParse('${created['registration_fee'] ?? 0}') ?? 0;
-      if (fee > 0 && mounted) {
-        // The vehicle is saved; now the one-time registration fee. If they leave checkout, they can pay later from the vehicle page.
-        await Navigator.of(context).push(
-          MaterialPageRoute<bool>(
-            builder: (_) => CheckoutScreen(vehicle: vehicle, purpose: 'registration'),
-          ),
-        );
-      }
+      await ApiClient.instance.post('/api/customer/vehicles', body);
       if (mounted) Navigator.of(context).pop(true);
     } on ApiException catch (error) {
       if (mounted) setState(() => _error = error.message);
@@ -822,7 +799,7 @@ class _AddVehicleScreenState extends State<AddVehicleScreen> {
   }
 
   Widget _stepper() {
-    final List<String> labels = <String>['Vehicle no.', 'Details', _fee > 0 ? 'Review & pay' : 'Review'];
+    final List<String> labels = <String>['Vehicle no.', 'Details', 'Review'];
     return Row(
       children: <Widget>[
         for (int i = 0; i < labels.length; i++) ...<Widget>[
@@ -1001,10 +978,8 @@ class _AddVehicleScreenState extends State<AddVehicleScreen> {
 
   List<Widget> _stepReview() => <Widget>[
     _section(
-      _fee > 0 ? 'Review and pay' : 'Review and submit',
-      _fee > 0
-          ? 'A one-time registration fee of ${formatMoney(_fee)} is due when you add a vehicle. Our team approves the vehicle after the payment is confirmed.'
-          : 'Our team checks new vehicles before downloads are available.',
+      'Review and submit',
+      'Our team checks new vehicles before downloads are available.',
     ),
     Wrap(
       children: <Widget>[
@@ -1033,7 +1008,7 @@ class _AddVehicleScreenState extends State<AddVehicleScreen> {
         Expanded(
           child: FilledButton(
             onPressed: _busy ? null : _save,
-            child: Text(_busy ? 'Submitting...' : (_fee > 0 ? 'Submit and pay ${formatMoney(_fee)}' : 'Submit vehicle')),
+            child: Text(_busy ? 'Submitting...' : 'Submit vehicle'),
           ),
         ),
       ],
