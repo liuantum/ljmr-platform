@@ -28,7 +28,7 @@ class Pill extends StatelessWidget {
 }
 
 class Panel extends StatelessWidget {
-  const Panel({super.key, required this.child, this.title, this.subtitle, this.actions = const <Widget>[], this.padding = const EdgeInsets.all(16)});
+  const Panel({super.key, required this.child, this.title, this.subtitle, this.actions = const <Widget>[], this.padding = const EdgeInsets.all(18)});
   final Widget child;
   final String? title;
   final String? subtitle;
@@ -37,12 +37,15 @@ class Panel extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Card(
-      elevation: 0,
+    return Container(
       margin: const EdgeInsets.only(bottom: 16),
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(12),
-        side: const BorderSide(color: Color(0xFFEAECF0)),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: const Color(0xFFE6EAF2)),
+        boxShadow: const <BoxShadow>[
+          BoxShadow(color: Color(0x0A101828), blurRadius: 14, offset: Offset(0, 4)),
+        ],
       ),
       child: Padding(
         padding: padding,
@@ -51,7 +54,7 @@ class Panel extends StatelessWidget {
           children: <Widget>[
             if (title != null || actions.isNotEmpty)
               Padding(
-                padding: const EdgeInsets.only(bottom: 12),
+                padding: const EdgeInsets.only(bottom: 14),
                 child: Wrap(
                   alignment: WrapAlignment.spaceBetween,
                   crossAxisAlignment: WrapCrossAlignment.center,
@@ -63,7 +66,7 @@ class Panel extends StatelessWidget {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         mainAxisSize: MainAxisSize.min,
                         children: <Widget>[
-                          Text(title!, style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700)),
+                          Text(title!, style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w800, color: const Color(0xFF0F172A))),
                           if (subtitle != null) Text(subtitle!, style: const TextStyle(color: kMuted, fontSize: 13)),
                         ],
                       ),
@@ -311,16 +314,36 @@ class PageTitle extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Padding(
-      padding: const EdgeInsets.only(bottom: 16),
-      child: Column(
+      padding: const EdgeInsets.only(bottom: 18),
+      child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
-          Text(title, style: Theme.of(context).textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w800)),
-          if (subtitle != null)
-            Padding(
-              padding: const EdgeInsets.only(top: 4),
-              child: Text(subtitle!, style: const TextStyle(color: kMuted)),
+          Container(
+            width: 4,
+            height: subtitle != null ? 42 : 26,
+            margin: const EdgeInsets.only(top: 2, right: 12),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(4),
+              gradient: const LinearGradient(
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                colors: <Color>[Color(0xFF2563EB), kBrand],
+              ),
             ),
+          ),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                Text(title, style: Theme.of(context).textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w800, color: const Color(0xFF0F172A))),
+                if (subtitle != null)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 3),
+                    child: Text(subtitle!, style: const TextStyle(color: kMuted, fontSize: 13.5)),
+                  ),
+              ],
+            ),
+          ),
         ],
       ),
     );
