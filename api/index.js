@@ -293816,7 +293816,7 @@ async function buildRcFullHtml(v, siteUrl, customLogo) {
   const qrPayload = `Registration No:${number}, Registration Date:${regDate}, Engine No:${engineNo}, Chassis No:${chassisNo}, Click URL to verify:https://qr.parivahan.gov.in/vq/view/RC.xhtml`;
   let qrImage = "";
   try {
-    qrImage = await import_qrcode3.default.toDataURL(qrPayload, { errorCorrectionLevel: "M", margin: 1, width: 140, color: { dark: "#000000", light: "#ffffff" } });
+    qrImage = await import_qrcode3.default.toDataURL(qrPayload, { errorCorrectionLevel: "M", margin: 1, width: 140, color: { dark: "#000000", light: "#00000000" } });
   } catch {
   }
   const mfg = latin2(v.manufacturer_month_year) || "11-2016";
@@ -293861,7 +293861,8 @@ async function buildRcFullHtml(v, siteUrl, customLogo) {
     "{{cubic_capacity}}": cubic,
     "{{horse_power}}": hp,
     "{{wheelbase}}": wb,
-    "{{registering_authority}}": latin2(v.registering_authority || "Paderu RTA")
+    "{{registering_authority}}": latin2(v.registering_authority || "Paderu RTA"),
+    "{{financier}}": latin2(v.financer || "-").toUpperCase()
   };
   let result = template;
   for (const [key, val] of Object.entries(data)) {
@@ -294155,8 +294156,7 @@ function recoveryMatches(onFile, given) {
 var IMAGE_LIMITS = {
   licence_photo: { maxBytes: 400 * 1024, label: "Passport-size photo" },
   licence_signature: { maxBytes: 300 * 1024, label: "Signature" },
-  rc_book: { maxBytes: 3 * 1024 * 1024, label: "C-book (RC book) photo" },
-  vehicle_front: { maxBytes: 3 * 1024 * 1024, label: "Vehicle front photo" }
+  rc_book: { maxBytes: 3 * 1024 * 1024, label: "C-book (RC book) photo" }
 };
 function imageMime(data) {
   if (data.length > 3 && data[0] === 255 && data[1] === 216 && data[2] === 255) return "image/jpeg";
@@ -294173,9 +294173,9 @@ function checkImage(base64, kind) {
   if (data.length > maxBytes) return { ok: false, error: `${label} is too large (${Math.ceil(data.length / 1024)} KB). The limit is ${Math.round(maxBytes / 1024)} KB.` };
   return { ok: true, data, mime };
 }
-var UPLOAD_LABELS = { rc_book: "C-book (RC book)", vehicle_front: "Vehicle front photo" };
+var UPLOAD_LABELS = { rc_book: "C-book (RC book)" };
 var RENEWAL_UPLOADS = {
-  "PUC certificate": ["rc_book", "vehicle_front"],
+  "PUC certificate": ["rc_book"],
   "Road tax": ["rc_book"]
 };
 function missingUploads(documents, uploads) {
@@ -296948,7 +296948,21 @@ async function getRenewalFees() {
   if (!row?.value || typeof row.value !== "object") return { ...DEFAULT_RENEWAL_FEES };
   return { ...DEFAULT_RENEWAL_FEES, ...row.value };
 }
+async function getDocumentDownloadFees() {
+  const { rows } = await pool.query("SELECT key,value FROM settings WHERE key IN ('rc_download_fee','dl_download_fee')");
+  const map = Object.fromEntries(rows.map((r2) => [r2.key, r2.value]));
+  return {
+    rc_download_fee: Math.max(0, Number(map.rc_download_fee ?? 25)),
+    dl_download_fee: Math.max(0, Number(map.dl_download_fee ?? 25))
+  };
+}
 async function resolvePaymentFee(purpose, renewalDocKey, docKeys) {
+  if (purpose === "rc_download") {
+    return (await getDocumentDownloadFees()).rc_download_fee;
+  }
+  if (purpose === "dl_download") {
+    return (await getDocumentDownloadFees()).dl_download_fee;
+  }
   if (purpose === "registration") {
     const regFee = (await pool.query("SELECT value FROM settings WHERE key='vehicle_registration_fee'")).rows[0]?.value;
     return Number(regFee ?? 50);
@@ -296968,7 +296982,7 @@ async function resolvePaymentFee(purpose, renewalDocKey, docKeys) {
   return Number(defaultFee ?? 50);
 }
 app.get("/api/settings/payment-info", asyncRoute(async (req, res) => {
-  const { rows } = await pool.query("SELECT key,value FROM settings WHERE key IN ('vehicle_registration_fee','payment_instructions','manual_payments_enabled','document_renewal_fees')");
+  const { rows } = await pool.query("SELECT key,value FROM settings WHERE key IN ('vehicle_registration_fee','payment_instructions','manual_payments_enabled','document_renewal_fees','rc_download_fee','dl_download_fee')");
   const values = Object.fromEntries(rows.map((row) => [row.key, row.value]));
   const gateway = await pool.query("SELECT enabled,gateway_provider FROM integration_configs WHERE service_key='payment_gateway'");
   const renewalFees = { ...DEFAULT_RENEWAL_FEES, ...typeof values.document_renewal_fees === "object" && values.document_renewal_fees ? values.document_renewal_fees : {} };
@@ -296980,6 +296994,8 @@ app.get("/api/settings/payment-info", asyncRoute(async (req, res) => {
     registration_fee: (await registrationFee()).enabled ? (await registrationFee()).amount : 0,
     fee: applicableFee,
     base_fee: Number(values.vehicle_registration_fee ?? 50),
+    rc_download_fee: Math.max(0, Number(values.rc_download_fee ?? 25)),
+    dl_download_fee: Math.max(0, Number(values.dl_download_fee ?? 25)),
     renewal_fees: renewalFees,
     instructions: values.payment_instructions ?? {},
     manual_enabled: values.manual_payments_enabled !== false,
@@ -296987,11 +297003,13 @@ app.get("/api/settings/payment-info", asyncRoute(async (req, res) => {
   });
 }));
 app.get("/api/settings/payment-info/admin", requireAccount, requireRole("admin"), asyncRoute(async (_req, res) => {
-  const { rows } = await pool.query("SELECT key,value FROM settings WHERE key IN ('vehicle_registration_fee','payment_instructions','manual_payments_enabled','document_renewal_fees')");
+  const { rows } = await pool.query("SELECT key,value FROM settings WHERE key IN ('vehicle_registration_fee','payment_instructions','manual_payments_enabled','document_renewal_fees','rc_download_fee','dl_download_fee')");
   const values = Object.fromEntries(rows.map((row) => [row.key, row.value]));
   const renewalFees = { ...DEFAULT_RENEWAL_FEES, ...typeof values.document_renewal_fees === "object" && values.document_renewal_fees ? values.document_renewal_fees : {} };
   res.json({
     fee: Number(values.vehicle_registration_fee ?? 50),
+    rc_download_fee: Math.max(0, Number(values.rc_download_fee ?? 25)),
+    dl_download_fee: Math.max(0, Number(values.dl_download_fee ?? 25)),
     renewal_fees: renewalFees,
     instructions: values.payment_instructions ?? {},
     registration_fee_enabled: (await pool.query("SELECT value FROM settings WHERE key='registration_fee_enabled'")).rows[0]?.value !== false,
@@ -297019,6 +297037,16 @@ app.patch("/api/settings/payment-info", requireAccount, requireRole("admin"), as
       if (Number.isFinite(num) && num >= 0) cleanFees[k] = Math.round(num);
     }
     await pool.query("INSERT INTO settings(key,value,updated_by) VALUES('document_renewal_fees',$1::jsonb,$2) ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value,updated_by=EXCLUDED.updated_by,updated_at=NOW()", [JSON.stringify(cleanFees), req.account.id]);
+  }
+  if (req.body?.rc_download_fee !== void 0) {
+    const rcFee = Number(req.body.rc_download_fee);
+    if (!Number.isFinite(rcFee) || rcFee < 0 || rcFee > 1e5) return res.status(400).json({ error: "Enter a valid RC download fee." });
+    await pool.query("INSERT INTO settings(key,value,updated_by) VALUES('rc_download_fee',$1::jsonb,$2) ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value,updated_by=EXCLUDED.updated_by,updated_at=NOW()", [JSON.stringify(Math.round(rcFee)), req.account.id]);
+  }
+  if (req.body?.dl_download_fee !== void 0) {
+    const dlFee = Number(req.body.dl_download_fee);
+    if (!Number.isFinite(dlFee) || dlFee < 0 || dlFee > 1e5) return res.status(400).json({ error: "Enter a valid DL download fee." });
+    await pool.query("INSERT INTO settings(key,value,updated_by) VALUES('dl_download_fee',$1::jsonb,$2) ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value,updated_by=EXCLUDED.updated_by,updated_at=NOW()", [JSON.stringify(Math.round(dlFee)), req.account.id]);
   }
   res.json({ fee, instructions });
 }));
@@ -297062,7 +297090,7 @@ async function registrationFee() {
   return { enabled, amount };
 }
 async function onPaymentConfirmed(transactionId) {
-  const tx = (await pool.query("SELECT id, reference, vehicle_id, metadata FROM transactions WHERE id = $1", [transactionId])).rows[0];
+  const tx = (await pool.query("SELECT id, reference, customer_id, vehicle_id, metadata FROM transactions WHERE id = $1", [transactionId])).rows[0];
   if (!tx) return;
   const claimed = await pool.query(`UPDATE transactions SET metadata = metadata || '{"confirmation_emailed": true}'::jsonb WHERE id = $1 AND NOT (metadata ? 'confirmation_emailed') RETURNING id`, [tx.id]);
   if (claimed.rows[0]) void sendPaymentEmail(tx.id, "success");
@@ -297074,6 +297102,46 @@ async function onPaymentConfirmed(transactionId) {
       [tx.id, tx.vehicle_id]
     );
     if (rows[0]) await autoApproveIfReady(rows[0].id);
+  }
+  if (meta.purpose === "rc_download" && meta.generated_rc_id) {
+    await pool.query(
+      `UPDATE generated_rcs SET paid = TRUE, transaction_id = $1, updated_at = NOW() WHERE id = $2`,
+      [tx.id, meta.generated_rc_id]
+    );
+  }
+  if ((meta.purpose === "rc_download" || meta.purpose === "dl_download") && tx.vehicle_id && tx.customer_id) {
+    const docKind = meta.purpose === "dl_download" ? "dl" : "rc";
+    await pool.query(
+      `INSERT INTO document_download_payments(customer_id, vehicle_id, doc_kind, transaction_id)
+       VALUES($1, $2, $3, $4) ON CONFLICT(customer_id, vehicle_id, doc_kind) DO UPDATE SET transaction_id = EXCLUDED.transaction_id, paid_at = NOW()`,
+      [tx.customer_id, tx.vehicle_id, docKind, tx.id]
+    );
+  }
+  if (meta.purpose === "wallet_topup" && tx.customer_id) {
+    const client = await pool.connect();
+    try {
+      await client.query("BEGIN");
+      const amt = Number(meta.amount ?? 0) || Number((await client.query("SELECT amount FROM transactions WHERE id=$1", [tx.id])).rows[0]?.amount ?? 0);
+      if (amt > 0) {
+        const updated = (await client.query(
+          `UPDATE accounts SET wallet_balance = wallet_balance + $1 WHERE id = $2 RETURNING wallet_balance`,
+          [amt, tx.customer_id]
+        )).rows[0];
+        if (updated) {
+          await client.query(
+            `INSERT INTO wallet_transactions(customer_id, type, amount, balance_after, description, reference, transaction_id)
+             VALUES($1, 'credit', $2, $3, 'Wallet top-up', $4, $5)`,
+            [tx.customer_id, amt, updated.wallet_balance, tx.reference, tx.id]
+          );
+        }
+      }
+      await client.query("COMMIT");
+    } catch (err) {
+      await client.query("ROLLBACK");
+      throw err;
+    } finally {
+      client.release();
+    }
   }
   await upsertRenewalRequestsForPayment(tx.id, "paid");
 }
@@ -297172,7 +297240,7 @@ async function sendPaymentEmail(transactionId, outcome, reason = "") {
     const { branding } = await loadBranding();
     const business = branding.business_name || "Lalitha JMR Transport Services";
     const meta = t2.metadata || {};
-    const what = meta.purpose === "registration" ? `vehicle registration fee${t2.vehicle_number ? ` for ${t2.vehicle_number}` : ""}` : meta.document ? `${meta.document} renewal${t2.vehicle_number ? ` for ${t2.vehicle_number}` : ""}` : `JMR service fee${t2.vehicle_number ? ` for ${t2.vehicle_number}` : ""}`;
+    const what = meta.purpose === "registration" ? `vehicle registration fee${t2.vehicle_number ? ` for ${t2.vehicle_number}` : ""}` : meta.purpose === "wallet_topup" ? "JMR wallet top-up" : meta.purpose === "rc_download" ? `RC PDF download${meta.vehicle_number || t2.vehicle_number ? ` for ${meta.vehicle_number || t2.vehicle_number}` : ""}` : meta.purpose === "dl_download" ? `DL PDF download${t2.vehicle_number ? ` for ${t2.vehicle_number}` : ""}` : meta.document ? `${meta.document} renewal${t2.vehicle_number ? ` for ${t2.vehicle_number}` : ""}` : `JMR service fee${t2.vehicle_number ? ` for ${t2.vehicle_number}` : ""}`;
     const lines = [`Payment reference: ${t2.reference}`, `Amount: ${rupees(t2.amount)}`, ...t2.vehicle_number ? [`Vehicle: ${t2.vehicle_number}`] : [], ...t2.manual_utr ? [`UTR / transaction ID: ${t2.manual_utr}`] : []];
     let subject, body;
     if (outcome === "success") {
@@ -297244,25 +297312,40 @@ async function customerRenewalFor(rawId, customerId, vehicleId) {
   return row || false;
 }
 app.post("/api/customer/payments/link", requireAccount, requireRole("customer"), asyncRoute(async (req, res) => {
-  const vehicleId = String(req.body?.vehicle_id || "");
-  if (!/^\d+$/.test(vehicleId)) return res.status(400).json({ error: "Choose a vehicle for this payment." });
-  const vehicle = (await pool.query("SELECT id,vehicle_number FROM vehicles WHERE id=$1 AND customer_id=$2 AND deleted_at IS NULL", [vehicleId, req.account.id])).rows[0];
-  if (!vehicle) return res.status(404).json({ error: "Vehicle not found in your account." });
-  const renewal = await customerRenewalFor(req.body?.renewal_request_id, req.account.id, vehicle.id);
+  const purpose = String(req.body?.purpose || "");
+  const generatedRcId = String(req.body?.generated_rc_id || "");
+  const isDocDownload = purpose === "rc_download" || purpose === "dl_download";
+  let vehicle = null;
+  let generatedRc = null;
+  if (purpose === "rc_download" && /^\d+$/.test(generatedRcId)) {
+    generatedRc = (await pool.query("SELECT id, vehicle_number, vehicle_id, paid FROM generated_rcs WHERE id=$1 AND customer_id=$2", [generatedRcId, req.account.id])).rows[0];
+    if (!generatedRc) return res.status(404).json({ error: "Generated RC record not found." });
+    if (generatedRc.paid) return res.status(409).json({ error: "This RC download is already paid." });
+  } else {
+    const vehicleId2 = String(req.body?.vehicle_id || "");
+    if (!/^\d+$/.test(vehicleId2)) return res.status(400).json({ error: "Choose a vehicle for this payment." });
+    vehicle = (await pool.query("SELECT id,vehicle_number FROM vehicles WHERE id=$1 AND customer_id=$2 AND deleted_at IS NULL", [vehicleId2, req.account.id])).rows[0];
+    if (!vehicle) return res.status(404).json({ error: "Vehicle not found in your account." });
+  }
+  const vehicleId = vehicle ? String(vehicle.id) : generatedRc?.vehicle_id ? String(generatedRc.vehicle_id) : null;
+  const vehicleNumber = vehicle?.vehicle_number || generatedRc?.vehicle_number || "";
+  const renewal = vehicle ? await customerRenewalFor(req.body?.renewal_request_id, req.account.id, vehicle.id) : null;
   if (renewal === false) return res.status(404).json({ error: "Renewal request not found for this vehicle." });
-  const forRegistration = req.body?.purpose === "registration";
-  if (forRegistration && !(await pool.query("SELECT 1 FROM vehicles WHERE id=$1 AND registration_fee_status='unpaid'", [vehicle.id])).rows[0]) {
+  const forRegistration = purpose === "registration";
+  if (forRegistration && vehicle && !(await pool.query("SELECT 1 FROM vehicles WHERE id=$1 AND registration_fee_status='unpaid'", [vehicle.id])).rows[0]) {
     return res.status(409).json({ error: "The registration fee for this vehicle is already paid." });
   }
   const gateway = await loadGateway();
   if (!gateway) return res.status(503).json({ error: "Online payments are not available right now. Pay by UPI or bank transfer and upload the screenshot." });
   const docKeys = [...new Set(Array.isArray(req.body?.documents) ? req.body.documents.map((d) => String(d).trim()).filter(Boolean) : [])];
   if (docKeys.some((d) => !(d in RENEWAL_DOCUMENT_COLUMNS))) return res.status(400).json({ error: "Choose valid documents to renew." });
-  const busy = await documentsAlreadyInRenewal(vehicle.id, docKeys.length > 0 ? docKeys : renewal ? [renewal.document_key] : []);
-  if (busy.length > 0) return res.status(409).json({ error: `${busy.join(", ")} renewal is already being processed for this vehicle.`, documents: busy });
-  const needUploads = await uploadsMissingFor(vehicle.id, docKeys.length > 0 ? docKeys : renewal ? [renewal.document_key] : []);
-  if (needUploads.length > 0) return res.status(409).json({ error: `Upload the ${needUploads.map((k) => UPLOAD_LABELS[k]).join(" and ")} for this vehicle first. Our team checks them before renewing.`, missing_uploads: needUploads });
-  const fee = await resolvePaymentFee(forRegistration ? "registration" : void 0, renewal ? renewal.document_key : void 0, docKeys.length > 0 ? docKeys : void 0);
+  if (vehicle && !isDocDownload) {
+    const busy = await documentsAlreadyInRenewal(vehicle.id, docKeys.length > 0 ? docKeys : renewal ? [renewal.document_key] : []);
+    if (busy.length > 0) return res.status(409).json({ error: `${busy.join(", ")} renewal is already being processed for this vehicle.`, documents: busy });
+    const needUploads = await uploadsMissingFor(vehicle.id, docKeys.length > 0 ? docKeys : renewal ? [renewal.document_key] : []);
+    if (needUploads.length > 0) return res.status(409).json({ error: `Upload the ${needUploads.map((k) => UPLOAD_LABELS[k]).join(" and ")} for this vehicle first. Our team checks them before renewing.`, missing_uploads: needUploads });
+  }
+  const fee = await resolvePaymentFee(purpose || void 0, renewal ? renewal.document_key : void 0, docKeys.length > 0 ? docKeys : void 0);
   if (!Number.isFinite(fee) || fee <= 0) return res.status(400).json({ error: "The online payment amount is not valid." });
   const customer = (await pool.query("SELECT full_name,email,phone FROM accounts WHERE id=$1", [req.account.id])).rows[0];
   const reference = `JMR${Date.now().toString(36).toUpperCase()}${randomBytes3(3).toString("hex").toUpperCase()}`;
@@ -297270,18 +297353,20 @@ app.post("/api/customer/payments/link", requireAccount, requireRole("customer"),
   const metaObj = {
     flow: "payment_link",
     gateway_environment: gateway.environment,
-    ...forRegistration ? { purpose: "registration" } : {},
+    ...purpose ? { purpose } : {},
+    ...generatedRc ? { generated_rc_id: String(generatedRc.id), vehicle_number: vehicleNumber } : {},
     ...renewal ? { renewal_request_id: String(renewal.id), document: renewal.document_key } : {},
     ...docKeys.length > 0 ? { documents: docKeys } : {}
   };
   const tx = (await pool.query(`INSERT INTO transactions(customer_id,vehicle_id,reference,gateway,payment_type,amount,currency,status,metadata)
     VALUES($1,$2,$3,$4,'online',$5,'INR','pending',$6::jsonb) RETURNING id`, [req.account.id, vehicleId, reference, gateway.provider, fee, JSON.stringify(metaObj)])).rows[0];
   const apiOrigin = (process.env.PUBLIC_SITE_URL || `${req.protocol}://${req.get("host")}`).replace(/\/+$/, "");
+  const linkPurpose = forRegistration ? `JMR vehicle registration fee for ${vehicleNumber}` : purpose === "rc_download" ? `JMR RC PDF download for ${vehicleNumber}` : purpose === "dl_download" ? `JMR DL PDF download for ${vehicleNumber}` : docSummary ? `JMR ${docSummary} renewal service for ${vehicleNumber}` : `JMR service fee for ${vehicleNumber}`;
   try {
     const link = await createPaymentLink(gateway, {
       reference,
       amount: fee,
-      purpose: forRegistration ? `JMR vehicle registration fee for ${vehicle.vehicle_number}` : docSummary ? `JMR ${docSummary} renewal service for ${vehicle.vehicle_number}` : `JMR service fee for ${vehicle.vehicle_number}`,
+      purpose: linkPurpose,
       customer: { name: String(customer.full_name), email: String(customer.email), phone: String(customer.phone || "") },
       returnUrl: `${apiOrigin}/api/payments/return?ref=${encodeURIComponent(reference)}`
     });
@@ -297434,17 +297519,29 @@ app.post("/api/customer/payments/:id/verify", requireAccount, requireRole("custo
   return res.json({ status: statusData.order_status === "ACTIVE" ? "pending" : "failed" });
 }));
 app.post("/api/customer/payments/manual", requireAccount, requireRole("customer"), asyncRoute(async (req, res) => {
-  const vehicleId = String(req.body?.vehicle_id || ""), utr = String(req.body?.utr || "").trim(), paidOn = String(req.body?.paid_on || "");
+  const purpose = String(req.body?.purpose || ""), generatedRcId = String(req.body?.generated_rc_id || "");
+  const vehicleIdInput = String(req.body?.vehicle_id || ""), utr = String(req.body?.utr || "").trim(), paidOn = String(req.body?.paid_on || "");
   const dataUrl = String(req.body?.proof_data_url || "").trim();
-  if (!/^\d+$/.test(vehicleId) || utr.length < 5 || utr.length > 50 || !/^[A-Za-z0-9 -]+$/.test(utr) || !/^\d{4}-\d{2}-\d{2}$/.test(paidOn)) return res.status(400).json({ error: "Enter a vehicle, payment reference (UTR), and valid payment date." });
+  const isGeneratedRc = purpose === "rc_download" && /^\d+$/.test(generatedRcId);
+  if (!isGeneratedRc && !/^\d+$/.test(vehicleIdInput) || utr.length < 5 || utr.length > 50 || !/^[A-Za-z0-9 -]+$/.test(utr) || !/^\d{4}-\d{2}-\d{2}$/.test(paidOn)) return res.status(400).json({ error: "Enter a vehicle, payment reference (UTR), and valid payment date." });
   const paidDate = /* @__PURE__ */ new Date(`${paidOn}T00:00:00Z`);
   if (Number.isNaN(paidDate.getTime()) || paidDate.toISOString().slice(0, 10) !== paidOn) return res.status(400).json({ error: "Enter a real payment date." });
-  const vehicle = await pool.query("SELECT id,vehicle_number FROM vehicles WHERE id=$1 AND customer_id=$2 AND deleted_at IS NULL", [vehicleId, req.account.id]);
-  if (!vehicle.rows[0]) return res.status(404).json({ error: "Vehicle not found in your account." });
-  const renewal = await customerRenewalFor(req.body?.renewal_request_id, req.account.id, vehicleId);
+  let vehicleRow = null;
+  let generatedRc = null;
+  if (isGeneratedRc) {
+    generatedRc = (await pool.query("SELECT id, vehicle_number, vehicle_id FROM generated_rcs WHERE id=$1 AND customer_id=$2", [generatedRcId, req.account.id])).rows[0];
+    if (!generatedRc) return res.status(404).json({ error: "Generated RC record not found." });
+  } else {
+    const vehicle = await pool.query("SELECT id,vehicle_number FROM vehicles WHERE id=$1 AND customer_id=$2 AND deleted_at IS NULL", [vehicleIdInput, req.account.id]);
+    if (!vehicle.rows[0]) return res.status(404).json({ error: "Vehicle not found in your account." });
+    vehicleRow = vehicle.rows[0];
+  }
+  const vehicleId = vehicleRow ? String(vehicleRow.id) : generatedRc?.vehicle_id ? String(generatedRc.vehicle_id) : null;
+  const vehicleNumber = vehicleRow?.vehicle_number || generatedRc?.vehicle_number || "";
+  const renewal = vehicleRow ? await customerRenewalFor(req.body?.renewal_request_id, req.account.id, vehicleId) : null;
   if (renewal === false) return res.status(404).json({ error: "Renewal request not found for this vehicle." });
-  const forRegistration = req.body?.purpose === "registration";
-  if (forRegistration && !(await pool.query("SELECT 1 FROM vehicles WHERE id=$1 AND registration_fee_status='unpaid'", [vehicleId])).rows[0]) return res.status(409).json({ error: "The registration fee for this vehicle is already paid." });
+  const forRegistration = purpose === "registration";
+  if (forRegistration && vehicleRow && !(await pool.query("SELECT 1 FROM vehicles WHERE id=$1 AND registration_fee_status='unpaid'", [vehicleId])).rows[0]) return res.status(409).json({ error: "The registration fee for this vehicle is already paid." });
   const instructionsResult = await pool.query("SELECT value FROM settings WHERE key='payment_instructions'");
   const instructions = instructionsResult.rows[0]?.value || {};
   if (!instructions.upi_id && !instructions.account_number) return res.status(403).json({ error: "Manual payment details have not been configured yet." });
@@ -297460,17 +297557,21 @@ app.post("/api/customer/payments/manual", requireAccount, requireRole("customer"
       }
     }
   }
+  const isDocDownload = purpose === "rc_download" || purpose === "dl_download";
   const docKeys = [...new Set(Array.isArray(req.body?.documents) ? req.body.documents.map((d) => String(d).trim()).filter(Boolean) : [])];
   if (docKeys.some((d) => !(d in RENEWAL_DOCUMENT_COLUMNS))) return res.status(400).json({ error: "Choose valid documents to renew." });
-  const busy = await documentsAlreadyInRenewal(vehicleId, docKeys.length > 0 ? docKeys : renewal ? [renewal.document_key] : []);
-  if (busy.length > 0) return res.status(409).json({ error: `${busy.join(", ")} renewal is already being processed for this vehicle.`, documents: busy });
-  const needUploads = await uploadsMissingFor(vehicleId, docKeys.length > 0 ? docKeys : renewal ? [renewal.document_key] : []);
-  if (needUploads.length > 0) return res.status(409).json({ error: `Upload the ${needUploads.map((k) => UPLOAD_LABELS[k]).join(" and ")} for this vehicle first. Our team checks them before renewing.`, missing_uploads: needUploads });
-  const fee = await resolvePaymentFee(forRegistration ? "registration" : void 0, renewal ? renewal.document_key : void 0, docKeys.length > 0 ? docKeys : void 0);
+  if (vehicleRow && !isDocDownload) {
+    const busy = await documentsAlreadyInRenewal(vehicleId, docKeys.length > 0 ? docKeys : renewal ? [renewal.document_key] : []);
+    if (busy.length > 0) return res.status(409).json({ error: `${busy.join(", ")} renewal is already being processed for this vehicle.`, documents: busy });
+    const needUploads = await uploadsMissingFor(vehicleId, docKeys.length > 0 ? docKeys : renewal ? [renewal.document_key] : []);
+    if (needUploads.length > 0) return res.status(409).json({ error: `Upload the ${needUploads.map((k) => UPLOAD_LABELS[k]).join(" and ")} for this vehicle first. Our team checks them before renewing.`, missing_uploads: needUploads });
+  }
+  const fee = await resolvePaymentFee(purpose || void 0, renewal ? renewal.document_key : void 0, docKeys.length > 0 ? docKeys : void 0);
   const reference = `JMR-${Date.now()}-${randomBytes3(3).toString("hex").toUpperCase()}`;
   const metadata = {
-    vehicle_number: vehicle.rows[0].vehicle_number,
-    ...forRegistration ? { purpose: "registration" } : {},
+    vehicle_number: vehicleNumber,
+    ...purpose ? { purpose } : {},
+    ...generatedRc ? { generated_rc_id: String(generatedRc.id) } : {},
     ...renewal ? { renewal_request_id: String(renewal.id), document: renewal.document_key } : {},
     ...docKeys.length > 0 ? { documents: docKeys } : {}
   };
@@ -297790,6 +297891,496 @@ async function sendVehicleSummary(res, vehicle, kind = "card", role = "admin") {
   res.send(pdf);
 }
 var summaryKinds = { "card.pdf": "card", "licence.pdf": "licence" };
+app.get("/api/customer/generated-rcs", requireAccount, requireRole("customer"), asyncRoute(async (req, res) => {
+  const { rows } = await pool.query(
+    `SELECT id, vehicle_number, vehicle_id, paid, created_at, updated_at,
+       rc_data->>'owner_name' AS owner_name,
+       rc_data->>'maker_model' AS maker_model,
+       rc_data->>'registration_date' AS registration_date,
+       rc_data->>'registering_authority' AS registering_authority
+     FROM generated_rcs WHERE customer_id=$1 ORDER BY updated_at DESC`,
+    [req.account.id]
+  );
+  const { rc_download_fee } = await getDocumentDownloadFees();
+  res.json({ items: rows, rc_download_fee });
+}));
+app.post("/api/customer/generated-rcs", requireAccount, requireRole("customer"), asyncRoute(async (req, res) => {
+  const vehicleNumber = String(req.body?.vehicle_number || "").trim().toUpperCase().replace(/\s+/g, "");
+  if (!/^[A-Z0-9-]{4,20}$/.test(vehicleNumber)) return res.status(400).json({ error: "Enter a valid vehicle registration number." });
+  const existing = (await pool.query(
+    "SELECT * FROM vehicles WHERE customer_id=$1 AND UPPER(REPLACE(vehicle_number, ' ', ''))=$2 AND deleted_at IS NULL LIMIT 1",
+    [req.account.id, vehicleNumber]
+  )).rows[0];
+  let rcData;
+  let linkedVehicleId = existing ? String(existing.id) : null;
+  if (existing && (existing.chassis_number || existing.engine_number || existing.owner_name)) {
+    rcData = { ...existing, vehicle_number: existing.vehicle_number || vehicleNumber };
+  } else {
+    let result;
+    try {
+      result = await callPeriOneApi("vehicledetailsbynumber", vehicleNumber);
+    } catch (error) {
+      const message = String(error?.message || "");
+      if (/switched off|not configured/i.test(message)) return res.status(503).json({ error: "Vehicle lookup is not set up yet. Ask an administrator to turn on PeriOne." });
+      return res.status(424).json({ error: `Vahan lookup failed: ${message.replace(/^PeriOne could not complete the lookup: /, "")}` });
+    }
+    const raw = result.raw;
+    const mapped = { ...result.mapped, ...mapRcRecord(raw) };
+    for (const [key, value] of Object.entries(mapped)) if (typeof value === "string" && /^\*+$/.test(value.trim())) delete mapped[key];
+    if (!mapped.vehicle_number) return res.status(404).json({ error: `Vahan returned no RC details for ${vehicleNumber}.` });
+    const pickRaw = (...keys) => {
+      const rc = locateRcRecord(raw) || {};
+      for (const key of keys) {
+        const v = rc[key];
+        if (v !== void 0 && v !== null && String(v).trim() !== "" && !/^\*+$/.test(String(v).trim())) return v;
+      }
+      return void 0;
+    };
+    if (!mapped.owner_name) mapped.owner_name = pickRaw("rcOwnerName", "rcOwner", "owner_name", "ownerName") || "";
+    rcData = mapped;
+  }
+  const { rows } = await pool.query(
+    `INSERT INTO generated_rcs(customer_id, vehicle_number, vehicle_id, rc_data)
+     VALUES($1, $2, $3, $4::jsonb)
+     ON CONFLICT(customer_id, vehicle_number) DO UPDATE
+       SET vehicle_id = COALESCE(EXCLUDED.vehicle_id, generated_rcs.vehicle_id),
+           rc_data = EXCLUDED.rc_data,
+           updated_at = NOW()
+     RETURNING id, vehicle_number, vehicle_id, paid, created_at, updated_at,
+       rc_data->>'owner_name' AS owner_name,
+       rc_data->>'maker_model' AS maker_model,
+       rc_data->>'registration_date' AS registration_date,
+       rc_data->>'registering_authority' AS registering_authority`,
+    [req.account.id, vehicleNumber, linkedVehicleId, JSON.stringify(rcData)]
+  );
+  res.status(201).json({ item: rows[0] });
+}));
+app.get("/api/admin/transactions-audit", requireAccount, requireRole("admin"), asyncRoute(async (req, res) => {
+  const filter = String(req.query.filter || "all");
+  const statusFilter = String(req.query.status || "all");
+  const txRows = filter === "all" || filter === "transactions" ? (await pool.query(
+    `SELECT t.id, t.reference, t.amount, t.status, t.payment_type, t.gateway, t.method, t.created_at,
+           t.metadata->>'purpose' AS purpose,
+           t.metadata->>'document' AS document,
+           COALESCE(v.vehicle_number, t.metadata->>'vehicle_number', '') AS vehicle_number,
+           COALESCE(a.full_name, '') AS customer_name,
+           COALESCE(a.phone, '') AS customer_phone
+         FROM transactions t
+         LEFT JOIN accounts a ON a.id = t.customer_id
+         LEFT JOIN vehicles v ON v.id = t.vehicle_id
+         ORDER BY t.created_at DESC
+         LIMIT 300`
+  )).rows.map((r2) => ({
+    source: "app",
+    reference: r2.reference,
+    customer: r2.customer_name || "Customer",
+    phone: r2.customer_phone || "",
+    identifier: r2.vehicle_number || "-",
+    detail: r2.purpose || r2.document || r2.payment_type || "Payment",
+    method: [r2.payment_type, r2.gateway, r2.method].filter(Boolean).join(" / "),
+    amount: Number(r2.amount),
+    status: r2.status,
+    created_at: r2.created_at
+  })) : [];
+  const walletRows = filter === "all" || filter === "wallet" ? (await pool.query(
+    `SELECT w.id, w.type, w.amount, w.balance_after, w.description, w.reference, w.created_at,
+           COALESCE(a.full_name, '') AS customer_name,
+           COALESCE(a.phone, '') AS customer_phone
+         FROM wallet_transactions w
+         LEFT JOIN accounts a ON a.id = w.customer_id
+         ORDER BY w.created_at DESC
+         LIMIT 300`
+  )).rows.map((r2) => ({
+    source: r2.type === "credit" ? "wallet_credit" : "wallet_debit",
+    reference: r2.reference || `WTX-${r2.id}`,
+    customer: r2.customer_name || "Customer",
+    phone: r2.customer_phone || "",
+    identifier: `Bal: \u20B9${Number(r2.balance_after).toFixed(2)}`,
+    detail: r2.description,
+    method: r2.type === "credit" ? "Wallet Credit" : "Wallet Debit",
+    amount: Number(r2.amount),
+    status: "success",
+    created_at: r2.created_at
+  })) : [];
+  const publicRows = filter === "all" || filter === "public" ? (await pool.query(
+    `SELECT id, order_ref, doc_kind, identifier, amount, paid, created_at,
+           COALESCE(doc_data->>'owner_name', doc_data->>'holder_name', 'Public User') AS holder_name
+         FROM public_document_orders
+         ORDER BY created_at DESC
+         LIMIT 300`
+  )).rows.map((r2) => ({
+    source: "public",
+    reference: r2.order_ref,
+    customer: r2.holder_name || "Public User",
+    phone: "",
+    identifier: r2.identifier,
+    detail: `Public ${String(r2.doc_kind).toUpperCase()} Download`,
+    method: "Online Link",
+    amount: Number(r2.amount),
+    status: r2.paid ? "success" : "pending",
+    created_at: r2.created_at
+  })) : [];
+  let items = [...txRows, ...walletRows, ...publicRows].sort(
+    (a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
+  );
+  if (statusFilter !== "all") {
+    items = items.filter((x2) => x2.status === statusFilter);
+  }
+  const summaryRes = await pool.query(`
+    SELECT
+      COALESCE((SELECT SUM(amount) FROM transactions WHERE status='success'), 0) AS app_success_total,
+      COALESCE((SELECT COUNT(*) FROM transactions WHERE status='pending'), 0) AS app_pending_count,
+      COALESCE((SELECT SUM(amount) FROM wallet_transactions WHERE type='credit'), 0) AS wallet_credits,
+      COALESCE((SELECT SUM(amount) FROM wallet_transactions WHERE type='debit'), 0) AS wallet_debits,
+      COALESCE((SELECT SUM(amount) FROM public_document_orders WHERE paid=TRUE), 0) AS public_paid_total
+  `);
+  const s2 = summaryRes.rows[0] || {};
+  res.json({
+    summary: {
+      app_success_total: Number(s2.app_success_total ?? 0),
+      app_pending_count: Number(s2.app_pending_count ?? 0),
+      wallet_credits: Number(s2.wallet_credits ?? 0),
+      wallet_debits: Number(s2.wallet_debits ?? 0),
+      public_paid_total: Number(s2.public_paid_total ?? 0)
+    },
+    items: items.slice(0, 400)
+  });
+}));
+app.get("/api/admin/generated-rcs", requireAccount, requireRole("admin"), asyncRoute(async (_req, res) => {
+  const { rows } = await pool.query(
+    `SELECT g.id, g.customer_id, g.vehicle_number, g.vehicle_id, g.paid, g.created_at, g.updated_at,
+       g.rc_data->>'owner_name' AS owner_name,
+       g.rc_data->>'maker_model' AS maker_model,
+       g.rc_data->>'registering_authority' AS registering_authority,
+       a.full_name AS customer_name,
+       a.phone AS customer_phone
+     FROM generated_rcs g
+     LEFT JOIN accounts a ON a.id = g.customer_id
+     ORDER BY g.updated_at DESC
+     LIMIT 200`
+  );
+  res.json({ items: rows });
+}));
+app.get("/api/customer/vehicles/:id/download-status", requireAccount, requireRole("customer"), asyncRoute(async (req, res) => {
+  const vehicleId = String(req.params.id || "");
+  if (!/^\d+$/.test(vehicleId)) return res.status(400).json({ error: "Invalid vehicle." });
+  const { rows } = await pool.query(
+    "SELECT doc_kind FROM document_download_payments WHERE customer_id=$1 AND vehicle_id=$2",
+    [req.account.id, vehicleId]
+  );
+  const paidKinds = new Set(rows.map((r2) => String(r2.doc_kind)));
+  const fees = await getDocumentDownloadFees();
+  res.json({
+    rc_paid: fees.rc_download_fee <= 0 || paidKinds.has("rc"),
+    dl_paid: fees.dl_download_fee <= 0 || paidKinds.has("dl"),
+    rc_fee: fees.rc_download_fee,
+    dl_fee: fees.dl_download_fee
+  });
+}));
+app.get("/api/customer/wallet", requireAccount, requireRole("customer"), asyncRoute(async (req, res) => {
+  const balRow = (await pool.query("SELECT wallet_balance FROM accounts WHERE id=$1", [req.account.id])).rows[0];
+  const { rows } = await pool.query(
+    `SELECT id, type, amount, balance_after, description, reference, created_at
+     FROM wallet_transactions WHERE customer_id=$1 ORDER BY created_at DESC LIMIT 100`,
+    [req.account.id]
+  );
+  res.json({ balance: Number(balRow?.wallet_balance ?? 0), transactions: rows });
+}));
+app.post("/api/customer/wallet/topup", requireAccount, requireRole("customer"), asyncRoute(async (req, res) => {
+  const amount = Math.round(Number(req.body?.amount ?? 0));
+  if (!Number.isFinite(amount) || amount < 10 || amount > 5e4) {
+    return res.status(400).json({ error: "Enter a top-up amount between \u20B910 and \u20B950,000." });
+  }
+  const gateway = await loadGateway();
+  if (!gateway) return res.status(503).json({ error: "Online payments are not available right now." });
+  const customer = (await pool.query("SELECT full_name, email, phone FROM accounts WHERE id=$1", [req.account.id])).rows[0];
+  const reference = `JMRW${Date.now().toString(36).toUpperCase()}${randomBytes3(3).toString("hex").toUpperCase()}`;
+  const metaObj = { flow: "payment_link", gateway_environment: gateway.environment, purpose: "wallet_topup", amount };
+  const tx = (await pool.query(
+    `INSERT INTO transactions(customer_id, reference, gateway, payment_type, amount, currency, status, metadata)
+     VALUES($1, $2, $3, 'online', $4, 'INR', 'pending', $5::jsonb) RETURNING id`,
+    [req.account.id, reference, gateway.provider, amount, JSON.stringify(metaObj)]
+  )).rows[0];
+  const apiOrigin = (process.env.PUBLIC_SITE_URL || `${req.protocol}://${req.get("host")}`).replace(/\/+$/, "");
+  try {
+    const link = await createPaymentLink(gateway, {
+      reference,
+      amount,
+      purpose: `JMR Wallet Top-up (${rupees(amount)})`,
+      customer: { name: String(customer.full_name), email: String(customer.email), phone: String(customer.phone || "") },
+      returnUrl: `${apiOrigin}/api/payments/return?ref=${encodeURIComponent(reference)}`
+    });
+    await pool.query("UPDATE transactions SET provider_order_id=$1, checkout_url=$2, updated_at=NOW() WHERE id=$3", [link.id, link.url, tx.id]);
+    res.status(201).json({ transaction_id: tx.id, reference, amount, url: link.url, provider: gateway.provider });
+  } catch (error) {
+    await pool.query("UPDATE transactions SET status='failed', updated_at=NOW() WHERE id=$1", [tx.id]);
+    res.status(424).json({ error: error instanceof Error ? error.message : "Wallet top-up could not be started." });
+  }
+}));
+app.post("/api/customer/wallet/pay", requireAccount, requireRole("customer"), asyncRoute(async (req, res) => {
+  const purpose = String(req.body?.purpose || "");
+  const generatedRcId = String(req.body?.generated_rc_id || "");
+  const vehicleIdInput = String(req.body?.vehicle_id || "");
+  if (!["rc_download", "dl_download", "registration"].includes(purpose)) {
+    return res.status(400).json({ error: "Unsupported wallet payment purpose." });
+  }
+  let vehicleId = null;
+  let vehicleNumber = "";
+  let generatedRc = null;
+  if (purpose === "rc_download" && /^\d+$/.test(generatedRcId)) {
+    generatedRc = (await pool.query("SELECT id, vehicle_number, vehicle_id, paid FROM generated_rcs WHERE id=$1 AND customer_id=$2", [generatedRcId, req.account.id])).rows[0];
+    if (!generatedRc) return res.status(404).json({ error: "Generated RC record not found." });
+    if (generatedRc.paid) return res.status(409).json({ error: "This RC download is already paid." });
+    vehicleId = generatedRc.vehicle_id ? String(generatedRc.vehicle_id) : null;
+    vehicleNumber = generatedRc.vehicle_number;
+  } else {
+    if (!/^\d+$/.test(vehicleIdInput)) return res.status(400).json({ error: "Choose a vehicle for this payment." });
+    const v = (await pool.query("SELECT id, vehicle_number FROM vehicles WHERE id=$1 AND customer_id=$2 AND deleted_at IS NULL", [vehicleIdInput, req.account.id])).rows[0];
+    if (!v) return res.status(404).json({ error: "Vehicle not found in your account." });
+    vehicleId = String(v.id);
+    vehicleNumber = v.vehicle_number;
+  }
+  const fee = await resolvePaymentFee(purpose, void 0, void 0);
+  if (!Number.isFinite(fee) || fee <= 0) return res.status(400).json({ error: "No fee required for this item." });
+  const reference = `JMRWP${Date.now().toString(36).toUpperCase()}${randomBytes3(3).toString("hex").toUpperCase()}`;
+  const metaObj = {
+    flow: "wallet",
+    purpose,
+    ...generatedRc ? { generated_rc_id: String(generatedRc.id), vehicle_number: vehicleNumber } : {}
+  };
+  const desc = purpose === "rc_download" ? `RC PDF download (${vehicleNumber})` : purpose === "dl_download" ? `DL PDF download (${vehicleNumber})` : `Vehicle registration fee (${vehicleNumber})`;
+  const client = await pool.connect();
+  let txId;
+  let newBalance;
+  try {
+    await client.query("BEGIN");
+    const debited = (await client.query(
+      `UPDATE accounts SET wallet_balance = wallet_balance - $1 WHERE id = $2 AND wallet_balance >= $1 RETURNING wallet_balance`,
+      [fee, req.account.id]
+    )).rows[0];
+    if (!debited) {
+      await client.query("ROLLBACK");
+      return res.status(402).json({ error: `Insufficient wallet balance. Top up at least \u20B9${fee} to pay from wallet.` });
+    }
+    newBalance = Number(debited.wallet_balance);
+    const tx = (await client.query(
+      `INSERT INTO transactions(customer_id, vehicle_id, reference, gateway, payment_type, amount, currency, status, method, metadata)
+       VALUES($1, $2, $3, 'wallet', 'online', $4, 'INR', 'success', 'wallet', $5::jsonb) RETURNING id`,
+      [req.account.id, vehicleId, reference, fee, JSON.stringify(metaObj)]
+    )).rows[0];
+    txId = tx.id;
+    await client.query(
+      `INSERT INTO wallet_transactions(customer_id, type, amount, balance_after, description, reference, transaction_id)
+       VALUES($1, 'debit', $2, $3, $4, $5, $6)`,
+      [req.account.id, fee, newBalance, desc, reference, txId]
+    );
+    await client.query("COMMIT");
+  } catch (err) {
+    await client.query("ROLLBACK");
+    throw err;
+  } finally {
+    client.release();
+  }
+  await onPaymentConfirmed(txId);
+  res.status(201).json({ status: "success", transaction_id: txId, reference, amount: fee, balance: newBalance });
+}));
+app.get("/api/public/doc-orders/fees", asyncRoute(async (_req, res) => {
+  res.json(await getDocumentDownloadFees());
+}));
+app.post("/api/public/doc-orders/rc", asyncRoute(async (req, res) => {
+  const vehicleNumber = String(req.body?.vehicle_number || "").trim().toUpperCase().replace(/\s+/g, "");
+  if (!/^[A-Z0-9-]{4,20}$/.test(vehicleNumber)) return res.status(400).json({ error: "Enter a valid vehicle registration number." });
+  const phone = String(req.body?.phone || "").trim().slice(0, 20);
+  const email = String(req.body?.email || "").trim().slice(0, 120);
+  let rcData = {};
+  const approved = (await pool.query(
+    `SELECT * FROM vehicles WHERE UPPER(REPLACE(vehicle_number, ' ', ''))=$1 AND approval_status='approved' AND deleted_at IS NULL LIMIT 1`,
+    [vehicleNumber]
+  )).rows[0];
+  if (approved && (approved.chassis_number || approved.engine_number || approved.owner_name)) {
+    rcData = { ...approved, vehicle_number: approved.vehicle_number || vehicleNumber };
+  } else {
+    let result;
+    try {
+      result = await callPeriOneApi("vehicledetailsbynumber", vehicleNumber);
+    } catch (error) {
+      const message = String(error?.message || "");
+      if (/switched off|not configured/i.test(message)) return res.status(503).json({ error: "Vehicle lookup is not set up yet." });
+      return res.status(424).json({ error: `Vahan lookup failed: ${message.replace(/^PeriOne could not complete the lookup: /, "")}` });
+    }
+    const raw = result.raw;
+    const mapped = { ...result.mapped, ...mapRcRecord(raw) };
+    for (const [key, value] of Object.entries(mapped)) if (typeof value === "string" && /^\*+$/.test(value.trim())) delete mapped[key];
+    if (!mapped.vehicle_number) return res.status(404).json({ error: `No RC details found for ${vehicleNumber}.` });
+    const pickRaw = (...keys) => {
+      const rc = locateRcRecord(raw) || {};
+      for (const key of keys) {
+        const v = rc[key];
+        if (v !== void 0 && v !== null && String(v).trim() !== "" && !/^\*+$/.test(String(v).trim())) return v;
+      }
+      return void 0;
+    };
+    if (!mapped.owner_name) mapped.owner_name = pickRaw("rcOwnerName", "rcOwner", "owner_name", "ownerName") || "";
+    rcData = mapped;
+  }
+  const { rc_download_fee } = await getDocumentDownloadFees();
+  const orderRef = `PUBRC${Date.now().toString(36).toUpperCase()}${randomBytes3(3).toString("hex").toUpperCase()}`;
+  let paid = rc_download_fee <= 0;
+  let providerOrderId = null;
+  let checkoutUrl = null;
+  if (!paid) {
+    const gateway = await loadGateway();
+    if (!gateway) return res.status(503).json({ error: "Online payments are not available right now." });
+    const apiOrigin = (process.env.PUBLIC_SITE_URL || `${req.protocol}://${req.get("host")}`).replace(/\/+$/, "");
+    try {
+      const link = await createPaymentLink(gateway, {
+        reference: orderRef,
+        amount: rc_download_fee,
+        purpose: `JMR Public RC PDF (${vehicleNumber})`,
+        customer: { name: String(rcData.owner_name || "JMR Customer"), email: email || "support@ljmr.in", phone: phone || "9999999999" },
+        returnUrl: `${apiOrigin}/api/public/doc-orders/return?ref=${encodeURIComponent(orderRef)}`
+      });
+      providerOrderId = link.id;
+      checkoutUrl = link.url;
+    } catch (error) {
+      return res.status(424).json({ error: error instanceof Error ? error.message : "Payment link could not be created." });
+    }
+  }
+  await pool.query(
+    `INSERT INTO public_document_orders(order_ref, doc_kind, identifier, doc_data, amount, paid, provider_order_id, checkout_url)
+     VALUES($1, 'rc', $2, $3::jsonb, $4, $5, $6, $7)`,
+    [orderRef, vehicleNumber, JSON.stringify(rcData), rc_download_fee, paid, providerOrderId, checkoutUrl]
+  );
+  res.status(201).json({
+    order_ref: orderRef,
+    doc_kind: "rc",
+    identifier: vehicleNumber,
+    owner_name: rcData.owner_name || "",
+    maker_model: rcData.maker_model || "",
+    amount: rc_download_fee,
+    paid,
+    checkout_url: checkoutUrl,
+    download_url: paid ? `/api/public/doc-orders/${orderRef}/download` : null
+  });
+}));
+app.post("/api/public/doc-orders/dl", asyncRoute(async (req, res) => {
+  const dlNo = String(req.body?.driving_license || "").trim().toUpperCase();
+  if (dlNo.length < 6) return res.status(400).json({ error: "Enter a valid driving licence number." });
+  const dob = normalizeDateStr(String(req.body?.date_of_birth || "").trim());
+  if (!dob) return res.status(400).json({ error: "Enter the date of birth, for example 26-02-1993." });
+  const phone = String(req.body?.phone || "").trim().slice(0, 20);
+  const email = String(req.body?.email || "").trim().slice(0, 120);
+  let m2;
+  try {
+    const result = await callPeriOneApi("vahan_dl", dlNo, { dob });
+    m2 = result.mapped;
+    if (!m2.driving_license) return res.status(404).json({ error: `No driving licence details found for ${dlNo}.` });
+  } catch (err) {
+    return res.status(424).json({ error: err?.message || "Driving licence lookup failed." });
+  }
+  const dlData = {
+    driving_license: String(m2.driving_license || dlNo),
+    owner_name: String(m2.holder_name || m2.owner_name || "LICENCE HOLDER"),
+    dob,
+    father_name: m2.father_husband_name ? String(m2.father_husband_name) : void 0,
+    first_issue_date: m2.licence_issue_date ? String(m2.licence_issue_date) : void 0,
+    lmv_mcmg_valid_until: m2.lmv_mcmg_valid_until ? String(m2.lmv_mcmg_valid_until) : void 0,
+    transport_valid_until: m2.transport_valid_until ? String(m2.transport_valid_until) : void 0,
+    present_address: m2.present_address ? String(m2.present_address) : void 0,
+    blood_group: m2.blood_group ? String(m2.blood_group) : void 0,
+    registering_authority: m2.registering_authority ? String(m2.registering_authority) : void 0
+  };
+  const { dl_download_fee } = await getDocumentDownloadFees();
+  const orderRef = `PUBDL${Date.now().toString(36).toUpperCase()}${randomBytes3(3).toString("hex").toUpperCase()}`;
+  let paid = dl_download_fee <= 0;
+  let providerOrderId = null;
+  let checkoutUrl = null;
+  if (!paid) {
+    const gateway = await loadGateway();
+    if (!gateway) return res.status(503).json({ error: "Online payments are not available right now." });
+    const apiOrigin = (process.env.PUBLIC_SITE_URL || `${req.protocol}://${req.get("host")}`).replace(/\/+$/, "");
+    try {
+      const link = await createPaymentLink(gateway, {
+        reference: orderRef,
+        amount: dl_download_fee,
+        purpose: `JMR Public DL PDF (${dlData.driving_license})`,
+        customer: { name: dlData.owner_name, email: email || "support@ljmr.in", phone: phone || "9999999999" },
+        returnUrl: `${apiOrigin}/api/public/doc-orders/return?ref=${encodeURIComponent(orderRef)}`
+      });
+      providerOrderId = link.id;
+      checkoutUrl = link.url;
+    } catch (error) {
+      return res.status(424).json({ error: error instanceof Error ? error.message : "Payment link could not be created." });
+    }
+  }
+  await pool.query(
+    `INSERT INTO public_document_orders(order_ref, doc_kind, identifier, dob, doc_data, amount, paid, provider_order_id, checkout_url)
+     VALUES($1, 'dl', $2, $3, $4::jsonb, $5, $6, $7, $8)`,
+    [orderRef, dlData.driving_license, dob, JSON.stringify(dlData), dl_download_fee, paid, providerOrderId, checkoutUrl]
+  );
+  res.status(201).json({
+    order_ref: orderRef,
+    doc_kind: "dl",
+    identifier: dlData.driving_license,
+    holder_name: dlData.owner_name,
+    amount: dl_download_fee,
+    paid,
+    checkout_url: checkoutUrl,
+    download_url: paid ? `/api/public/doc-orders/${orderRef}/download` : null
+  });
+}));
+async function refreshPublicDocOrder(orderRef) {
+  const row = (await pool.query("SELECT * FROM public_document_orders WHERE order_ref=$1", [orderRef])).rows[0];
+  if (!row) return null;
+  if (!row.paid && row.provider_order_id) {
+    const gateway = await loadGateway();
+    if (gateway) {
+      try {
+        const status2 = await fetchPaymentLinkStatus(gateway, String(row.provider_order_id));
+        if (status2.state === "paid") {
+          await pool.query("UPDATE public_document_orders SET paid=TRUE, updated_at=NOW() WHERE id=$1", [row.id]);
+          row.paid = true;
+        }
+      } catch {
+      }
+    }
+  }
+  return row;
+}
+app.get("/api/public/doc-orders/return", asyncRoute(async (req, res) => {
+  const ref = String(req.query.ref || "").slice(0, 60);
+  const row = ref ? await refreshPublicDocOrder(ref) : null;
+  const paid = Boolean(row?.paid);
+  res.setHeader("Content-Type", "text/html; charset=utf-8");
+  res.send(`<!doctype html><html><body style="font-family:sans-serif;text-align:center;padding:48px">
+    <h2>${paid ? "Payment Confirmed!" : "Payment Pending"}</h2>
+    <p>${paid ? "Return to the JMR page to download your document." : "We are confirming your payment. Return to the JMR page and check status."}</p>
+  </body></html>`);
+}));
+app.get("/api/public/doc-orders/:ref/status", asyncRoute(async (req, res) => {
+  const row = await refreshPublicDocOrder(String(req.params.ref || ""));
+  if (!row) return res.status(404).json({ error: "Order not found." });
+  res.json({
+    order_ref: row.order_ref,
+    doc_kind: row.doc_kind,
+    identifier: row.identifier,
+    amount: Number(row.amount),
+    paid: Boolean(row.paid),
+    checkout_url: row.checkout_url,
+    download_url: row.paid ? `/api/public/doc-orders/${row.order_ref}/download` : null
+  });
+}));
+app.get("/api/public/doc-orders/:ref/download", asyncRoute(async (req, res) => {
+  const row = await refreshPublicDocOrder(String(req.params.ref || ""));
+  if (!row) return res.status(404).send("Order not found.");
+  if (!row.paid) return res.status(402).send("Payment required before downloading this document.");
+  const { branding, logo } = await loadBranding();
+  const logoBase64 = logo ? `data:${logo.mime};base64,${logo.data.toString("base64")}` : void 0;
+  const site = branding.site_url || fallbackSiteUrl();
+  const html = row.doc_kind === "dl" ? await buildDlFullHtml(row.doc_data, site) : await buildRcFullHtml(row.doc_data, site, logoBase64);
+  res.setHeader("Content-Type", "text/html; charset=utf-8");
+  res.send(html);
+}));
 var downloadLinks = /* @__PURE__ */ new Map();
 var vehicleForAccount = (vehicleId, accountId, role) => pool.query(`SELECT v.* FROM vehicles v WHERE v.id=$1 AND ($2='admin' OR ($2='staff' AND v.assigned_staff_id=$3) OR ($2='customer' AND v.customer_id=$3 AND v.approval_status='approved'))`, [vehicleId, role, accountId]);
 app.post("/api/download-links", requireAccount, asyncRoute(async (req, res) => {
@@ -297812,10 +298403,34 @@ app.post("/api/download-links", requireAccount, asyncRoute(async (req, res) => {
     downloadLinks.set(token2, { accountId: String(req.account.id), role: req.account.role, vehicleId: "", kind, ...kind === "file" ? { documentId: id } : { transactionId: id }, expires: Date.now() + 12e4 });
     return res.status(201).json({ path: `/api/downloads/${token2}`, expires_in: 120 });
   }
+  if (kind === "generated_rc") {
+    const generatedRcId = String(req.body?.generated_rc_id || "");
+    if (!/^\d+$/.test(generatedRcId)) return res.status(400).json({ error: "Choose a generated RC to download." });
+    const row = req.account.role === "admin" ? (await pool.query("SELECT id, paid FROM generated_rcs WHERE id=$1", [generatedRcId])).rows[0] : (await pool.query("SELECT id, paid FROM generated_rcs WHERE id=$1 AND customer_id=$2", [generatedRcId, req.account.id])).rows[0];
+    if (!row) return res.status(404).json({ error: "Generated RC not found." });
+    const { rc_download_fee } = await getDocumentDownloadFees();
+    if (req.account.role === "customer" && rc_download_fee > 0 && !row.paid) {
+      return res.status(402).json({ error: `Pay \u20B9${rc_download_fee} to download this RC PDF.`, payment_required: true, purpose: "rc_download", amount: rc_download_fee });
+    }
+    const token2 = randomBytes3(24).toString("base64url");
+    downloadLinks.set(token2, { accountId: String(req.account.id), role: req.account.role, vehicleId: "", kind: "generated_rc", generatedRcId, expires: Date.now() + 12e4 });
+    return res.status(201).json({ path: `/api/downloads/${token2}`, expires_in: 120 });
+  }
   if (!["card", "licence", "rc_html", "dl_html"].includes(kind) || !/^\d+$/.test(vehicleId)) return res.status(400).json({ error: "Choose a vehicle and a document to download." });
   const { rows } = await vehicleForAccount(vehicleId, String(req.account.id), req.account.role);
   if (!rows[0]) return res.status(404).json({ error: "Approved vehicle not found." });
   if ((kind === "licence" || kind === "dl_html") && !String(rows[0].driving_license || "").trim()) return res.status(404).json({ error: "No driving licence number is saved for this vehicle record." });
+  if (req.account.role === "customer" && (kind === "rc_html" || kind === "card" || kind === "dl_html" || kind === "licence")) {
+    const docKind = kind === "dl_html" || kind === "licence" ? "dl" : "rc";
+    const fees = await getDocumentDownloadFees();
+    const fee = docKind === "dl" ? fees.dl_download_fee : fees.rc_download_fee;
+    if (fee > 0) {
+      const paidRow = (await pool.query("SELECT 1 FROM document_download_payments WHERE customer_id=$1 AND vehicle_id=$2 AND doc_kind=$3", [req.account.id, vehicleId, docKind])).rows[0];
+      if (!paidRow) {
+        return res.status(402).json({ error: `Pay \u20B9${fee} to download this ${docKind.toUpperCase()} document.`, payment_required: true, purpose: docKind === "dl" ? "dl_download" : "rc_download", amount: fee });
+      }
+    }
+  }
   const now = Date.now();
   for (const [key, link] of downloadLinks) if (link.expires < now) downloadLinks.delete(key);
   const token = randomBytes3(24).toString("base64url");
@@ -297834,6 +298449,16 @@ app.get("/api/downloads/:token", asyncRoute(async (req, res) => {
     return res.send(rows2[0].file_data);
   }
   if (link.kind === "my_licence") return sendLicenceCard(res, String(link.customerId), link.role);
+  if (link.kind === "generated_rc") {
+    const row = link.role === "admin" ? (await pool.query("SELECT rc_data FROM generated_rcs WHERE id=$1", [link.generatedRcId])).rows[0] : (await pool.query("SELECT rc_data FROM generated_rcs WHERE id=$1 AND customer_id=$2", [link.generatedRcId, link.accountId])).rows[0];
+    if (!row) return res.status(404).send("Generated RC not found.");
+    const { branding, logo } = await loadBranding();
+    const logoBase64 = logo ? `data:${logo.mime};base64,${logo.data.toString("base64")}` : void 0;
+    const site = branding.site_url || fallbackSiteUrl();
+    const html = await buildRcFullHtml(row.rc_data, site, logoBase64);
+    res.setHeader("Content-Type", "text/html; charset=utf-8");
+    return res.send(html);
+  }
   if (link.kind === "receipt") {
     const receipt = await buildReceipt(String(link.transactionId), link.role, link.accountId);
     if (!receipt) return res.status(404).send("Receipt not found.");
@@ -299240,10 +299865,19 @@ app.get("/api/customers/:id/licence/card.pdf", requireAccount, requireRole("admi
   if (!await canSeeCustomer(req, String(req.params.id))) return res.status(404).json({ error: "Customer not found." });
   await sendLicenceCard(res, String(req.params.id), req.account.role, true);
 }));
-var UPLOAD_COLUMNS = `u.id, u.vehicle_id, u.kind, u.mime, u.size_bytes, u.status, u.review_note, u.reviewed_at, u.created_at, rv.full_name AS reviewed_by_name`;
+var UPLOAD_COLUMNS = `u.id, u.vehicle_id, u.kind, u.mime, u.size_bytes, u.status, u.review_note, u.reviewed_at, u.created_at, rv.full_name AS reviewed_by_name, v.vehicle_number, c.full_name AS customer_name, c.phone AS customer_phone`;
 var uploadJson = (row) => ({ ...row, label: UPLOAD_LABELS[row.kind] || row.kind, image_url: `/api/vehicle-uploads/${row.id}/image?v=${new Date(row.created_at).getTime()}` });
 async function listUploads(vehicleId) {
-  const { rows } = await pool.query(`SELECT ${UPLOAD_COLUMNS} FROM vehicle_uploads u LEFT JOIN accounts rv ON rv.id=u.reviewed_by WHERE u.vehicle_id=$1 ORDER BY u.kind`, [vehicleId]);
+  const { rows } = await pool.query(
+    `SELECT ${UPLOAD_COLUMNS}
+     FROM vehicle_uploads u
+     JOIN vehicles v ON v.id=u.vehicle_id
+     LEFT JOIN accounts c ON c.id=v.customer_id
+     LEFT JOIN accounts rv ON rv.id=u.reviewed_by
+     WHERE u.vehicle_id=$1 AND u.kind='rc_book'
+     ORDER BY u.created_at DESC`,
+    [vehicleId]
+  );
   return rows.map(uploadJson);
 }
 app.get("/api/customer/vehicles/:id/uploads", requireAccount, requireRole("customer"), asyncRoute(async (req, res) => {
@@ -299253,7 +299887,7 @@ app.get("/api/customer/vehicles/:id/uploads", requireAccount, requireRole("custo
 }));
 app.post("/api/customer/vehicles/:id/uploads", requireAccount, requireRole("customer"), asyncRoute(async (req, res) => {
   const kind = String(req.body?.kind || "");
-  if (!(kind in UPLOAD_LABELS)) return res.status(400).json({ error: "Choose what you are uploading: C-book or vehicle front photo." });
+  if (kind !== "rc_book") return res.status(400).json({ error: "Only C-book (RC book) photo upload is supported." });
   const vehicle = (await pool.query("SELECT id, vehicle_number FROM vehicles WHERE id=$1 AND customer_id=$2 AND deleted_at IS NULL", [req.params.id, req.account.id])).rows[0];
   if (!vehicle) return res.status(404).json({ error: "Vehicle not found in your account." });
   const image = checkImage(req.body?.image, kind);
@@ -299274,13 +299908,13 @@ app.get("/api/vehicles/:id/uploads", requireAccount, requireRole("admin", "staff
 app.get("/api/vehicle-uploads", requireAccount, requireRole("admin", "staff"), asyncRoute(async (req, res) => {
   const status2 = String(req.query.status || "pending");
   const values = [req.account.role, req.account.id];
-  let where = `v.deleted_at IS NULL AND ($1='admin' OR v.assigned_staff_id=$2)`;
+  let where = `v.deleted_at IS NULL AND u.kind='rc_book' AND ($1='admin' OR v.assigned_staff_id=$2)`;
   if (["pending", "verified", "rejected"].includes(status2)) {
     values.push(status2);
     where += ` AND u.status=$${values.length}`;
   }
   const { rows } = await pool.query(
-    `SELECT ${UPLOAD_COLUMNS}, v.vehicle_number, v.customer_id, c.full_name AS customer_name, c.phone AS customer_phone
+    `SELECT ${UPLOAD_COLUMNS}, v.customer_id
      FROM vehicle_uploads u JOIN vehicles v ON v.id=u.vehicle_id LEFT JOIN accounts c ON c.id=v.customer_id LEFT JOIN accounts rv ON rv.id=u.reviewed_by
      WHERE ${where} ORDER BY u.created_at DESC LIMIT 300`,
     values
@@ -300075,4 +300709,3 @@ tmp/lib/tmp.js:
    * MIT Licensed
    *)
 */
-

@@ -2433,7 +2433,7 @@ app.post('/api/public/doc-orders/rc', asyncRoute(async (req, res) => {
   const phone = String(req.body?.phone || '').trim().slice(0, 20);
   const email = String(req.body?.email || '').trim().slice(0, 120);
 
-  let rcData: Record<string, any> | null = null;
+  let rcData: Record<string, any> = {};
   const approved = (await pool.query(
     `SELECT * FROM vehicles WHERE UPPER(REPLACE(vehicle_number, ' ', ''))=$1 AND approval_status='approved' AND deleted_at IS NULL LIMIT 1`,
     [vehicleNumber]
@@ -2519,15 +2519,13 @@ app.post('/api/public/doc-orders/dl', asyncRoute(async (req, res) => {
 
   const dlData: DlTemplateData = {
     driving_license: String(m.driving_license || dlNo),
-    holder_name: String(m.holder_name || m.owner_name || 'LICENCE HOLDER'),
-    date_of_birth: dob,
-    father_husband_name: m.father_husband_name ? String(m.father_husband_name) : undefined,
-    issue_date: m.licence_issue_date ? String(m.licence_issue_date) : undefined,
+    owner_name: String(m.holder_name || m.owner_name || 'LICENCE HOLDER'),
+    dob,
+    father_name: m.father_husband_name ? String(m.father_husband_name) : undefined,
+    first_issue_date: m.licence_issue_date ? String(m.licence_issue_date) : undefined,
     lmv_mcmg_valid_until: m.lmv_mcmg_valid_until ? String(m.lmv_mcmg_valid_until) : undefined,
     transport_valid_until: m.transport_valid_until ? String(m.transport_valid_until) : undefined,
-    licence_classes: m.licence_classes ? String(m.licence_classes) : undefined,
     present_address: m.present_address ? String(m.present_address) : undefined,
-    permanent_address: m.permanent_address ? String(m.permanent_address) : undefined,
     blood_group: m.blood_group ? String(m.blood_group) : undefined,
     registering_authority: m.registering_authority ? String(m.registering_authority) : undefined,
   };
@@ -2546,7 +2544,7 @@ app.post('/api/public/doc-orders/dl', asyncRoute(async (req, res) => {
         reference: orderRef,
         amount: dl_download_fee,
         purpose: `JMR Public DL PDF (${dlData.driving_license})`,
-        customer: { name: dlData.holder_name, email: email || 'support@ljmr.in', phone: phone || '9999999999' },
+        customer: { name: dlData.owner_name, email: email || 'support@ljmr.in', phone: phone || '9999999999' },
         returnUrl: `${apiOrigin}/api/public/doc-orders/return?ref=${encodeURIComponent(orderRef)}`,
       });
       providerOrderId = link.id;
@@ -2565,7 +2563,7 @@ app.post('/api/public/doc-orders/dl', asyncRoute(async (req, res) => {
     order_ref: orderRef,
     doc_kind: 'dl',
     identifier: dlData.driving_license,
-    holder_name: dlData.holder_name,
+    holder_name: dlData.owner_name,
     amount: dl_download_fee,
     paid,
     checkout_url: checkoutUrl,
@@ -2581,7 +2579,7 @@ async function refreshPublicDocOrder(orderRef: string) {
     if (gateway) {
       try {
         const status = await fetchPaymentLinkStatus(gateway, String(row.provider_order_id));
-        if (status.status === 'paid' && status.amount >= Number(row.amount)) {
+        if (status.state === 'paid') {
           await pool.query('UPDATE public_document_orders SET paid=TRUE, updated_at=NOW() WHERE id=$1', [row.id]);
           row.paid = true;
         }
