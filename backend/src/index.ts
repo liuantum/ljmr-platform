@@ -1384,6 +1384,12 @@ async function onPaymentConfirmed(transactionId: string | number) {
       client.release();
     }
   }
+  if (meta.purpose === 'public_doc' && meta.order_ref) {
+    await pool.query(
+      `UPDATE public_document_orders SET paid = TRUE, updated_at = NOW() WHERE order_ref = $1`,
+      [meta.order_ref]
+    );
+  }
   await upsertRenewalRequestsForPayment(tx.id, 'paid');
 }
 
@@ -1499,6 +1505,7 @@ async function sendPaymentEmail(transactionId: string | number, outcome: 'succes
     const meta = t.metadata || {};
     const what = meta.purpose === 'registration' ? `vehicle registration fee${t.vehicle_number ? ` for ${t.vehicle_number}` : ''}`
       : meta.purpose === 'wallet_topup' ? 'JMR wallet top-up'
+      : meta.purpose === 'public_doc' ? `Public ${String(meta.doc_kind || 'RC').toUpperCase()} download${meta.identifier ? ` (${meta.identifier})` : ''}`
       : meta.purpose === 'rc_download' ? `RC PDF download${meta.vehicle_number || t.vehicle_number ? ` for ${meta.vehicle_number || t.vehicle_number}` : ''}`
       : meta.purpose === 'dl_download' ? `DL PDF download${t.vehicle_number ? ` for ${t.vehicle_number}` : ''}`
       : meta.document ? `${meta.document} renewal${t.vehicle_number ? ` for ${t.vehicle_number}` : ''}`
@@ -2348,6 +2355,32 @@ app.post('/api/customer/wallet/topup', requireAccount, requireRole('customer'), 
   }
 }));
 
+app.post('/api/customer/wallet/topup-manual', requireAccount, requireRole('customer'), asyncRoute(async (req, res) => {
+  const amount = Math.round(Number(req.body?.amount ?? 0));
+  const utr = String(req.body?.utr || '').trim();
+  const paidOn = String(req.body?.paid_on || new Date().toISOString().slice(0, 10));
+  if (!Number.isFinite(amount) || amount < 10 || amount > 50000) {
+    return res.status(400).json({ error: 'Enter a top-up amount between ₹10 and ₹50,000.' });
+  }
+  if (utr.length < 5 || utr.length > 50 || !/^[A-Za-z0-9 -]+$/.test(utr)) {
+    return res.status(400).json({ error: 'Enter a valid payment reference (UTR / transaction ID).' });
+  }
+  const instructions = (await pool.query("SELECT value FROM settings WHERE key='payment_instructions'")).rows[0]?.value || {};
+  if (!instructions.upi_id && !instructions.account_number) {
+    return res.status(403).json({ error: 'Manual payment details have not been configured yet.' });
+  }
+  const reference = `JMRWM${Date.now().toString(36).toUpperCase()}${randomBytes(3).toString('hex').toUpperCase()}`;
+  const metadata = { purpose: 'wallet_topup', amount };
+  const { rows } = await pool.query(
+    `INSERT INTO transactions(customer_id, reference, payment_type, amount, currency, status, method, manual_utr, manual_paid_on, metadata)
+     VALUES($1, $2, 'manual', $3, 'INR', 'pending', 'bank_transfer', $4, $5, $6::jsonb)
+     RETURNING id, reference, amount, status, created_at`,
+    [req.account!.id, reference, amount, utr, paidOn, JSON.stringify(metadata)]
+  );
+  void alertAdminOfManualPayment(rows[0].id);
+  res.status(201).json({ transaction: rows[0] });
+}));
+
 app.post('/api/customer/wallet/pay', requireAccount, requireRole('customer'), asyncRoute(async (req, res) => {
   const purpose = String(req.body?.purpose || '');
   const generatedRcId = String(req.body?.generated_rc_id || '');
@@ -2465,20 +2498,21 @@ app.post('/api/public/doc-orders/rc', asyncRoute(async (req, res) => {
   let checkoutUrl: string | null = null;
   if (!paid) {
     const gateway = await loadGateway();
-    if (!gateway) return res.status(503).json({ error: 'Online payments are not available right now.' });
-    const apiOrigin = (process.env.PUBLIC_SITE_URL || `${req.protocol}://${req.get('host')}`).replace(/\/+$/, '');
-    try {
-      const link = await createPaymentLink(gateway, {
-        reference: orderRef,
-        amount: rc_download_fee,
-        purpose: `JMR Public RC PDF (${vehicleNumber})`,
-        customer: { name: String(rcData.owner_name || 'JMR Customer'), email: email || 'support@ljmr.in', phone: phone || '9999999999' },
-        returnUrl: `${apiOrigin}/api/public/doc-orders/return?ref=${encodeURIComponent(orderRef)}`,
-      });
-      providerOrderId = link.id;
-      checkoutUrl = link.url;
-    } catch (error) {
-      return res.status(424).json({ error: error instanceof Error ? error.message : 'Payment link could not be created.' });
+    if (gateway) {
+      const apiOrigin = (process.env.PUBLIC_SITE_URL || `${req.protocol}://${req.get('host')}`).replace(/\/+$/, '');
+      try {
+        const link = await createPaymentLink(gateway, {
+          reference: orderRef,
+          amount: rc_download_fee,
+          purpose: `JMR Public RC PDF (${vehicleNumber})`,
+          customer: { name: String(rcData.owner_name || 'JMR Customer'), email: email || 'support@ljmr.in', phone: phone || '9999999999' },
+          returnUrl: `${apiOrigin}/api/public/doc-orders/return?ref=${encodeURIComponent(orderRef)}`,
+        });
+        providerOrderId = link.id;
+        checkoutUrl = link.url;
+      } catch {
+        // Fallback to manual payment if gateway call fails
+      }
     }
   }
 
@@ -2537,20 +2571,21 @@ app.post('/api/public/doc-orders/dl', asyncRoute(async (req, res) => {
   let checkoutUrl: string | null = null;
   if (!paid) {
     const gateway = await loadGateway();
-    if (!gateway) return res.status(503).json({ error: 'Online payments are not available right now.' });
-    const apiOrigin = (process.env.PUBLIC_SITE_URL || `${req.protocol}://${req.get('host')}`).replace(/\/+$/, '');
-    try {
-      const link = await createPaymentLink(gateway, {
-        reference: orderRef,
-        amount: dl_download_fee,
-        purpose: `JMR Public DL PDF (${dlData.driving_license})`,
-        customer: { name: dlData.owner_name, email: email || 'support@ljmr.in', phone: phone || '9999999999' },
-        returnUrl: `${apiOrigin}/api/public/doc-orders/return?ref=${encodeURIComponent(orderRef)}`,
-      });
-      providerOrderId = link.id;
-      checkoutUrl = link.url;
-    } catch (error) {
-      return res.status(424).json({ error: error instanceof Error ? error.message : 'Payment link could not be created.' });
+    if (gateway) {
+      const apiOrigin = (process.env.PUBLIC_SITE_URL || `${req.protocol}://${req.get('host')}`).replace(/\/+$/, '');
+      try {
+        const link = await createPaymentLink(gateway, {
+          reference: orderRef,
+          amount: dl_download_fee,
+          purpose: `JMR Public DL PDF (${dlData.driving_license})`,
+          customer: { name: dlData.owner_name, email: email || 'support@ljmr.in', phone: phone || '9999999999' },
+          returnUrl: `${apiOrigin}/api/public/doc-orders/return?ref=${encodeURIComponent(orderRef)}`,
+        });
+        providerOrderId = link.id;
+        checkoutUrl = link.url;
+      } catch {
+        // Fallback to manual payment if gateway call fails
+      }
     }
   }
 
@@ -2600,6 +2635,30 @@ app.get('/api/public/doc-orders/return', asyncRoute(async (req, res) => {
     <h2>${paid ? 'Payment Confirmed!' : 'Payment Pending'}</h2>
     <p>${paid ? 'Return to the JMR page to download your document.' : 'We are confirming your payment. Return to the JMR page and check status.'}</p>
   </body></html>`);
+}));
+
+app.post('/api/public/doc-orders/:ref/manual', asyncRoute(async (req, res) => {
+  const ref = String(req.params.ref || '');
+  const utr = String(req.body?.utr || '').trim();
+  const paidOn = String(req.body?.paid_on || new Date().toISOString().slice(0, 10));
+  if (utr.length < 5 || utr.length > 50 || !/^[A-Za-z0-9 -]+$/.test(utr)) {
+    return res.status(400).json({ error: 'Enter a valid payment reference (UTR / transaction ID).' });
+  }
+  const order = (await pool.query('SELECT * FROM public_document_orders WHERE order_ref=$1', [ref])).rows[0];
+  if (!order) return res.status(404).json({ error: 'Order not found.' });
+  if (order.paid) return res.status(409).json({ error: 'This order is already paid.' });
+  const instructions = (await pool.query("SELECT value FROM settings WHERE key='payment_instructions'")).rows[0]?.value || {};
+  if (!instructions.upi_id && !instructions.account_number) {
+    return res.status(403).json({ error: 'Manual payment details have not been configured yet.' });
+  }
+  const txRef = `PUBM${Date.now().toString(36).toUpperCase()}${randomBytes(3).toString('hex').toUpperCase()}`;
+  const metadata = { purpose: 'public_doc', order_ref: order.order_ref, doc_kind: order.doc_kind, identifier: order.identifier };
+  await pool.query(
+    `INSERT INTO transactions(reference, payment_type, amount, currency, status, method, manual_utr, manual_paid_on, metadata)
+     VALUES($1, 'manual', $2, 'INR', 'pending', 'bank_transfer', $3, $4, $5::jsonb)`,
+    [txRef, order.amount, utr, paidOn, JSON.stringify(metadata)]
+  );
+  res.status(201).json({ ok: true, reference: txRef, message: 'UTR submitted. Once verified by our team, click Check Payment Status to download.' });
 }));
 
 app.get('/api/public/doc-orders/:ref/status', asyncRoute(async (req, res) => {

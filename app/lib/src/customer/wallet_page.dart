@@ -18,10 +18,13 @@ class WalletScreen extends StatefulWidget {
 
 class _WalletScreenState extends State<WalletScreen> with WidgetsBindingObserver {
   final TextEditingController _amount = TextEditingController(text: '100');
+  final TextEditingController _utr = TextEditingController();
   bool _loading = true;
   bool _busy = false;
+  bool _manualMode = false;
   String? _error;
   num _balance = 0;
+  Json _paymentInfo = <String, dynamic>{};
   List<Json> _txs = <Json>[];
   Json? _pendingTopup;
   Timer? _poll;
@@ -38,6 +41,7 @@ class _WalletScreenState extends State<WalletScreen> with WidgetsBindingObserver
   void dispose() {
     _poll?.cancel();
     _amount.dispose();
+    _utr.dispose();
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
@@ -50,10 +54,13 @@ class _WalletScreenState extends State<WalletScreen> with WidgetsBindingObserver
   Future<void> _load() async {
     try {
       final Json data = await ApiClient.instance.getMap('/api/customer/wallet');
+      final Json info = await ApiClient.instance.getMap('/api/settings/payment-info').catchError((Object _) => <String, dynamic>{});
       if (!mounted) return;
       setState(() {
         _balance = num.tryParse('${data['balance']}') ?? 0;
         _txs = ((data['transactions'] as List<dynamic>?) ?? const <dynamic>[]).map(asMap).toList();
+        _paymentInfo = info;
+        _manualMode = asMap(info['gateway'])['enabled'] != true;
         _loading = false;
       });
     } on ApiException catch (error) {
@@ -69,6 +76,30 @@ class _WalletScreenState extends State<WalletScreen> with WidgetsBindingObserver
     final num? amt = num.tryParse(_amount.text.trim());
     if (amt == null || amt < 10 || amt > 50000) {
       setState(() => _error = 'Enter an amount between ₹10 and ₹50,000.');
+      return;
+    }
+    if (_manualMode) {
+      if (_utr.text.trim().length < 5) {
+        setState(() => _error = 'Enter a valid UTR / transaction reference.');
+        return;
+      }
+      setState(() {
+        _busy = true;
+        _error = null;
+      });
+      try {
+        await ApiClient.instance.post('/api/customer/wallet/topup-manual', <String, dynamic>{
+          'amount': amt,
+          'utr': _utr.text.trim(),
+        });
+        if (!mounted) return;
+        _utr.clear();
+        showMessage(context, 'Manual top-up UTR submitted. Your wallet will be credited once approved.');
+      } on ApiException catch (error) {
+        if (mounted) setState(() => _error = error.message);
+      } finally {
+        if (mounted) setState(() => _busy = false);
+      }
       return;
     }
     setState(() {
@@ -146,6 +177,37 @@ class _WalletScreenState extends State<WalletScreen> with WidgetsBindingObserver
                   ],
                 ),
                 const SizedBox(height: 12),
+                Wrap(
+                  spacing: 8,
+                  children: <Widget>[
+                    ChoiceChip(
+                      label: const Text('Pay Online'),
+                      selected: !_manualMode,
+                      onSelected: asMap(_paymentInfo['gateway'])['enabled'] == true ? (_) => setState(() => _manualMode = false) : null,
+                    ),
+                    ChoiceChip(
+                      label: const Text('Manual UPI / Bank'),
+                      selected: _manualMode,
+                      onSelected: _paymentInfo['manual_enabled'] != false ? (_) => setState(() => _manualMode = true) : null,
+                    ),
+                  ],
+                ),
+                if (_manualMode) ...<Widget>[
+                  const SizedBox(height: 10),
+                  if ('${asMap(_paymentInfo['instructions'])['upi_id'] ?? ''}'.isNotEmpty)
+                    Text('UPI ID: ${asMap(_paymentInfo['instructions'])['upi_id']}', style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+                  if ('${asMap(_paymentInfo['instructions'])['account_number'] ?? ''}'.isNotEmpty)
+                    Text(
+                      'Bank: ${asMap(_paymentInfo['instructions'])['bank_name']} · A/C: ${asMap(_paymentInfo['instructions'])['account_number']} · IFSC: ${asMap(_paymentInfo['instructions'])['ifsc']}',
+                      style: const TextStyle(fontSize: 12, color: kMuted),
+                    ),
+                  const SizedBox(height: 8),
+                  TextField(
+                    controller: _utr,
+                    decoration: inputStyle('UTR / Transaction Reference'),
+                  ),
+                ],
+                const SizedBox(height: 12),
                 Row(
                   children: <Widget>[
                     Expanded(
@@ -159,7 +221,7 @@ class _WalletScreenState extends State<WalletScreen> with WidgetsBindingObserver
                     FilledButton.icon(
                       onPressed: _busy ? null : _topup,
                       icon: const Icon(Icons.add_card_outlined),
-                      label: Text(_busy ? 'Starting...' : 'Add Money'),
+                      label: Text(_busy ? 'Sending...' : (_manualMode ? 'Submit UTR' : 'Add Money')),
                     ),
                   ],
                 ),

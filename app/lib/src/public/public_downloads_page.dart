@@ -22,11 +22,15 @@ class _SiteDocumentDownloadsState extends State<SiteDocumentDownloads> {
   final TextEditingController _dob = TextEditingController();
   final TextEditingController _phone = TextEditingController();
   final TextEditingController _email = TextEditingController();
+  final TextEditingController _utr = TextEditingController();
 
   num _rcFee = 25;
   num _dlFee = 25;
+  Json _paymentInfo = <String, dynamic>{};
   bool _busy = false;
+  bool _submittingUtr = false;
   String? _error;
+  String? _notice;
   Json? _order;
   Timer? _poll;
 
@@ -40,6 +44,10 @@ class _SiteDocumentDownloadsState extends State<SiteDocumentDownloads> {
         _dlFee = num.tryParse('${f['dl_download_fee']}') ?? 25;
       });
     }).catchError((Object _) {});
+    ApiClient.instance.getMap('/api/settings/payment-info').then((Json info) {
+      if (!mounted) return;
+      setState(() => _paymentInfo = info);
+    }).catchError((Object _) {});
   }
 
   @override
@@ -50,6 +58,7 @@ class _SiteDocumentDownloadsState extends State<SiteDocumentDownloads> {
     _dob.dispose();
     _phone.dispose();
     _email.dispose();
+    _utr.dispose();
     super.dispose();
   }
 
@@ -76,15 +85,43 @@ class _SiteDocumentDownloadsState extends State<SiteDocumentDownloads> {
               }),
             );
       if (!mounted) return;
-      setState(() => _order = res);
+      setState(() {
+        _order = res;
+        _notice = null;
+      });
       if (res['paid'] != true && '${res['checkout_url'] ?? ''}'.isNotEmpty) {
-        await openExternal(context, Uri.parse('${res['checkout_url']}'));
         _startPolling('${res['order_ref']}');
       }
     } on ApiException catch (error) {
       if (mounted) setState(() => _error = error.message);
     } finally {
       if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _submitUtr(String ref) async {
+    if (_utr.text.trim().length < 5) {
+      setState(() => _error = 'Enter a valid UTR / transaction reference.');
+      return;
+    }
+    setState(() {
+      _submittingUtr = true;
+      _error = null;
+      _notice = null;
+    });
+    try {
+      final Json res = asMap(
+        await ApiClient.instance.post('/api/public/doc-orders/$ref/manual', <String, dynamic>{
+          'utr': _utr.text.trim(),
+        }),
+      );
+      if (!mounted) return;
+      _utr.clear();
+      setState(() => _notice = '${res['message'] ?? 'UTR submitted. Click Check Payment Status once verified.'}');
+    } on ApiException catch (error) {
+      if (mounted) setState(() => _error = error.message);
+    } finally {
+      if (mounted) setState(() => _submittingUtr = false);
     }
   }
 
@@ -266,7 +303,15 @@ class _SiteDocumentDownloadsState extends State<SiteDocumentDownloads> {
                             icon: const Icon(Icons.picture_as_pdf_outlined),
                             label: Text('Download ${_isDl ? 'DL' : 'RC'} PDF'),
                           )
-                        else
+                        else ...<Widget>[
+                          if (_notice != null) ...<Widget>[
+                            Container(
+                              padding: const EdgeInsets.all(12),
+                              decoration: BoxDecoration(color: const Color(0xFFECFDF3), borderRadius: BorderRadius.circular(8)),
+                              child: Text(_notice!, style: const TextStyle(color: Color(0xFF027A48), fontWeight: FontWeight.w600)),
+                            ),
+                            const SizedBox(height: 12),
+                          ],
                           Wrap(
                             spacing: 10,
                             runSpacing: 8,
@@ -274,8 +319,8 @@ class _SiteDocumentDownloadsState extends State<SiteDocumentDownloads> {
                               if ('${order['checkout_url'] ?? ''}'.isNotEmpty)
                                 FilledButton.icon(
                                   onPressed: () => openExternal(context, Uri.parse('${order['checkout_url']}')),
-                                  icon: const Icon(Icons.open_in_new),
-                                  label: Text('Pay ₹${activeFee.toStringAsFixed(0)} Now'),
+                                  icon: const Icon(Icons.bolt_outlined),
+                                  label: Text('Pay Online (₹${activeFee.toStringAsFixed(0)})'),
                                 ),
                               OutlinedButton.icon(
                                 onPressed: () => _checkStatus('${order['order_ref']}'),
@@ -284,6 +329,54 @@ class _SiteDocumentDownloadsState extends State<SiteDocumentDownloads> {
                               ),
                             ],
                           ),
+                          if (_paymentInfo['manual_enabled'] != false &&
+                              ('${asMap(_paymentInfo['instructions'])['upi_id'] ?? ''}'.isNotEmpty ||
+                                  '${asMap(_paymentInfo['instructions'])['account_number'] ?? ''}'.isNotEmpty)) ...<Widget>[
+                            const SizedBox(height: 16),
+                            Container(
+                              padding: const EdgeInsets.all(14),
+                              decoration: BoxDecoration(
+                                color: Site.paper,
+                                borderRadius: BorderRadius.circular(10),
+                                border: Border.all(color: Site.line),
+                              ),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                children: <Widget>[
+                                  const Text('Or Pay Manually (UPI / Bank Transfer)', style: TextStyle(fontWeight: FontWeight.w700)),
+                                  const SizedBox(height: 4),
+                                  if ('${asMap(_paymentInfo['instructions'])['upi_id'] ?? ''}'.isNotEmpty)
+                                    Text('UPI ID: ${asMap(_paymentInfo['instructions'])['upi_id']}', style: const TextStyle(fontSize: 13)),
+                                  if ('${asMap(_paymentInfo['instructions'])['account_number'] ?? ''}'.isNotEmpty)
+                                    Text(
+                                      'Bank: ${asMap(_paymentInfo['instructions'])['bank_name']} · A/C: ${asMap(_paymentInfo['instructions'])['account_number']} · IFSC: ${asMap(_paymentInfo['instructions'])['ifsc']}',
+                                      style: const TextStyle(fontSize: 13),
+                                    ),
+                                  const SizedBox(height: 10),
+                                  Row(
+                                    children: <Widget>[
+                                      Expanded(
+                                        child: TextField(
+                                          controller: _utr,
+                                          decoration: const InputDecoration(
+                                            labelText: 'UTR / Transaction Reference',
+                                            border: OutlineInputBorder(),
+                                            isDense: true,
+                                          ),
+                                        ),
+                                      ),
+                                      const SizedBox(width: 10),
+                                      FilledButton.tonal(
+                                        onPressed: _submittingUtr ? null : () => _submitUtr('${order['order_ref']}'),
+                                        child: Text(_submittingUtr ? 'Sending...' : 'Submit UTR'),
+                                      ),
+                                    ],
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ],
                       ],
                     ],
                   ),
