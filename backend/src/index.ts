@@ -1164,6 +1164,34 @@ app.patch('/api/settings/legal', requireAccount, requireRole('admin'), asyncRout
     ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value,updated_by=EXCLUDED.updated_by,updated_at=NOW()`,[key,JSON.stringify(payload[key]),req.account!.id]);
   res.json(payload);
 }));
+// Support contacts shown to customers in the app (Home → Help, Profile → Help & support). Set by the admin.
+const SUPPORT_CONTACT_KEYS=['phone','whatsapp_number','whatsapp_group_url','whatsapp_channel_url','email','hours','address','share_link'] as const;
+type SupportContacts=Record<typeof SUPPORT_CONTACT_KEYS[number],string>;
+async function loadSupportContacts():Promise<SupportContacts>{
+  const row=(await pool.query("SELECT value FROM settings WHERE key='support_contacts'")).rows[0];
+  const v=row?.value&&typeof row.value==='object'?row.value:{};
+  return Object.fromEntries(SUPPORT_CONTACT_KEYS.map(k=>[k,typeof v[k]==='string'?v[k]:''])) as SupportContacts;
+}
+app.get('/api/public/support-contacts', asyncRoute(async (_req,res)=>{
+  res.setHeader('Cache-Control','no-store');
+  const {branding}=await loadBranding();
+  res.json({...await loadSupportContacts(),site_url:branding.site_url||fallbackSiteUrl()});
+}));
+app.get('/api/settings/support-contacts', requireAccount, requireRole('admin'), asyncRoute(async (_req,res)=>{res.json(await loadSupportContacts());}));
+app.patch('/api/settings/support-contacts', requireAccount, requireRole('admin'), asyncRoute(async(req,res)=>{
+  const b=req.body||{},clean=(k:string,max:number)=>String(b[k]??'').trim().slice(0,max);
+  const digits=(k:string)=>clean(k,20).replace(/[^\d+]/g,'');
+  const out:SupportContacts={phone:digits('phone'),whatsapp_number:digits('whatsapp_number'),whatsapp_group_url:clean('whatsapp_group_url',300),
+    whatsapp_channel_url:clean('whatsapp_channel_url',300),email:clean('email',120),hours:clean('hours',120),address:clean('address',300),share_link:clean('share_link',300)};
+  for(const k of ['phone','whatsapp_number'] as const){const n=out[k].replace(/\D/g,'');if(out[k]&&(n.length<10||n.length>13))return res.status(400).json({error:`Enter the ${k==='phone'?'contact number':'WhatsApp number'} with 10 digits, or with the country code (for example 919876543210).`});}
+  if(out.whatsapp_group_url&&!/^https:\/\/chat\.whatsapp\.com\/[A-Za-z0-9]+/.test(out.whatsapp_group_url))return res.status(400).json({error:'The WhatsApp group link should look like https://chat.whatsapp.com/AbCdEf123.'});
+  if(out.whatsapp_channel_url&&!/^https:\/\/(www\.)?whatsapp\.com\/channel\/[A-Za-z0-9]+/.test(out.whatsapp_channel_url))return res.status(400).json({error:'The WhatsApp channel link should look like https://whatsapp.com/channel/AbCdEf123.'});
+  if(out.share_link&&!/^https:\/\/\S+$/.test(out.share_link))return res.status(400).json({error:'The app link should be a full https:// address, for example your Play Store page.'});
+  if(out.email&&!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(out.email))return res.status(400).json({error:'Enter a valid support email address.'});
+  await pool.query(`INSERT INTO settings(key,value,updated_by) VALUES('support_contacts',$1::jsonb,$2)
+    ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value,updated_by=EXCLUDED.updated_by,updated_at=NOW()`,[JSON.stringify(out),req.account!.id]);
+  res.json(out);
+}));
 export const DEFAULT_RENEWAL_FEES: Record<string, number> = {
   'Insurance': 500,
   'Fitness certificate': 1000,
@@ -3950,6 +3978,16 @@ app.get('/api/customer/vehicles/:id/uploads', requireAccount, requireRole('custo
   const owned = (await pool.query('SELECT id FROM vehicles WHERE id=$1 AND customer_id=$2 AND deleted_at IS NULL', [req.params.id, req.account!.id])).rows[0];
   if (!owned) return res.status(404).json({ error: 'Vehicle not found in your account.' });
   res.json({ items: await listUploads(String(req.params.id)), required: RENEWAL_UPLOADS });
+}));
+/** C-book status for every vehicle of the signed-in customer (Home card and the C-book screen). */
+app.get('/api/customer/cbooks', requireAccount, requireRole('customer'), asyncRoute(async (req, res) => {
+  const { rows } = await pool.query(
+    `SELECT v.id AS vehicle_id, v.vehicle_number, v.maker_model, u.id, u.kind, u.status, u.review_note, u.reviewed_at, u.created_at
+     FROM vehicles v LEFT JOIN vehicle_uploads u ON u.vehicle_id=v.id AND u.kind='rc_book'
+     WHERE v.customer_id=$1 AND v.deleted_at IS NULL ORDER BY v.created_at`, [req.account!.id]);
+  res.json({ items: rows.map(r => ({ vehicle_id: r.vehicle_id, vehicle_number: r.vehicle_number, maker_model: r.maker_model,
+    upload: r.id ? { id: r.id, status: r.status, review_note: r.review_note, reviewed_at: r.reviewed_at, created_at: r.created_at,
+      image_url: `/api/vehicle-uploads/${r.id}/image?v=${new Date(r.created_at).getTime()}` } : null })) });
 }));
 /** Upload or replace the C-book (kind rc_book): {kind, image: base64 JPG}. */
 app.post('/api/customer/vehicles/:id/uploads', requireAccount, requireRole('customer'), asyncRoute(async (req, res) => {

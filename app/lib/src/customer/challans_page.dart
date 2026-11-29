@@ -1,8 +1,9 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:material_ui/material_ui.dart' hide Text;
 
 import '../core/api.dart';
 import '../core/downloads.dart';
 import '../core/format.dart';
+import '../core/i18n.dart';
 import '../core/widgets.dart';
 import 'ui.dart';
 

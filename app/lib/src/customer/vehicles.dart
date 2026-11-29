@@ -1,8 +1,9 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:material_ui/material_ui.dart' hide Text;
 
 import '../core/api.dart';
 import '../core/downloads.dart';
 import '../core/format.dart';
+import '../core/i18n.dart';
 import '../core/rc_fields.dart';
 import '../core/widgets.dart';
 import '../management/vehicle_lookup.dart';
@@ -499,8 +500,6 @@ class _VehicleDetailScreenState extends State<VehicleDetailScreen> {
                 onRenew: (String doc) => _renew(document: doc),
               ),
             ),
-            const SectionTitle('Vehicle photos'),
-            VehicleUploadsCard(vehicleId: '${v['id']}'),
             SectionTitle(
               'Documents',
               action: 'All documents',

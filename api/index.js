@@ -11,20 +11,11 @@ var __require = /* @__PURE__ */ ((x2) => typeof require !== "undefined" ? requir
   if (typeof require !== "undefined") return require.apply(this, arguments);
   throw Error('Dynamic require of "' + x2 + '" is not supported');
 });
-var __esm = (fn, res, err) => function __init() {
-  if (err) throw err[0];
-  try {
-    return fn && (res = (0, fn[__getOwnPropNames(fn)[0]])(fn = 0)), res;
-  } catch (e2) {
-    throw err = [e2], e2;
-  }
+var __esm = (fn, res) => function __init() {
+  return fn && (res = (0, fn[__getOwnPropNames(fn)[0]])(fn = 0)), res;
 };
-var __commonJS = (cb, mod) => function __require2() {
-  try {
-    return mod || (0, cb[__getOwnPropNames(cb)[0]])((mod = { exports: {} }).exports, mod), mod.exports;
-  } catch (e2) {
-    throw mod = 0, e2;
-  }
+var __commonJS = (cb, mod3) => function __require2() {
+  return mod3 || (0, cb[__getOwnPropNames(cb)[0]])((mod3 = { exports: {} }).exports, mod3), mod3.exports;
 };
 var __export = (target, all) => {
   for (var name in all)
@@ -38,15 +29,15 @@ var __copyProps = (to, from, except, desc) => {
   }
   return to;
 };
-var __toESM = (mod, isNodeMode, target) => (target = mod != null ? __create(__getProtoOf(mod)) : {}, __copyProps(
+var __toESM = (mod3, isNodeMode, target) => (target = mod3 != null ? __create(__getProtoOf(mod3)) : {}, __copyProps(
   // If the importer is in node compatibility mode or this is not an ESM
   // file that has been converted to a CommonJS file using a Babel-
   // compatible transform (i.e. "__esModule" has not been set), then set
   // "default" to the CommonJS "module.exports" for node compatibility.
-  isNodeMode || !mod || !mod.__esModule ? __defProp(target, "default", { value: mod, enumerable: true }) : target,
-  mod
+  isNodeMode || !mod3 || !mod3.__esModule ? __defProp(target, "default", { value: mod3, enumerable: true }) : target,
+  mod3
 ));
-var __toCommonJS = (mod) => __copyProps(__defProp({}, "__esModule", { value: true }), mod);
+var __toCommonJS = (mod3) => __copyProps(__defProp({}, "__esModule", { value: true }), mod3);
 
 // backend/node_modules/dotenv/package.json
 var require_package = __commonJS({
@@ -17033,7 +17024,7 @@ var require_shams = __commonJS({
         return true;
       }
       var obj2 = {};
-      var sym = /* @__PURE__ */ Symbol("test");
+      var sym = Symbol("test");
       var symObj = Object(sym);
       if (typeof sym === "string") {
         return false;
@@ -17092,7 +17083,7 @@ var require_has_symbols = __commonJS({
       if (typeof origSymbol("foo") !== "symbol") {
         return false;
       }
-      if (typeof /* @__PURE__ */ Symbol("bar") !== "symbol") {
+      if (typeof Symbol("bar") !== "symbol") {
         return false;
       }
       return hasSymbolSham();
@@ -19440,11 +19431,11 @@ var require_view = __commonJS({
         fileName += this.ext;
       }
       if (!opts.engines[this.ext]) {
-        var mod = this.ext.slice(1);
-        debug('require "%s"', mod);
-        var fn = __require(mod).__express;
+        var mod3 = this.ext.slice(1);
+        debug('require "%s"', mod3);
+        var fn = __require(mod3).__express;
         if (typeof fn !== "function") {
-          throw new Error('Module "' + mod + '" does not provide a view engine.');
+          throw new Error('Module "' + mod3 + '" does not provide a view engine.');
         }
         opts.engines[this.ext] = fn;
       }
@@ -37438,8 +37429,8 @@ var require_utils5 = __commonJS({
 // backend/node_modules/pg/lib/crypto/cert-signatures.js
 var require_cert_signatures = __commonJS({
   "backend/node_modules/pg/lib/crypto/cert-signatures.js"(exports2, module2) {
-    function x509Error(msg, cert) {
-      return new Error("SASL channel binding: " + msg + " when parsing public certificate " + cert.toString("base64"));
+    function x509Error(msg, cert2) {
+      return new Error("SASL channel binding: " + msg + " when parsing public certificate " + cert2.toString("base64"));
     }
     function readASN1Length(data, index) {
       let length = data[index++];
@@ -39565,8 +39556,8 @@ var require_split2 = __commonJS({
     "use strict";
     var { Transform } = __require("stream");
     var { StringDecoder } = __require("string_decoder");
-    var kLast = /* @__PURE__ */ Symbol("last");
-    var kDecoder = /* @__PURE__ */ Symbol("decoder");
+    var kLast = Symbol("last");
+    var kDecoder = Symbol("decoder");
     function transform(chunk, enc, cb) {
       let list;
       if (this.overflow) {
@@ -41752,8 +41743,8 @@ var require_util = __commonJS({
 var require_common2 = __commonJS({
   "backend/node_modules/google-auth-library/node_modules/gaxios/build/cjs/src/common.js"(exports2) {
     "use strict";
-    var __importDefault = exports2 && exports2.__importDefault || function(mod) {
-      return mod && mod.__esModule ? mod : { "default": mod };
+    var __importDefault = exports2 && exports2.__importDefault || function(mod3) {
+      return mod3 && mod3.__esModule ? mod3 : { "default": mod3 };
     };
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.GaxiosError = exports2.GAXIOS_ERROR_SYMBOL = void 0;
@@ -41761,7 +41752,7 @@ var require_common2 = __commonJS({
     var extend_1 = __importDefault(require_extend());
     var util_cjs_1 = __importDefault(require_util());
     var pkg = util_cjs_1.default.pkg;
-    exports2.GAXIOS_ERROR_SYMBOL = /* @__PURE__ */ Symbol.for(`${pkg.name}-gaxios-error`);
+    exports2.GAXIOS_ERROR_SYMBOL = Symbol.for(`${pkg.name}-gaxios-error`);
     var GaxiosError = class _GaxiosError extends Error {
       config;
       response;
@@ -42130,13 +42121,13 @@ var require_helpers = __commonJS({
     }) : function(o, v) {
       o["default"] = v;
     });
-    var __importStar = exports2 && exports2.__importStar || function(mod) {
-      if (mod && mod.__esModule) return mod;
+    var __importStar = exports2 && exports2.__importStar || function(mod3) {
+      if (mod3 && mod3.__esModule) return mod3;
       var result = {};
-      if (mod != null) {
-        for (var k in mod) if (k !== "default" && Object.prototype.hasOwnProperty.call(mod, k)) __createBinding(result, mod, k);
+      if (mod3 != null) {
+        for (var k in mod3) if (k !== "default" && Object.prototype.hasOwnProperty.call(mod3, k)) __createBinding(result, mod3, k);
       }
-      __setModuleDefault(result, mod);
+      __setModuleDefault(result, mod3);
       return result;
     };
     Object.defineProperty(exports2, "__esModule", { value: true });
@@ -42200,13 +42191,13 @@ var require_dist5 = __commonJS({
     }) : function(o, v) {
       o["default"] = v;
     });
-    var __importStar = exports2 && exports2.__importStar || function(mod) {
-      if (mod && mod.__esModule) return mod;
+    var __importStar = exports2 && exports2.__importStar || function(mod3) {
+      if (mod3 && mod3.__esModule) return mod3;
       var result = {};
-      if (mod != null) {
-        for (var k in mod) if (k !== "default" && Object.prototype.hasOwnProperty.call(mod, k)) __createBinding(result, mod, k);
+      if (mod3 != null) {
+        for (var k in mod3) if (k !== "default" && Object.prototype.hasOwnProperty.call(mod3, k)) __createBinding(result, mod3, k);
       }
-      __setModuleDefault(result, mod);
+      __setModuleDefault(result, mod3);
       return result;
     };
     var __exportStar = exports2 && exports2.__exportStar || function(m2, exports3) {
@@ -42218,7 +42209,7 @@ var require_dist5 = __commonJS({
     var http3 = __importStar(__require("http"));
     var https_1 = __require("https");
     __exportStar(require_helpers(), exports2);
-    var INTERNAL = /* @__PURE__ */ Symbol("AgentBaseInternalState");
+    var INTERNAL = Symbol("AgentBaseInternalState");
     var Agent = class extends http3.Agent {
       constructor(opts) {
         super(opts);
@@ -42338,8 +42329,8 @@ var require_dist5 = __commonJS({
 var require_parse_proxy_response = __commonJS({
   "backend/node_modules/https-proxy-agent/dist/parse-proxy-response.js"(exports2) {
     "use strict";
-    var __importDefault = exports2 && exports2.__importDefault || function(mod) {
-      return mod && mod.__esModule ? mod : { "default": mod };
+    var __importDefault = exports2 && exports2.__importDefault || function(mod3) {
+      return mod3 && mod3.__esModule ? mod3 : { "default": mod3 };
     };
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.parseProxyResponse = void 0;
@@ -42452,17 +42443,17 @@ var require_dist6 = __commonJS({
     }) : function(o, v) {
       o["default"] = v;
     });
-    var __importStar = exports2 && exports2.__importStar || function(mod) {
-      if (mod && mod.__esModule) return mod;
+    var __importStar = exports2 && exports2.__importStar || function(mod3) {
+      if (mod3 && mod3.__esModule) return mod3;
       var result = {};
-      if (mod != null) {
-        for (var k in mod) if (k !== "default" && Object.prototype.hasOwnProperty.call(mod, k)) __createBinding(result, mod, k);
+      if (mod3 != null) {
+        for (var k in mod3) if (k !== "default" && Object.prototype.hasOwnProperty.call(mod3, k)) __createBinding(result, mod3, k);
       }
-      __setModuleDefault(result, mod);
+      __setModuleDefault(result, mod3);
       return result;
     };
-    var __importDefault = exports2 && exports2.__importDefault || function(mod) {
-      return mod && mod.__esModule ? mod : { "default": mod };
+    var __importDefault = exports2 && exports2.__importDefault || function(mod3) {
+      return mod3 && mod3.__esModule ? mod3 : { "default": mod3 };
     };
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.HttpsProxyAgent = void 0;
@@ -42789,11 +42780,11 @@ var require_ponyfill_es2018 = __commonJS({
           return front._elements[cursor];
         }
       }
-      const AbortSteps = /* @__PURE__ */ Symbol("[[AbortSteps]]");
-      const ErrorSteps = /* @__PURE__ */ Symbol("[[ErrorSteps]]");
-      const CancelSteps = /* @__PURE__ */ Symbol("[[CancelSteps]]");
-      const PullSteps = /* @__PURE__ */ Symbol("[[PullSteps]]");
-      const ReleaseSteps = /* @__PURE__ */ Symbol("[[ReleaseSteps]]");
+      const AbortSteps = Symbol("[[AbortSteps]]");
+      const ErrorSteps = Symbol("[[ErrorSteps]]");
+      const CancelSteps = Symbol("[[CancelSteps]]");
+      const PullSteps = Symbol("[[PullSteps]]");
+      const ReleaseSteps = Symbol("[[ReleaseSteps]]");
       function ReadableStreamReaderGenericInitialize(reader, stream) {
         reader._ownerReadableStream = stream;
         stream._reader = reader;
@@ -47857,7 +47848,7 @@ var init_body = __esm({
     init_base();
     init_is();
     pipeline = promisify(Stream.pipeline);
-    INTERNALS = /* @__PURE__ */ Symbol("Body internals");
+    INTERNALS = Symbol("Body internals");
     Body = class {
       constructor(body, {
         size = 0
@@ -48227,7 +48218,7 @@ var init_headers = __esm({
       /**
        * For better console.log(headers) and also to convert Headers into Node.js Request compatible format
        */
-      [/* @__PURE__ */ Symbol.for("nodejs.util.inspect.custom")]() {
+      [Symbol.for("nodejs.util.inspect.custom")]() {
         return [...this.keys()].reduce((result, key) => {
           const values = this.getAll(key);
           if (key === "host") {
@@ -48267,7 +48258,7 @@ var init_response = __esm({
     init_headers();
     init_body();
     init_is_redirect();
-    INTERNALS2 = /* @__PURE__ */ Symbol("Response internals");
+    INTERNALS2 = Symbol("Response internals");
     Response2 = class _Response extends Body {
       constructor(body = null, options = {}) {
         super(body, options);
@@ -48557,7 +48548,7 @@ var init_request = __esm({
     init_is();
     init_get_search();
     init_referrer();
-    INTERNALS3 = /* @__PURE__ */ Symbol("Request internals");
+    INTERNALS3 = Symbol("Request internals");
     isRequest = (object) => {
       return typeof object === "object" && typeof object[INTERNALS3] === "object";
     };
@@ -48738,7 +48729,7 @@ var init_request = __esm({
         path: parsedURL.pathname + search,
         // The following options are not expressed in the URL
         method: request.method,
-        headers: headers[/* @__PURE__ */ Symbol.for("nodejs.util.inspect.custom")](),
+        headers: headers[Symbol.for("nodejs.util.inspect.custom")](),
         insecureHTTPParser: request.insecureHTTPParser,
         agent
       };
@@ -49071,8 +49062,8 @@ var init_src = __esm({
 var require_gaxios = __commonJS({
   "backend/node_modules/google-auth-library/node_modules/gaxios/build/cjs/src/gaxios.js"(exports2) {
     "use strict";
-    var __importDefault = exports2 && exports2.__importDefault || function(mod) {
-      return mod && mod.__esModule ? mod : { "default": mod };
+    var __importDefault = exports2 && exports2.__importDefault || function(mod3) {
+      return mod3 && mod3.__esModule ? mod3 : { "default": mod3 };
     };
     var _a;
     Object.defineProperty(exports2, "__esModule", { value: true });
@@ -49534,12 +49525,12 @@ Content-Type: ${partContentType}\r
             } else {
               delete rawInit.proxy;
             }
-            const cert = rawInit.cert ?? proxyAgent?.connectOpts?.cert;
+            const cert2 = rawInit.cert ?? proxyAgent?.connectOpts?.cert;
             const key = rawInit.key ?? proxyAgent?.connectOpts?.key;
-            if (cert && key) {
+            if (cert2 && key) {
               rawInit.tls = {
                 ...rawInit.tls,
-                cert,
+                cert: cert2,
                 key
               };
             }
@@ -49848,8 +49839,8 @@ var require_util2 = __commonJS({
 var require_common3 = __commonJS({
   "backend/node_modules/gcp-metadata/node_modules/gaxios/build/cjs/src/common.js"(exports2) {
     "use strict";
-    var __importDefault = exports2 && exports2.__importDefault || function(mod) {
-      return mod && mod.__esModule ? mod : { "default": mod };
+    var __importDefault = exports2 && exports2.__importDefault || function(mod3) {
+      return mod3 && mod3.__esModule ? mod3 : { "default": mod3 };
     };
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.GaxiosError = exports2.GAXIOS_ERROR_SYMBOL = void 0;
@@ -49857,7 +49848,7 @@ var require_common3 = __commonJS({
     var extend_1 = __importDefault(require_extend());
     var util_cjs_1 = __importDefault(require_util2());
     var pkg = util_cjs_1.default.pkg;
-    exports2.GAXIOS_ERROR_SYMBOL = /* @__PURE__ */ Symbol.for(`${pkg.name}-gaxios-error`);
+    exports2.GAXIOS_ERROR_SYMBOL = Symbol.for(`${pkg.name}-gaxios-error`);
     var GaxiosError = class _GaxiosError extends Error {
       config;
       response;
@@ -50208,8 +50199,8 @@ var require_interceptor2 = __commonJS({
 var require_gaxios2 = __commonJS({
   "backend/node_modules/gcp-metadata/node_modules/gaxios/build/cjs/src/gaxios.js"(exports2) {
     "use strict";
-    var __importDefault = exports2 && exports2.__importDefault || function(mod) {
-      return mod && mod.__esModule ? mod : { "default": mod };
+    var __importDefault = exports2 && exports2.__importDefault || function(mod3) {
+      return mod3 && mod3.__esModule ? mod3 : { "default": mod3 };
     };
     var _a;
     Object.defineProperty(exports2, "__esModule", { value: true });
@@ -50671,12 +50662,12 @@ Content-Type: ${partContentType}\r
             } else {
               delete rawInit.proxy;
             }
-            const cert = rawInit.cert ?? proxyAgent?.connectOpts?.cert;
+            const cert2 = rawInit.cert ?? proxyAgent?.connectOpts?.cert;
             const key = rawInit.key ?? proxyAgent?.connectOpts?.key;
-            if (cert && key) {
+            if (cert2 && key) {
               rawInit.tls = {
                 ...rawInit.tls,
-                cert,
+                cert: cert2,
                 key
               };
             }
@@ -52783,13 +52774,13 @@ var require_logging_utils = __commonJS({
         };
         return ownKeys(o);
       };
-      return function(mod) {
-        if (mod && mod.__esModule) return mod;
+      return function(mod3) {
+        if (mod3 && mod3.__esModule) return mod3;
         var result = {};
-        if (mod != null) {
-          for (var k = ownKeys(mod), i2 = 0; i2 < k.length; i2++) if (k[i2] !== "default") __createBinding(result, mod, k[i2]);
+        if (mod3 != null) {
+          for (var k = ownKeys(mod3), i2 = 0; i2 < k.length; i2++) if (k[i2] !== "default") __createBinding(result, mod3, k[i2]);
         }
-        __setModuleDefault(result, mod);
+        __setModuleDefault(result, mod3);
         return result;
       };
     })();
@@ -53096,13 +53087,13 @@ var require_src5 = __commonJS({
         };
         return ownKeys(o);
       };
-      return function(mod) {
-        if (mod && mod.__esModule) return mod;
+      return function(mod3) {
+        if (mod3 && mod3.__esModule) return mod3;
         var result = {};
-        if (mod != null) {
-          for (var k = ownKeys(mod), i2 = 0; i2 < k.length; i2++) if (k[i2] !== "default") __createBinding(result, mod, k[i2]);
+        if (mod3 != null) {
+          for (var k = ownKeys(mod3), i2 = 0; i2 < k.length; i2++) if (k[i2] !== "default") __createBinding(result, mod3, k[i2]);
         }
-        __setModuleDefault(result, mod);
+        __setModuleDefault(result, mod3);
         return result;
       };
     })();
@@ -54196,8 +54187,8 @@ var require_authclient = __commonJS({
        * making an RPC call, for logging purposes, as well as a string ID that can be
        * used to correlate calls and responses.
        */
-      static RequestMethodNameSymbol = /* @__PURE__ */ Symbol("request method name");
-      static RequestLogIdSymbol = /* @__PURE__ */ Symbol("request log id");
+      static RequestMethodNameSymbol = Symbol("request method name");
+      static RequestLogIdSymbol = Symbol("request log id");
       constructor(opts = {}) {
         super();
         const options = (0, util_1.originalOrCamelOptions)(opts);
@@ -54625,30 +54616,30 @@ var require_oauth2client = __commonJS({
        * @param refresh_token Existing refresh token.
        * @private
        */
-      async refreshToken(refreshToken) {
-        if (!refreshToken) {
-          return this.refreshTokenNoCache(refreshToken);
+      async refreshToken(refreshToken2) {
+        if (!refreshToken2) {
+          return this.refreshTokenNoCache(refreshToken2);
         }
-        if (this.refreshTokenPromises.has(refreshToken)) {
-          return this.refreshTokenPromises.get(refreshToken);
+        if (this.refreshTokenPromises.has(refreshToken2)) {
+          return this.refreshTokenPromises.get(refreshToken2);
         }
-        const p = this.refreshTokenNoCache(refreshToken).then((r2) => {
-          this.refreshTokenPromises.delete(refreshToken);
+        const p = this.refreshTokenNoCache(refreshToken2).then((r2) => {
+          this.refreshTokenPromises.delete(refreshToken2);
           return r2;
         }, (e2) => {
-          this.refreshTokenPromises.delete(refreshToken);
+          this.refreshTokenPromises.delete(refreshToken2);
           throw e2;
         });
-        this.refreshTokenPromises.set(refreshToken, p);
+        this.refreshTokenPromises.set(refreshToken2, p);
         return p;
       }
-      async refreshTokenNoCache(refreshToken) {
-        if (!refreshToken) {
+      async refreshTokenNoCache(refreshToken2) {
+        if (!refreshToken2) {
           throw new Error("No refresh token is set.");
         }
         const url = this.endpoints.oauth2TokenUrl.toString();
         const data = {
-          refresh_token: refreshToken,
+          refresh_token: refreshToken2,
           client_id: this._clientId,
           client_secret: this._clientSecret,
           grant_type: "refresh_token"
@@ -55052,11 +55043,11 @@ var require_oauth2client = __commonJS({
         if (!Object.prototype.hasOwnProperty.call(certs, envelope.kid)) {
           throw new Error("No pem found for envelope: " + JSON.stringify(envelope));
         }
-        const cert = certs[envelope.kid];
+        const cert2 = certs[envelope.kid];
         if (envelope.alg === "ES256") {
           signature = formatEcdsa.joseToDer(signature, "ES256").toString("base64");
         }
-        const verified = await crypto6.verify(cert, signed, signature);
+        const verified = await crypto6.verify(cert2, signed, signature);
         if (!verified) {
           throw new Error("Invalid token signature: " + jwt);
         }
@@ -56764,11 +56755,11 @@ var require_refreshclient = __commonJS({
        * @param eagerRefreshThresholdMillis **@DEPRECATED**. Provide a {@link UserRefreshClientOptions `UserRefreshClientOptions`} object in the first parameter instead.
        * @param forceRefreshOnFailure **@DEPRECATED**. Provide a {@link UserRefreshClientOptions `UserRefreshClientOptions`} object in the first parameter instead.
        */
-      constructor(optionsOrClientId, clientSecret, refreshToken, eagerRefreshThresholdMillis, forceRefreshOnFailure) {
+      constructor(optionsOrClientId, clientSecret, refreshToken2, eagerRefreshThresholdMillis, forceRefreshOnFailure) {
         const opts = optionsOrClientId && typeof optionsOrClientId === "object" ? optionsOrClientId : {
           clientId: optionsOrClientId,
           clientSecret,
-          refreshToken,
+          refreshToken: refreshToken2,
           eagerRefreshThresholdMillis,
           forceRefreshOnFailure
         };
@@ -57913,10 +57904,10 @@ var require_certificatesubjecttokensupplier = __commonJS({
        * @returns An object containing the cert content and key content in buffer format.
        */
       async #getKeyAndCert(certPath, keyPath) {
-        let cert, key;
+        let cert2, key;
         try {
-          cert = await fs5.promises.readFile(certPath);
-          new crypto_1.X509Certificate(cert);
+          cert2 = await fs5.promises.readFile(certPath);
+          new crypto_1.X509Certificate(cert2);
         } catch (err) {
           const message = err instanceof Error ? err.message : String(err);
           throw new CertificateSourceUnavailableError(`Failed to read certificate file at ${certPath}: ${message}`);
@@ -57928,7 +57919,7 @@ var require_certificatesubjecttokensupplier = __commonJS({
           const message = err instanceof Error ? err.message : String(err);
           throw new CertificateSourceUnavailableError(`Failed to read private key file at ${keyPath}: ${message}`);
         }
-        return { cert, key };
+        return { cert: cert2, key };
       }
       /**
        * Reads the leaf certificate and trust chain, combines them,
@@ -57960,7 +57951,7 @@ var require_certificatesubjecttokensupplier = __commonJS({
           } else {
             throw new InvalidConfigurationError(`Leaf certificate exists in the trust chain but is not the first entry (found at index ${leafIndex}).`);
           }
-          return JSON.stringify(finalChain.map((cert) => cert.raw.toString("base64")));
+          return JSON.stringify(finalChain.map((cert2) => cert2.raw.toString("base64")));
         } catch (err) {
           if (err instanceof InvalidConfigurationError)
             throw err;
@@ -58991,7 +58982,7 @@ var require_externalAccountAuthorizedUserClient = __commonJS({
        * @return A promise that resolves with the token refresh response containing
        *   the requested access token and its expiration time.
        */
-      async refreshToken(refreshToken, headers) {
+      async refreshToken(refreshToken2, headers) {
         const opts = {
           ..._ExternalAccountAuthorizedUserHandler.RETRY_CONFIG,
           url: this.#tokenRefreshEndpoint,
@@ -58999,7 +58990,7 @@ var require_externalAccountAuthorizedUserClient = __commonJS({
           headers,
           data: new URLSearchParams({
             grant_type: "refresh_token",
-            refresh_token: refreshToken
+            refresh_token: refreshToken2
           }),
           responseType: "json"
         };
@@ -59414,7 +59405,7 @@ var require_gdchclient = __commonJS({
           }
         };
       }
-      [/* @__PURE__ */ Symbol.for("nodejs.util.inspect.custom")]() {
+      [Symbol.for("nodejs.util.inspect.custom")]() {
         return this.toJSON();
       }
       base64UrlEncode(str) {
@@ -60669,7 +60660,7 @@ var require_error = __commonJS({
         data: resp.isJson() ? resp.data : resp.text
       };
     }
-    var FirebaseError = class extends Error {
+    var FirebaseError2 = class extends Error {
       /**
        * @param errorInfo - The error information (code and message).
        */
@@ -60721,7 +60712,7 @@ var require_error = __commonJS({
         return json;
       }
     };
-    exports2.FirebaseError = FirebaseError;
+    exports2.FirebaseError = FirebaseError2;
   }
 });
 
@@ -60732,7 +60723,7 @@ var require_error2 = __commonJS({
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.AppErrorCode = exports2.FirebaseAppError = void 0;
     var error_1 = require_error();
-    var FirebaseAppError = class extends error_1.FirebaseError {
+    var FirebaseAppError2 = class extends error_1.FirebaseError {
       /**
        * @param info - The error code info.
        * @param message - The error message. This will override the default message if provided.
@@ -60747,7 +60738,7 @@ var require_error2 = __commonJS({
         this.codePrefix = "app";
       }
     };
-    exports2.FirebaseAppError = FirebaseAppError;
+    exports2.FirebaseAppError = FirebaseAppError2;
     exports2.AppErrorCode = {
       APP_DELETED: "app-deleted",
       DUPLICATE_APP: "duplicate-app",
@@ -61208,13 +61199,13 @@ var require_credential_internal = __commonJS({
         }
       }
       static validateFromJSON(json) {
-        const { client_id: clientId, client_secret: clientSecret, refresh_token: refreshToken, type } = json["source_credentials"];
+        const { client_id: clientId, client_secret: clientSecret, refresh_token: refreshToken2, type } = json["source_credentials"];
         let errorMessage;
         if (!util.isNonEmptyString(clientId)) {
           errorMessage = 'Impersonated Service Account must contain a "source_credentials.client_id" property.';
         } else if (!util.isNonEmptyString(clientSecret)) {
           errorMessage = 'Impersonated Service Account must contain a "source_credentials.client_secret" property.';
-        } else if (!util.isNonEmptyString(refreshToken)) {
+        } else if (!util.isNonEmptyString(refreshToken2)) {
           errorMessage = 'Impersonated Service Account must contain a "source_credentials.refresh_token" property.';
         } else if (!util.isNonEmptyString(type)) {
           errorMessage = 'Impersonated Service Account must contain a "source_credentials.type" property.';
@@ -62013,10 +62004,10 @@ var require_lifecycle = __commonJS({
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.FIREBASE_CONFIG_VAR = exports2.defaultAppStore = exports2.AppStore = void 0;
-    exports2.initializeApp = initializeApp;
-    exports2.getApp = getApp;
-    exports2.getApps = getApps;
-    exports2.deleteApp = deleteApp;
+    exports2.initializeApp = initializeApp2;
+    exports2.getApp = getApp2;
+    exports2.getApps = getApps2;
+    exports2.deleteApp = deleteApp2;
     var fs5 = __require("fs");
     var validator = require_validator();
     var error_1 = require_error2();
@@ -62078,7 +62069,7 @@ var require_lifecycle = __commonJS({
         if (typeof app2 !== "object" || app2 === null || !("options" in app2)) {
           throw new error_1.FirebaseAppError({ code: error_1.AppErrorCode.INVALID_ARGUMENT, message: "Invalid app argument." });
         }
-        const existingApp = getApp(app2.name);
+        const existingApp = getApp2(app2.name);
         return existingApp.delete();
       }
       clearAllApps() {
@@ -62132,16 +62123,16 @@ var require_lifecycle = __commonJS({
       }
     }
     exports2.defaultAppStore = new AppStore();
-    function initializeApp(options, appName = DEFAULT_APP_NAME) {
+    function initializeApp2(options, appName = DEFAULT_APP_NAME) {
       return exports2.defaultAppStore.initializeApp(options, appName);
     }
-    function getApp(appName = DEFAULT_APP_NAME) {
+    function getApp2(appName = DEFAULT_APP_NAME) {
       return exports2.defaultAppStore.getApp(appName);
     }
-    function getApps() {
+    function getApps2() {
       return exports2.defaultAppStore.getApps();
     }
-    function deleteApp(app2) {
+    function deleteApp2(app2) {
       return exports2.defaultAppStore.deleteApp(app2);
     }
     exports2.FIREBASE_CONFIG_VAR = "FIREBASE_CONFIG";
@@ -62169,28 +62160,28 @@ var require_credential_factory = __commonJS({
   "backend/node_modules/firebase-admin/lib/app/credential-factory.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
-    exports2.applicationDefault = applicationDefault;
-    exports2.cert = cert;
-    exports2.refreshToken = refreshToken;
+    exports2.applicationDefault = applicationDefault2;
+    exports2.cert = cert2;
+    exports2.refreshToken = refreshToken2;
     exports2.clearGlobalAppDefaultCred = clearGlobalAppDefaultCred;
     var credential_internal_1 = require_credential_internal();
     var globalAppDefaultCred;
     var globalCertCreds = {};
     var globalRefreshTokenCreds = {};
-    function applicationDefault(httpAgent) {
+    function applicationDefault2(httpAgent) {
       if (typeof globalAppDefaultCred === "undefined") {
         globalAppDefaultCred = (0, credential_internal_1.getApplicationDefault)(httpAgent);
       }
       return globalAppDefaultCred;
     }
-    function cert(serviceAccountPathOrObject, httpAgent) {
+    function cert2(serviceAccountPathOrObject, httpAgent) {
       const stringifiedServiceAccount = JSON.stringify(serviceAccountPathOrObject);
       if (!(stringifiedServiceAccount in globalCertCreds)) {
         globalCertCreds[stringifiedServiceAccount] = new credential_internal_1.ServiceAccountCredential(serviceAccountPathOrObject, httpAgent);
       }
       return globalCertCreds[stringifiedServiceAccount];
     }
-    function refreshToken(refreshTokenPathOrObject, httpAgent) {
+    function refreshToken2(refreshTokenPathOrObject, httpAgent) {
       const stringifiedRefreshToken = JSON.stringify(refreshTokenPathOrObject);
       if (!(stringifiedRefreshToken in globalRefreshTokenCreds)) {
         globalRefreshTokenCreds[stringifiedRefreshToken] = new credential_internal_1.RefreshTokenCredential(refreshTokenPathOrObject, httpAgent);
@@ -62203,28 +62194,13 @@ var require_credential_factory = __commonJS({
   }
 });
 
-// backend/node_modules/firebase-admin/lib/index.js
-var require_lib6 = __commonJS({
-  "backend/node_modules/firebase-admin/lib/index.js"(exports2) {
+// backend/node_modules/firebase-admin/lib/app/index.js
+var require_app = __commonJS({
+  "backend/node_modules/firebase-admin/lib/app/index.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.SDK_VERSION = exports2.AppErrorCode = exports2.FirebaseAppError = exports2.FirebaseError = exports2.refreshToken = exports2.cert = exports2.applicationDefault = exports2.deleteApp = exports2.getApps = exports2.getApp = exports2.initializeApp = void 0;
     var utils_1 = require_utils6();
-    var processGlobal = typeof process !== "undefined" ? process : 0;
-    if (Object.prototype.toString.call(processGlobal) !== "[object process]") {
-      const message = `
-======== WARNING! ========
-
-firebase-admin appears to have been installed in an unsupported environment.
-This package should only be used in server-side or backend Node.js environments,
-and should not be used in web browsers or other client-side environments.
-
-Use the Firebase JS SDK for client-side Firebase integrations:
-
-https://firebase.google.com/docs/web/setup
-`;
-      console.error(message);
-    }
     var lifecycle_1 = require_lifecycle();
     Object.defineProperty(exports2, "initializeApp", { enumerable: true, get: function() {
       return lifecycle_1.initializeApp;
@@ -62260,6 +62236,4637 @@ https://firebase.google.com/docs/web/setup
       return error_2.AppErrorCode;
     } });
     exports2.SDK_VERSION = (0, utils_1.getSdkVersion)();
+  }
+});
+
+// backend/node_modules/firebase-admin/lib/messaging/error.js
+var require_error3 = __commonJS({
+  "backend/node_modules/firebase-admin/lib/messaging/error.js"(exports2) {
+    "use strict";
+    Object.defineProperty(exports2, "__esModule", { value: true });
+    exports2.FirebaseMessagingError = exports2.messagingClientErrorCode = exports2.MessagingErrorCode = void 0;
+    var error_1 = require_error();
+    var deep_copy_1 = require_deep_copy();
+    exports2.MessagingErrorCode = {
+      INVALID_ARGUMENT: "invalid-argument",
+      INVALID_RECIPIENT: "invalid-recipient",
+      INVALID_PAYLOAD: "invalid-payload",
+      INVALID_DATA_PAYLOAD_KEY: "invalid-data-payload-key",
+      PAYLOAD_SIZE_LIMIT_EXCEEDED: "payload-size-limit-exceeded",
+      INVALID_OPTIONS: "invalid-options",
+      INVALID_REGISTRATION_TOKEN: "invalid-registration-token",
+      REGISTRATION_TOKEN_NOT_REGISTERED: "registration-token-not-registered",
+      INSTALLATION_ID_NOT_REGISTERED: "installation-id-not-registered",
+      MISMATCHED_CREDENTIAL: "mismatched-credential",
+      INVALID_PACKAGE_NAME: "invalid-package-name",
+      DEVICE_MESSAGE_RATE_EXCEEDED: "device-message-rate-exceeded",
+      TOPICS_MESSAGE_RATE_EXCEEDED: "topics-message-rate-exceeded",
+      TOPICS_SUBSCRIPTION_RATE_EXCEEDED: "topics-subscription-rate-exceeded",
+      MESSAGE_RATE_EXCEEDED: "message-rate-exceeded",
+      THIRD_PARTY_AUTH_ERROR: "third-party-auth-error",
+      TOO_MANY_TOPICS: "too-many-topics",
+      AUTHENTICATION_ERROR: "authentication-error",
+      SERVER_UNAVAILABLE: "server-unavailable",
+      INTERNAL_ERROR: "internal-error",
+      UNKNOWN_ERROR: "unknown-error"
+    };
+    exports2.messagingClientErrorCode = {
+      INVALID_ARGUMENT: {
+        code: exports2.MessagingErrorCode.INVALID_ARGUMENT,
+        message: "Invalid argument provided."
+      },
+      INVALID_RECIPIENT: {
+        code: exports2.MessagingErrorCode.INVALID_RECIPIENT,
+        message: "Invalid message recipient provided."
+      },
+      INVALID_PAYLOAD: {
+        code: exports2.MessagingErrorCode.INVALID_PAYLOAD,
+        message: "Invalid message payload provided."
+      },
+      INVALID_DATA_PAYLOAD_KEY: {
+        code: exports2.MessagingErrorCode.INVALID_DATA_PAYLOAD_KEY,
+        message: "The data message payload contains an invalid key. See the reference documentation for the DataMessagePayload type for restricted keys."
+      },
+      PAYLOAD_SIZE_LIMIT_EXCEEDED: {
+        code: exports2.MessagingErrorCode.PAYLOAD_SIZE_LIMIT_EXCEEDED,
+        message: "The provided message payload exceeds the FCM size limits. See the error documentation for more details."
+      },
+      INVALID_OPTIONS: {
+        code: exports2.MessagingErrorCode.INVALID_OPTIONS,
+        message: "Invalid message options provided."
+      },
+      INVALID_REGISTRATION_TOKEN: {
+        code: exports2.MessagingErrorCode.INVALID_REGISTRATION_TOKEN,
+        message: "Invalid registration token provided. Make sure it matches the registration token the client app receives from registering with FCM."
+      },
+      REGISTRATION_TOKEN_NOT_REGISTERED: {
+        code: exports2.MessagingErrorCode.REGISTRATION_TOKEN_NOT_REGISTERED,
+        message: "The provided registration token is not registered. A previously valid registration token can be unregistered for a variety of reasons. See the error documentation for more details. Remove this registration token and stop using it to send messages."
+      },
+      INSTALLATION_ID_NOT_REGISTERED: {
+        code: exports2.MessagingErrorCode.INSTALLATION_ID_NOT_REGISTERED,
+        message: "The provided installation ID is not registered. A previously valid installation ID can be unregistered for a variety of reasons. See the error documentation for more details. Remove this installation ID and stop using it to send messages."
+      },
+      MISMATCHED_CREDENTIAL: {
+        code: exports2.MessagingErrorCode.MISMATCHED_CREDENTIAL,
+        message: "The credential used to authenticate this SDK does not have permission to send messages to the device corresponding to the provided registration token. Make sure the credential and registration token both belong to the same Firebase project."
+      },
+      INVALID_PACKAGE_NAME: {
+        code: exports2.MessagingErrorCode.INVALID_PACKAGE_NAME,
+        message: 'The message was addressed to a registration token whose package name does not match the provided "restrictedPackageName" option.'
+      },
+      DEVICE_MESSAGE_RATE_EXCEEDED: {
+        code: exports2.MessagingErrorCode.DEVICE_MESSAGE_RATE_EXCEEDED,
+        message: "The rate of messages to a particular device is too high. Reduce the number of messages sent to this device and do not immediately retry sending to this device."
+      },
+      TOPICS_MESSAGE_RATE_EXCEEDED: {
+        code: exports2.MessagingErrorCode.TOPICS_MESSAGE_RATE_EXCEEDED,
+        message: "The rate of messages to subscribers to a particular topic is too high. Reduce the number of messages sent for this topic, and do not immediately retry sending to this topic."
+      },
+      TOPICS_SUBSCRIPTION_RATE_EXCEEDED: {
+        code: exports2.MessagingErrorCode.TOPICS_SUBSCRIPTION_RATE_EXCEEDED,
+        message: "The rate of subscription management requests to a particular topic is too high. Reduce the number of requests sent for this topic, and do not immediately retry the request."
+      },
+      MESSAGE_RATE_EXCEEDED: {
+        code: exports2.MessagingErrorCode.MESSAGE_RATE_EXCEEDED,
+        message: "Sending limit exceeded for the message target."
+      },
+      THIRD_PARTY_AUTH_ERROR: {
+        code: exports2.MessagingErrorCode.THIRD_PARTY_AUTH_ERROR,
+        message: "A message targeted to an iOS device could not be sent because the required APNs SSL certificate was not uploaded or has expired. Check the validity of your development and production certificates."
+      },
+      TOO_MANY_TOPICS: {
+        code: exports2.MessagingErrorCode.TOO_MANY_TOPICS,
+        message: "The maximum number of topics the provided registration token can be subscribed to has been exceeded."
+      },
+      AUTHENTICATION_ERROR: {
+        code: exports2.MessagingErrorCode.AUTHENTICATION_ERROR,
+        message: "An error occurred when trying to authenticate to the FCM servers. Make sure the credential used to authenticate this SDK has the proper permissions. See https://firebase.google.com/docs/admin/setup for setup instructions."
+      },
+      SERVER_UNAVAILABLE: {
+        code: exports2.MessagingErrorCode.SERVER_UNAVAILABLE,
+        message: "The FCM server could not process the request in time. See the error documentation for more details."
+      },
+      INTERNAL_ERROR: {
+        code: exports2.MessagingErrorCode.INTERNAL_ERROR,
+        message: "An internal error has occurred. Please retry the request."
+      },
+      UNKNOWN_ERROR: {
+        code: exports2.MessagingErrorCode.UNKNOWN_ERROR,
+        message: "An unknown server error was returned."
+      }
+    };
+    var MESSAGING_SERVER_TO_CLIENT_CODE = {
+      /* GENERIC ERRORS */
+      // Generic invalid message parameter provided.
+      InvalidParameters: "INVALID_ARGUMENT",
+      // Mismatched sender ID.
+      MismatchSenderId: "MISMATCHED_CREDENTIAL",
+      // FCM server unavailable.
+      Unavailable: "SERVER_UNAVAILABLE",
+      // FCM server internal error.
+      InternalServerError: "INTERNAL_ERROR",
+      /* SEND ERRORS */
+      // Invalid registration token format.
+      InvalidRegistration: "INVALID_REGISTRATION_TOKEN",
+      // Registration token is not registered.
+      NotRegistered: "REGISTRATION_TOKEN_NOT_REGISTERED",
+      // Registration token does not match restricted package name.
+      InvalidPackageName: "INVALID_PACKAGE_NAME",
+      // Message payload size limit exceeded.
+      MessageTooBig: "PAYLOAD_SIZE_LIMIT_EXCEEDED",
+      // Invalid key in the data message payload.
+      InvalidDataKey: "INVALID_DATA_PAYLOAD_KEY",
+      // Invalid time to live option.
+      InvalidTtl: "INVALID_OPTIONS",
+      // Device message rate exceeded.
+      DeviceMessageRateExceeded: "DEVICE_MESSAGE_RATE_EXCEEDED",
+      // Topics message rate exceeded.
+      TopicsMessageRateExceeded: "TOPICS_MESSAGE_RATE_EXCEEDED",
+      // Invalid APNs credentials.
+      InvalidApnsCredential: "THIRD_PARTY_AUTH_ERROR",
+      /* FCM v1 canonical error codes */
+      NOT_FOUND: "REGISTRATION_TOKEN_NOT_REGISTERED",
+      PERMISSION_DENIED: "MISMATCHED_CREDENTIAL",
+      RESOURCE_EXHAUSTED: "MESSAGE_RATE_EXCEEDED",
+      UNAUTHENTICATED: "THIRD_PARTY_AUTH_ERROR",
+      /* FCM v1 new error codes */
+      APNS_AUTH_ERROR: "THIRD_PARTY_AUTH_ERROR",
+      INTERNAL: "INTERNAL_ERROR",
+      INVALID_ARGUMENT: "INVALID_ARGUMENT",
+      QUOTA_EXCEEDED: "MESSAGE_RATE_EXCEEDED",
+      SENDER_ID_MISMATCH: "MISMATCHED_CREDENTIAL",
+      THIRD_PARTY_AUTH_ERROR: "THIRD_PARTY_AUTH_ERROR",
+      UNAVAILABLE: "SERVER_UNAVAILABLE",
+      UNREGISTERED: "REGISTRATION_TOKEN_NOT_REGISTERED",
+      UNREGISTERED_FID: "INSTALLATION_ID_NOT_REGISTERED",
+      UNSPECIFIED_ERROR: "UNKNOWN_ERROR"
+    };
+    var TOPIC_MGT_SERVER_TO_CLIENT_CODE = {
+      /* TOPIC SUBSCRIPTION MANAGEMENT ERRORS */
+      NOT_FOUND: "REGISTRATION_TOKEN_NOT_REGISTERED",
+      UNREGISTERED: "REGISTRATION_TOKEN_NOT_REGISTERED",
+      INVALID_ARGUMENT: "INVALID_REGISTRATION_TOKEN",
+      TOO_MANY_TOPICS: "TOO_MANY_TOPICS",
+      RESOURCE_EXHAUSTED: "TOPICS_SUBSCRIPTION_RATE_EXCEEDED",
+      PERMISSION_DENIED: "AUTHENTICATION_ERROR",
+      DEADLINE_EXCEEDED: "SERVER_UNAVAILABLE",
+      INTERNAL: "INTERNAL_ERROR",
+      UNKNOWN: "UNKNOWN_ERROR"
+    };
+    var FirebaseMessagingError2 = class _FirebaseMessagingError extends error_1.FirebaseError {
+      /**
+       * Creates the developer-facing error corresponding to the backend error code.
+       *
+       * @param serverErrorCode - The server error code.
+       * @param [message] The error message. The default message is used
+       *     if not provided.
+       * @param [serverError] The error's raw server response.
+       * @returns The corresponding developer-facing error.
+       * @internal
+       */
+      static fromServerError(serverErrorCode, message, serverError) {
+        let clientCodeKey = "UNKNOWN_ERROR";
+        if (serverErrorCode && serverErrorCode in MESSAGING_SERVER_TO_CLIENT_CODE) {
+          clientCodeKey = MESSAGING_SERVER_TO_CLIENT_CODE[serverErrorCode];
+        }
+        const error = (0, deep_copy_1.deepCopy)(exports2.messagingClientErrorCode[clientCodeKey]);
+        error.message = message || error.message;
+        const rawData = serverError?.response?.data;
+        if (clientCodeKey === "UNKNOWN_ERROR" && typeof rawData !== "undefined") {
+          try {
+            error.message += ` Raw server response: "${typeof rawData === "string" ? rawData : JSON.stringify(rawData)}"`;
+          } catch (e2) {
+          }
+        }
+        error.cause = serverError;
+        error.httpResponse = serverError?.response ? (0, error_1.toHttpResponse)(serverError.response) : void 0;
+        return new _FirebaseMessagingError(error);
+      }
+      /**
+       * @internal
+       */
+      static fromTopicManagementServerError(serverErrorCode, message, serverError) {
+        const clientCodeKey = TOPIC_MGT_SERVER_TO_CLIENT_CODE[serverErrorCode] || "UNKNOWN_ERROR";
+        const error = (0, deep_copy_1.deepCopy)(exports2.messagingClientErrorCode[clientCodeKey]);
+        error.message = message || error.message;
+        const rawData = serverError?.response?.data;
+        if (clientCodeKey === "UNKNOWN_ERROR" && typeof rawData !== "undefined") {
+          try {
+            error.message += ` Raw server response: "${typeof rawData === "string" ? rawData : JSON.stringify(rawData)}"`;
+          } catch (e2) {
+          }
+        }
+        error.cause = serverError;
+        error.httpResponse = serverError?.response ? (0, error_1.toHttpResponse)(serverError.response) : void 0;
+        return new _FirebaseMessagingError(error);
+      }
+      /**
+       *
+       * @param info - The error code info.
+       * @param message - The error message. This will override the default message if provided.
+       */
+      constructor(info, message) {
+        super({
+          code: `messaging/${info.code}`,
+          message: message || info.message,
+          httpResponse: info.httpResponse,
+          cause: info.cause
+        });
+        this.codePrefix = "messaging";
+      }
+    };
+    exports2.FirebaseMessagingError = FirebaseMessagingError2;
+  }
+});
+
+// backend/node_modules/firebase-admin/lib/messaging/messaging-internal.js
+var require_messaging_internal = __commonJS({
+  "backend/node_modules/firebase-admin/lib/messaging/messaging-internal.js"(exports2) {
+    "use strict";
+    Object.defineProperty(exports2, "__esModule", { value: true });
+    exports2.BLACKLISTED_OPTIONS_KEYS = exports2.BLACKLISTED_DATA_PAYLOAD_KEYS = void 0;
+    exports2.validateMessage = validateMessage;
+    var index_1 = require_utils6();
+    var error_1 = require_error3();
+    var validator = require_validator();
+    exports2.BLACKLISTED_DATA_PAYLOAD_KEYS = ["from"];
+    exports2.BLACKLISTED_OPTIONS_KEYS = [
+      "condition",
+      "data",
+      "notification",
+      "registrationIds",
+      "registration_ids",
+      "to"
+    ];
+    function validateMessage(message) {
+      if (!validator.isNonNullObject(message)) {
+        throw new error_1.FirebaseMessagingError(error_1.messagingClientErrorCode.INVALID_PAYLOAD, "Message must be a non-null object");
+      }
+      const anyMessage = message;
+      if (anyMessage.topic) {
+        if (anyMessage.topic.startsWith("/topics/")) {
+          anyMessage.topic = anyMessage.topic.replace(/^\/topics\//, "");
+        }
+        if (!/^[a-zA-Z0-9-_.~%]+$/.test(anyMessage.topic)) {
+          throw new error_1.FirebaseMessagingError(error_1.messagingClientErrorCode.INVALID_PAYLOAD, "Malformed topic name");
+        }
+      }
+      const targets = [anyMessage.fid, anyMessage.token, anyMessage.topic, anyMessage.condition];
+      if (targets.filter((v) => validator.isNonEmptyString(v)).length !== 1) {
+        throw new error_1.FirebaseMessagingError(error_1.messagingClientErrorCode.INVALID_PAYLOAD, "Exactly one of fid, topic, token or condition is required");
+      }
+      validateStringMap(message.data, "data");
+      validateAndroidConfig(message.android);
+      validateWebpushConfig(message.webpush);
+      validateApnsConfig(message.apns);
+      validateFcmOptions(message.fcmOptions);
+      validateNotification(message.notification);
+    }
+    function validateStringMap(map, label) {
+      if (typeof map === "undefined") {
+        return;
+      } else if (!validator.isNonNullObject(map)) {
+        throw new error_1.FirebaseMessagingError(error_1.messagingClientErrorCode.INVALID_PAYLOAD, `${label} must be a non-null object`);
+      }
+      Object.keys(map).forEach((key) => {
+        if (!validator.isString(map[key])) {
+          throw new error_1.FirebaseMessagingError(error_1.messagingClientErrorCode.INVALID_PAYLOAD, `${label} must only contain string values`);
+        }
+      });
+    }
+    function validateWebpushConfig(config) {
+      if (typeof config === "undefined") {
+        return;
+      } else if (!validator.isNonNullObject(config)) {
+        throw new error_1.FirebaseMessagingError(error_1.messagingClientErrorCode.INVALID_PAYLOAD, "webpush must be a non-null object");
+      }
+      validateStringMap(config.headers, "webpush.headers");
+      validateStringMap(config.data, "webpush.data");
+    }
+    function validateApnsConfig(config) {
+      if (typeof config === "undefined") {
+        return;
+      } else if (!validator.isNonNullObject(config)) {
+        throw new error_1.FirebaseMessagingError(error_1.messagingClientErrorCode.INVALID_PAYLOAD, "apns must be a non-null object");
+      }
+      validateApnsLiveActivityToken(config.liveActivityToken);
+      validateStringMap(config.headers, "apns.headers");
+      validateApnsPayload(config.payload);
+      validateApnsFcmOptions(config.fcmOptions);
+      const propertyMappings = {
+        liveActivityToken: "live_activity_token"
+      };
+      (0, index_1.renameProperties)(config, propertyMappings);
+    }
+    function validateApnsLiveActivityToken(liveActivityToken) {
+      if (typeof liveActivityToken === "undefined") {
+        return;
+      } else if (!validator.isString(liveActivityToken)) {
+        throw new error_1.FirebaseMessagingError(error_1.messagingClientErrorCode.INVALID_PAYLOAD, "apns.liveActivityToken must be a string value");
+      } else if (!validator.isNonEmptyString(liveActivityToken)) {
+        throw new error_1.FirebaseMessagingError(error_1.messagingClientErrorCode.INVALID_PAYLOAD, "apns.liveActivityToken must be a non-empty string");
+      }
+    }
+    function validateApnsFcmOptions(fcmOptions) {
+      if (typeof fcmOptions === "undefined") {
+        return;
+      } else if (!validator.isNonNullObject(fcmOptions)) {
+        throw new error_1.FirebaseMessagingError(error_1.messagingClientErrorCode.INVALID_PAYLOAD, "fcmOptions must be a non-null object");
+      }
+      if (typeof fcmOptions.imageUrl !== "undefined" && !validator.isURL(fcmOptions.imageUrl)) {
+        throw new error_1.FirebaseMessagingError(error_1.messagingClientErrorCode.INVALID_PAYLOAD, "imageUrl must be a valid URL string");
+      }
+      if (typeof fcmOptions.analyticsLabel !== "undefined" && !validator.isString(fcmOptions.analyticsLabel)) {
+        throw new error_1.FirebaseMessagingError(error_1.messagingClientErrorCode.INVALID_PAYLOAD, "analyticsLabel must be a string value");
+      }
+      const propertyMappings = {
+        imageUrl: "image"
+      };
+      Object.keys(propertyMappings).forEach((key) => {
+        if (key in fcmOptions && propertyMappings[key] in fcmOptions) {
+          throw new error_1.FirebaseMessagingError(error_1.messagingClientErrorCode.INVALID_PAYLOAD, `Multiple specifications for ${key} in ApnsFcmOptions`);
+        }
+      });
+      (0, index_1.renameProperties)(fcmOptions, propertyMappings);
+    }
+    function validateFcmOptions(fcmOptions) {
+      if (typeof fcmOptions === "undefined") {
+        return;
+      } else if (!validator.isNonNullObject(fcmOptions)) {
+        throw new error_1.FirebaseMessagingError(error_1.messagingClientErrorCode.INVALID_PAYLOAD, "fcmOptions must be a non-null object");
+      }
+      if (typeof fcmOptions.analyticsLabel !== "undefined" && !validator.isString(fcmOptions.analyticsLabel)) {
+        throw new error_1.FirebaseMessagingError(error_1.messagingClientErrorCode.INVALID_PAYLOAD, "analyticsLabel must be a string value");
+      }
+    }
+    function validateNotification(notification) {
+      if (typeof notification === "undefined") {
+        return;
+      } else if (!validator.isNonNullObject(notification)) {
+        throw new error_1.FirebaseMessagingError(error_1.messagingClientErrorCode.INVALID_PAYLOAD, "notification must be a non-null object");
+      }
+      if (typeof notification.imageUrl !== "undefined" && !validator.isURL(notification.imageUrl)) {
+        throw new error_1.FirebaseMessagingError(error_1.messagingClientErrorCode.INVALID_PAYLOAD, "notification.imageUrl must be a valid URL string");
+      }
+      const propertyMappings = {
+        imageUrl: "image"
+      };
+      Object.keys(propertyMappings).forEach((key) => {
+        if (key in notification && propertyMappings[key] in notification) {
+          throw new error_1.FirebaseMessagingError(error_1.messagingClientErrorCode.INVALID_PAYLOAD, `Multiple specifications for ${key} in Notification`);
+        }
+      });
+      (0, index_1.renameProperties)(notification, propertyMappings);
+    }
+    function validateApnsPayload(payload) {
+      if (typeof payload === "undefined") {
+        return;
+      } else if (!validator.isNonNullObject(payload)) {
+        throw new error_1.FirebaseMessagingError(error_1.messagingClientErrorCode.INVALID_PAYLOAD, "apns.payload must be a non-null object");
+      }
+      validateAps(payload.aps);
+    }
+    function validateAps(aps) {
+      if (typeof aps === "undefined") {
+        return;
+      } else if (!validator.isNonNullObject(aps)) {
+        throw new error_1.FirebaseMessagingError(error_1.messagingClientErrorCode.INVALID_PAYLOAD, "apns.payload.aps must be a non-null object");
+      }
+      validateApsAlert(aps.alert);
+      validateApsSound(aps.sound);
+      const propertyMappings = {
+        contentAvailable: "content-available",
+        mutableContent: "mutable-content",
+        threadId: "thread-id"
+      };
+      Object.keys(propertyMappings).forEach((key) => {
+        if (key in aps && propertyMappings[key] in aps) {
+          throw new error_1.FirebaseMessagingError(error_1.messagingClientErrorCode.INVALID_PAYLOAD, `Multiple specifications for ${key} in Aps`);
+        }
+      });
+      (0, index_1.renameProperties)(aps, propertyMappings);
+      const contentAvailable = aps["content-available"];
+      if (typeof contentAvailable !== "undefined" && contentAvailable !== 1) {
+        if (contentAvailable === true) {
+          aps["content-available"] = 1;
+        } else {
+          delete aps["content-available"];
+        }
+      }
+      const mutableContent = aps["mutable-content"];
+      if (typeof mutableContent !== "undefined" && mutableContent !== 1) {
+        if (mutableContent === true) {
+          aps["mutable-content"] = 1;
+        } else {
+          delete aps["mutable-content"];
+        }
+      }
+    }
+    function validateApsSound(sound) {
+      if (typeof sound === "undefined" || validator.isNonEmptyString(sound)) {
+        return;
+      } else if (!validator.isNonNullObject(sound)) {
+        throw new error_1.FirebaseMessagingError(error_1.messagingClientErrorCode.INVALID_PAYLOAD, "apns.payload.aps.sound must be a non-empty string or a non-null object");
+      }
+      if (!validator.isNonEmptyString(sound.name)) {
+        throw new error_1.FirebaseMessagingError(error_1.messagingClientErrorCode.INVALID_PAYLOAD, "apns.payload.aps.sound.name must be a non-empty string");
+      }
+      const volume = sound.volume;
+      if (typeof volume !== "undefined") {
+        if (!validator.isNumber(volume)) {
+          throw new error_1.FirebaseMessagingError(error_1.messagingClientErrorCode.INVALID_PAYLOAD, "apns.payload.aps.sound.volume must be a number");
+        }
+        if (volume < 0 || volume > 1) {
+          throw new error_1.FirebaseMessagingError(error_1.messagingClientErrorCode.INVALID_PAYLOAD, "apns.payload.aps.sound.volume must be in the interval [0, 1]");
+        }
+      }
+      const soundObject = sound;
+      const key = "critical";
+      const critical = soundObject[key];
+      if (typeof critical !== "undefined" && critical !== 1) {
+        if (critical === true) {
+          soundObject[key] = 1;
+        } else {
+          delete soundObject[key];
+        }
+      }
+    }
+    function validateApsAlert(alert) {
+      if (typeof alert === "undefined" || validator.isString(alert)) {
+        return;
+      } else if (!validator.isNonNullObject(alert)) {
+        throw new error_1.FirebaseMessagingError(error_1.messagingClientErrorCode.INVALID_PAYLOAD, "apns.payload.aps.alert must be a string or a non-null object");
+      }
+      const apsAlert = alert;
+      if (validator.isNonEmptyArray(apsAlert.locArgs) && !validator.isNonEmptyString(apsAlert.locKey)) {
+        throw new error_1.FirebaseMessagingError(error_1.messagingClientErrorCode.INVALID_PAYLOAD, "apns.payload.aps.alert.locKey is required when specifying locArgs");
+      }
+      if (validator.isNonEmptyArray(apsAlert.titleLocArgs) && !validator.isNonEmptyString(apsAlert.titleLocKey)) {
+        throw new error_1.FirebaseMessagingError(error_1.messagingClientErrorCode.INVALID_PAYLOAD, "apns.payload.aps.alert.titleLocKey is required when specifying titleLocArgs");
+      }
+      if (validator.isNonEmptyArray(apsAlert.subtitleLocArgs) && !validator.isNonEmptyString(apsAlert.subtitleLocKey)) {
+        throw new error_1.FirebaseMessagingError(error_1.messagingClientErrorCode.INVALID_PAYLOAD, "apns.payload.aps.alert.subtitleLocKey is required when specifying subtitleLocArgs");
+      }
+      const propertyMappings = {
+        locKey: "loc-key",
+        locArgs: "loc-args",
+        titleLocKey: "title-loc-key",
+        titleLocArgs: "title-loc-args",
+        subtitleLocKey: "subtitle-loc-key",
+        subtitleLocArgs: "subtitle-loc-args",
+        actionLocKey: "action-loc-key",
+        launchImage: "launch-image"
+      };
+      (0, index_1.renameProperties)(apsAlert, propertyMappings);
+    }
+    function validateAndroidConfig(config) {
+      if (typeof config === "undefined") {
+        return;
+      } else if (!validator.isNonNullObject(config)) {
+        throw new error_1.FirebaseMessagingError(error_1.messagingClientErrorCode.INVALID_PAYLOAD, "android must be a non-null object");
+      }
+      if (typeof config.ttl !== "undefined") {
+        if (!validator.isNumber(config.ttl) || config.ttl < 0) {
+          throw new error_1.FirebaseMessagingError(error_1.messagingClientErrorCode.INVALID_PAYLOAD, "TTL must be a non-negative duration in milliseconds");
+        }
+        const duration = (0, index_1.transformMillisecondsToSecondsString)(config.ttl);
+        config.ttl = duration;
+      }
+      validateStringMap(config.data, "android.data");
+      validateAndroidNotification(config.notification);
+      validateAndroidFcmOptions(config.fcmOptions);
+      const propertyMappings = {
+        collapseKey: "collapse_key",
+        restrictedPackageName: "restricted_package_name",
+        directBootOk: "direct_boot_ok",
+        bandwidthConstrainedOk: "bandwidth_constrained_ok",
+        restrictedSatelliteOk: "restricted_satellite_ok"
+      };
+      (0, index_1.renameProperties)(config, propertyMappings);
+    }
+    function validateAndroidNotification(notification) {
+      if (typeof notification === "undefined") {
+        return;
+      } else if (!validator.isNonNullObject(notification)) {
+        throw new error_1.FirebaseMessagingError(error_1.messagingClientErrorCode.INVALID_PAYLOAD, "android.notification must be a non-null object");
+      }
+      if (typeof notification.color !== "undefined" && !/^#[0-9a-fA-F]{6}$/.test(notification.color)) {
+        throw new error_1.FirebaseMessagingError(error_1.messagingClientErrorCode.INVALID_PAYLOAD, "android.notification.color must be in the form #RRGGBB");
+      }
+      if (validator.isNonEmptyArray(notification.bodyLocArgs) && !validator.isNonEmptyString(notification.bodyLocKey)) {
+        throw new error_1.FirebaseMessagingError(error_1.messagingClientErrorCode.INVALID_PAYLOAD, "android.notification.bodyLocKey is required when specifying bodyLocArgs");
+      }
+      if (validator.isNonEmptyArray(notification.titleLocArgs) && !validator.isNonEmptyString(notification.titleLocKey)) {
+        throw new error_1.FirebaseMessagingError(error_1.messagingClientErrorCode.INVALID_PAYLOAD, "android.notification.titleLocKey is required when specifying titleLocArgs");
+      }
+      if (typeof notification.imageUrl !== "undefined" && !validator.isURL(notification.imageUrl)) {
+        throw new error_1.FirebaseMessagingError(error_1.messagingClientErrorCode.INVALID_PAYLOAD, "android.notification.imageUrl must be a valid URL string");
+      }
+      if (typeof notification.eventTimestamp !== "undefined") {
+        if (!(notification.eventTimestamp instanceof Date)) {
+          throw new error_1.FirebaseMessagingError(error_1.messagingClientErrorCode.INVALID_PAYLOAD, "android.notification.eventTimestamp must be a valid `Date` object");
+        }
+        const zuluTimestamp = notification.eventTimestamp.toISOString();
+        notification.eventTimestamp = zuluTimestamp;
+      }
+      if (typeof notification.vibrateTimingsMillis !== "undefined") {
+        if (!validator.isNonEmptyArray(notification.vibrateTimingsMillis)) {
+          throw new error_1.FirebaseMessagingError(error_1.messagingClientErrorCode.INVALID_PAYLOAD, "android.notification.vibrateTimingsMillis must be a non-empty array of numbers");
+        }
+        const vibrateTimings = [];
+        notification.vibrateTimingsMillis.forEach((value) => {
+          if (!validator.isNumber(value) || value < 0) {
+            throw new error_1.FirebaseMessagingError(error_1.messagingClientErrorCode.INVALID_PAYLOAD, "android.notification.vibrateTimingsMillis must be non-negative durations in milliseconds");
+          }
+          const duration = (0, index_1.transformMillisecondsToSecondsString)(value);
+          vibrateTimings.push(duration);
+        });
+        notification.vibrateTimingsMillis = vibrateTimings;
+      }
+      if (typeof notification.priority !== "undefined") {
+        const priority = "PRIORITY_" + notification.priority.toUpperCase();
+        notification.priority = priority;
+      }
+      if (typeof notification.proxy !== "undefined") {
+        const proxy = notification.proxy.toUpperCase();
+        notification.proxy = proxy;
+      }
+      if (typeof notification.visibility !== "undefined") {
+        const visibility = notification.visibility.toUpperCase();
+        notification.visibility = visibility;
+      }
+      validateLightSettings(notification.lightSettings);
+      const propertyMappings = {
+        clickAction: "click_action",
+        bodyLocKey: "body_loc_key",
+        bodyLocArgs: "body_loc_args",
+        titleLocKey: "title_loc_key",
+        titleLocArgs: "title_loc_args",
+        channelId: "channel_id",
+        imageUrl: "image",
+        eventTimestamp: "event_time",
+        localOnly: "local_only",
+        priority: "notification_priority",
+        vibrateTimingsMillis: "vibrate_timings",
+        defaultVibrateTimings: "default_vibrate_timings",
+        defaultSound: "default_sound",
+        lightSettings: "light_settings",
+        defaultLightSettings: "default_light_settings",
+        notificationCount: "notification_count"
+      };
+      (0, index_1.renameProperties)(notification, propertyMappings);
+    }
+    function validateLightSettings(lightSettings) {
+      if (typeof lightSettings === "undefined") {
+        return;
+      } else if (!validator.isNonNullObject(lightSettings)) {
+        throw new error_1.FirebaseMessagingError(error_1.messagingClientErrorCode.INVALID_PAYLOAD, "android.notification.lightSettings must be a non-null object");
+      }
+      if (!validator.isNumber(lightSettings.lightOnDurationMillis) || lightSettings.lightOnDurationMillis < 0) {
+        throw new error_1.FirebaseMessagingError(error_1.messagingClientErrorCode.INVALID_PAYLOAD, "android.notification.lightSettings.lightOnDurationMillis must be a non-negative duration in milliseconds");
+      }
+      const durationOn = (0, index_1.transformMillisecondsToSecondsString)(lightSettings.lightOnDurationMillis);
+      lightSettings.lightOnDurationMillis = durationOn;
+      if (!validator.isNumber(lightSettings.lightOffDurationMillis) || lightSettings.lightOffDurationMillis < 0) {
+        throw new error_1.FirebaseMessagingError(error_1.messagingClientErrorCode.INVALID_PAYLOAD, "android.notification.lightSettings.lightOffDurationMillis must be a non-negative duration in milliseconds");
+      }
+      const durationOff = (0, index_1.transformMillisecondsToSecondsString)(lightSettings.lightOffDurationMillis);
+      lightSettings.lightOffDurationMillis = durationOff;
+      if (!validator.isString(lightSettings.color) || !/^#[0-9a-fA-F]{6}$/.test(lightSettings.color) && !/^#[0-9a-fA-F]{8}$/.test(lightSettings.color)) {
+        throw new error_1.FirebaseMessagingError(error_1.messagingClientErrorCode.INVALID_PAYLOAD, "android.notification.lightSettings.color must be in the form #RRGGBB or #RRGGBBAA format");
+      }
+      const colorString = lightSettings.color.length === 7 ? lightSettings.color + "FF" : lightSettings.color;
+      const rgb = /^#?([0-9a-fA-F]{2})([0-9a-fA-F]{2})([0-9a-fA-F]{2})([0-9a-fA-F]{2})$/i.exec(colorString);
+      if (!rgb || rgb.length < 4) {
+        throw new error_1.FirebaseMessagingError(error_1.messagingClientErrorCode.INTERNAL_ERROR, "regex to extract rgba values from " + colorString + " failed.");
+      }
+      const color = {
+        red: parseInt(rgb[1], 16) / 255,
+        green: parseInt(rgb[2], 16) / 255,
+        blue: parseInt(rgb[3], 16) / 255,
+        alpha: parseInt(rgb[4], 16) / 255
+      };
+      lightSettings.color = color;
+      const propertyMappings = {
+        lightOnDurationMillis: "light_on_duration",
+        lightOffDurationMillis: "light_off_duration"
+      };
+      (0, index_1.renameProperties)(lightSettings, propertyMappings);
+    }
+    function validateAndroidFcmOptions(fcmOptions) {
+      if (typeof fcmOptions === "undefined") {
+        return;
+      } else if (!validator.isNonNullObject(fcmOptions)) {
+        throw new error_1.FirebaseMessagingError(error_1.messagingClientErrorCode.INVALID_PAYLOAD, "fcmOptions must be a non-null object");
+      }
+      if (typeof fcmOptions.analyticsLabel !== "undefined" && !validator.isString(fcmOptions.analyticsLabel)) {
+        throw new error_1.FirebaseMessagingError(error_1.messagingClientErrorCode.INVALID_PAYLOAD, "analyticsLabel must be a string value");
+      }
+    }
+  }
+});
+
+// backend/node_modules/@fastify/busboy/deps/streamsearch/sbmh.js
+var require_sbmh = __commonJS({
+  "backend/node_modules/@fastify/busboy/deps/streamsearch/sbmh.js"(exports2, module2) {
+    "use strict";
+    var { EventEmitter } = __require("node:events");
+    var { inherits: inherits2 } = __require("node:util");
+    function SBMH(needle) {
+      if (typeof needle === "string") {
+        needle = Buffer.from(needle);
+      }
+      if (!Buffer.isBuffer(needle)) {
+        throw new TypeError("The needle has to be a String or a Buffer.");
+      }
+      const needleLength = needle.length;
+      const needleLastCharIndex = needleLength - 1;
+      if (needleLength === 0) {
+        throw new Error("The needle cannot be an empty String/Buffer.");
+      }
+      if (needleLength > 256) {
+        throw new Error("The needle cannot have a length bigger than 256.");
+      }
+      this.maxMatches = Infinity;
+      this.matches = 0;
+      this._occ = new Uint16Array(256).fill(needleLength);
+      this._lookbehind_size = 0;
+      this._needle = needle;
+      this._bufpos = 0;
+      this._lookbehind = Buffer.alloc(needleLastCharIndex);
+      for (var i2 = 0; i2 < needleLastCharIndex; ++i2) {
+        this._occ[needle[i2]] = needleLastCharIndex - i2;
+      }
+    }
+    inherits2(SBMH, EventEmitter);
+    SBMH.prototype.reset = function() {
+      this._lookbehind_size = 0;
+      this.matches = 0;
+      this._bufpos = 0;
+    };
+    SBMH.prototype.push = function(chunk, pos) {
+      if (!Buffer.isBuffer(chunk)) {
+        chunk = Buffer.from(chunk, "binary");
+      }
+      const chlen = chunk.length;
+      this._bufpos = pos || 0;
+      let r2;
+      while (r2 !== chlen && this.matches < this.maxMatches) {
+        r2 = this._sbmh_feed(chunk);
+      }
+      return r2;
+    };
+    SBMH.prototype._sbmh_feed = function(data) {
+      const len = data.length;
+      const needle = this._needle;
+      const needleLength = needle.length;
+      const needleLastCharIndex = needleLength - 1;
+      const needleLastChar = needle[needleLastCharIndex];
+      let pos = -this._lookbehind_size;
+      let ch;
+      if (pos < 0) {
+        while (pos < 0 && pos <= len - needleLength) {
+          ch = data[pos + needleLastCharIndex];
+          if (ch === needleLastChar && this._sbmh_memcmp(data, pos, needleLastCharIndex)) {
+            this._lookbehind_size = 0;
+            ++this.matches;
+            this.emit("info", true);
+            return this._bufpos = pos + needleLength;
+          }
+          pos += this._occ[ch];
+        }
+        while (pos < 0 && !this._sbmh_memcmp(data, pos, len - pos)) {
+          ++pos;
+        }
+        if (pos >= 0) {
+          this.emit("info", false, this._lookbehind, 0, this._lookbehind_size);
+          this._lookbehind_size = 0;
+        } else {
+          const bytesToCutOff = this._lookbehind_size + pos;
+          if (bytesToCutOff > 0) {
+            this.emit("info", false, this._lookbehind, 0, bytesToCutOff);
+          }
+          this._lookbehind_size -= bytesToCutOff;
+          this._lookbehind.copy(this._lookbehind, 0, bytesToCutOff, this._lookbehind_size);
+          data.copy(this._lookbehind, this._lookbehind_size);
+          this._lookbehind_size += len;
+          this._bufpos = len;
+          return len;
+        }
+      }
+      pos = data.indexOf(needle, pos + this._bufpos);
+      if (pos !== -1) {
+        ++this.matches;
+        if (pos === 0) {
+          this.emit("info", true);
+        } else {
+          this.emit("info", true, data, this._bufpos, pos);
+        }
+        return this._bufpos = pos + needleLength;
+      }
+      pos = len - needleLastCharIndex;
+      if (pos < 0) {
+        pos = 0;
+      }
+      while (pos !== len && (data[pos] !== needle[0] || Buffer.compare(
+        data.subarray(pos + 1, len),
+        needle.subarray(1, len - pos)
+      ) !== 0)) {
+        ++pos;
+      }
+      if (pos !== len) {
+        data.copy(this._lookbehind, 0, pos, len);
+        this._lookbehind_size = len - pos;
+      }
+      if (pos !== 0) {
+        this.emit("info", false, data, this._bufpos, pos);
+      }
+      this._bufpos = len;
+      return len;
+    };
+    SBMH.prototype._sbmh_lookup_char = function(data, pos) {
+      return pos < 0 ? this._lookbehind[this._lookbehind_size + pos] : data[pos];
+    };
+    SBMH.prototype._sbmh_memcmp = function(data, pos, len) {
+      for (var i2 = 0; i2 < len; ++i2) {
+        if (this._sbmh_lookup_char(data, pos + i2) !== this._needle[i2]) {
+          return false;
+        }
+      }
+      return true;
+    };
+    module2.exports = SBMH;
+  }
+});
+
+// backend/node_modules/@fastify/busboy/deps/dicer/lib/PartStream.js
+var require_PartStream = __commonJS({
+  "backend/node_modules/@fastify/busboy/deps/dicer/lib/PartStream.js"(exports2, module2) {
+    "use strict";
+    var inherits2 = __require("node:util").inherits;
+    var ReadableStream2 = __require("node:stream").Readable;
+    function PartStream(opts) {
+      ReadableStream2.call(this, opts);
+    }
+    inherits2(PartStream, ReadableStream2);
+    PartStream.prototype._read = function(n) {
+    };
+    module2.exports = PartStream;
+  }
+});
+
+// backend/node_modules/@fastify/busboy/lib/utils/getLimit.js
+var require_getLimit = __commonJS({
+  "backend/node_modules/@fastify/busboy/lib/utils/getLimit.js"(exports2, module2) {
+    "use strict";
+    module2.exports = function getLimit(limits, name, defaultLimit) {
+      if (!limits || limits[name] === void 0 || limits[name] === null) {
+        return defaultLimit;
+      }
+      if (typeof limits[name] !== "number" || isNaN(limits[name])) {
+        throw new TypeError("Limit " + name + " is not a valid number");
+      }
+      return limits[name];
+    };
+  }
+});
+
+// backend/node_modules/@fastify/busboy/deps/dicer/lib/HeaderParser.js
+var require_HeaderParser = __commonJS({
+  "backend/node_modules/@fastify/busboy/deps/dicer/lib/HeaderParser.js"(exports2, module2) {
+    "use strict";
+    var EventEmitter = __require("node:events").EventEmitter;
+    var inherits2 = __require("node:util").inherits;
+    var getLimit = require_getLimit();
+    var B_DCRLF = Buffer.from("\r\n\r\n");
+    var S_DCRLF = "\r\n\r\n";
+    function HeaderParser(cfg) {
+      EventEmitter.call(this);
+      cfg = cfg || {};
+      this.nread = 0;
+      this.maxed = false;
+      this.dropped = 0;
+      this.npairs = 0;
+      this.maxHeaderPairs = getLimit(cfg, "maxHeaderPairs", 2e3);
+      this.maxHeaderSize = getLimit(cfg, "maxHeaderSize", 80 * 1024);
+      this.buffer = "";
+      this.header = /* @__PURE__ */ Object.create(null);
+      this.finished = false;
+      this.tail = "";
+    }
+    inherits2(HeaderParser, EventEmitter);
+    HeaderParser.prototype.push = function(data) {
+      if (!Buffer.isBuffer(data)) {
+        data = Buffer.from(data, "binary");
+      }
+      let end = data.length;
+      let appendEnd = data.length;
+      let found = false;
+      let splitTail = 0;
+      const tail = this.tail;
+      for (let i2 = tail.length; i2 > 0; --i2) {
+        if (tail.endsWith(S_DCRLF.slice(0, i2))) {
+          let matched = data.length >= S_DCRLF.length - i2;
+          for (let j = i2; matched && j < S_DCRLF.length; ++j) {
+            matched = data[j - i2] === S_DCRLF.charCodeAt(j);
+          }
+          if (matched) {
+            end = S_DCRLF.length - i2;
+            appendEnd = 0;
+            splitTail = i2;
+            found = true;
+            break;
+          }
+        }
+      }
+      if (!found) {
+        const pos = data.indexOf(B_DCRLF);
+        if (pos !== -1) {
+          end = pos + B_DCRLF.length;
+          appendEnd = pos;
+          found = true;
+        }
+      }
+      if (!found) {
+        this.tail = data.length >= 3 ? data.toString("binary", data.length - 3) : (tail + data.toString("binary")).slice(-3);
+      } else {
+        this.tail = "";
+      }
+      if (appendEnd !== 0 && !this.maxed) {
+        const remaining = this.maxHeaderSize - this.nread;
+        if (appendEnd >= remaining) {
+          this.buffer += data.toString("binary", 0, remaining);
+          this.nread = this.maxHeaderSize;
+          this.maxed = true;
+          this.dropped = appendEnd - remaining;
+        } else {
+          this.buffer += data.toString("binary", 0, appendEnd);
+          this.nread += appendEnd;
+        }
+      } else {
+        this.dropped += appendEnd;
+      }
+      if (found) {
+        const buffered = splitTail - this.dropped;
+        if (buffered > 0) {
+          this.buffer = this.buffer.slice(0, this.buffer.length - buffered);
+        }
+        this._finish();
+        return end;
+      }
+    };
+    HeaderParser.prototype.reset = function() {
+      this.finished = false;
+      this.nread = this.npairs = 0;
+      this.maxed = false;
+      this.buffer = "";
+      this.header = /* @__PURE__ */ Object.create(null);
+      this.tail = "";
+      this.dropped = 0;
+    };
+    HeaderParser.prototype._finish = function() {
+      if (this.buffer) {
+        this._parseHeader();
+      }
+      const header = this.header;
+      this.header = /* @__PURE__ */ Object.create(null);
+      this.buffer = "";
+      this.tail = "";
+      this.finished = true;
+      this.nread = this.npairs = 0;
+      this.maxed = false;
+      this.dropped = 0;
+      this.emit("header", header);
+    };
+    HeaderParser.prototype._parseHeader = function() {
+      if (this.npairs === this.maxHeaderPairs) {
+        return;
+      }
+      const buffer = this.buffer;
+      let h2;
+      let lineStart = 0;
+      while (lineStart < buffer.length) {
+        let lineEnd = buffer.indexOf("\r\n", lineStart);
+        if (lineEnd === -1) {
+          lineEnd = buffer.length;
+        }
+        if (lineEnd === lineStart) {
+          lineStart = lineEnd + 2;
+          continue;
+        }
+        const line = buffer.slice(lineStart, lineEnd);
+        if (line.includes("\r") || line.includes("\n")) {
+          return;
+        }
+        if ((buffer[lineStart] === "	" || buffer[lineStart] === " ") && h2) {
+          this.header[h2][this.header[h2].length - 1] += buffer.slice(lineStart, lineEnd);
+          lineStart = lineEnd + 2;
+          continue;
+        }
+        const posColon = buffer.indexOf(":", lineStart);
+        if (posColon === -1 || posColon === lineStart || posColon > lineEnd) {
+          return;
+        }
+        h2 = buffer.slice(lineStart, posColon).toLowerCase();
+        let valueStart = posColon + 1;
+        if (buffer[valueStart] === " " || buffer[valueStart] === "	") {
+          ++valueStart;
+        }
+        const values = this.header[h2] || (this.header[h2] = []);
+        values.push(buffer.slice(valueStart, lineEnd));
+        if (++this.npairs === this.maxHeaderPairs) {
+          break;
+        }
+        lineStart = lineEnd + 2;
+      }
+    };
+    module2.exports = HeaderParser;
+  }
+});
+
+// backend/node_modules/@fastify/busboy/deps/dicer/lib/Dicer.js
+var require_Dicer = __commonJS({
+  "backend/node_modules/@fastify/busboy/deps/dicer/lib/Dicer.js"(exports2, module2) {
+    "use strict";
+    var WritableStream = __require("node:stream").Writable;
+    var inherits2 = __require("node:util").inherits;
+    var StreamSearch = require_sbmh();
+    var PartStream = require_PartStream();
+    var HeaderParser = require_HeaderParser();
+    var DASH = 45;
+    var B_ONEDASH = Buffer.from("-");
+    var B_CRLF = Buffer.from("\r\n");
+    var EMPTY_FN = function() {
+    };
+    function Dicer(cfg) {
+      if (!(this instanceof Dicer)) {
+        return new Dicer(cfg);
+      }
+      WritableStream.call(this, cfg);
+      if (!cfg || !cfg.headerFirst && typeof cfg.boundary !== "string") {
+        throw new TypeError("Boundary required");
+      }
+      if (typeof cfg.boundary === "string") {
+        this.setBoundary(cfg.boundary);
+      } else {
+        this._bparser = void 0;
+      }
+      this._headerFirst = cfg.headerFirst;
+      this._dashes = 0;
+      this._parts = 0;
+      this._finished = false;
+      this._realFinish = false;
+      this._isPreamble = true;
+      this._justMatched = false;
+      this._firstWrite = true;
+      this._inHeader = true;
+      this._part = void 0;
+      this._cb = void 0;
+      this._ignoreData = false;
+      this._partOpts = { highWaterMark: cfg.partHwm };
+      this._pause = false;
+      const self2 = this;
+      this._hparser = new HeaderParser(cfg);
+      this._hparser.on("header", function(header) {
+        self2._inHeader = false;
+        self2._part.emit("header", header);
+      });
+    }
+    inherits2(Dicer, WritableStream);
+    Dicer.prototype.emit = function(ev) {
+      if (ev === "finish" && !this._realFinish) {
+        if (!this._finished) {
+          const self2 = this;
+          process.nextTick(function() {
+            self2.emit("error", new Error("Unexpected end of multipart data"));
+            if (self2._part && !self2._ignoreData) {
+              const type = self2._isPreamble ? "Preamble" : "Part";
+              self2._part.emit("error", new Error(type + " terminated early due to unexpected end of multipart data"));
+              self2._part.push(null);
+              process.nextTick(function() {
+                self2._realFinish = true;
+                self2.emit("finish");
+                self2._realFinish = false;
+              });
+              return;
+            }
+            self2._realFinish = true;
+            self2.emit("finish");
+            self2._realFinish = false;
+          });
+        }
+      } else {
+        WritableStream.prototype.emit.apply(this, arguments);
+      }
+    };
+    Dicer.prototype._write = function(data, encoding, cb) {
+      if (!this._hparser && !this._bparser) {
+        return cb();
+      }
+      if (this._headerFirst && this._isPreamble) {
+        if (!this._part) {
+          this._part = new PartStream(this._partOpts);
+          if (this.listenerCount("preamble") !== 0) {
+            this.emit("preamble", this._part);
+          } else {
+            this._ignore();
+          }
+        }
+        const r2 = this._hparser.push(data);
+        if (!this._inHeader && r2 !== void 0 && r2 < data.length) {
+          data = data.slice(r2);
+        } else {
+          return cb();
+        }
+      }
+      if (this._firstWrite) {
+        this._bparser.push(B_CRLF);
+        this._firstWrite = false;
+      }
+      this._bparser.push(data);
+      if (this._pause) {
+        this._cb = cb;
+      } else {
+        cb();
+      }
+    };
+    Dicer.prototype.reset = function() {
+      this._part = void 0;
+      this._bparser = void 0;
+      this._hparser = void 0;
+    };
+    Dicer.prototype.setBoundary = function(boundary) {
+      const self2 = this;
+      this._bparser = new StreamSearch("\r\n--" + boundary);
+      this._bparser.on("info", function(isMatch, data, start, end) {
+        self2._oninfo(isMatch, data, start, end);
+      });
+    };
+    Dicer.prototype._ignore = function() {
+      if (this._part && !this._ignoreData) {
+        this._ignoreData = true;
+        this._part.on("error", EMPTY_FN);
+        this._part.resume();
+      }
+    };
+    Dicer.prototype._oninfo = function(isMatch, data, start, end) {
+      let buf;
+      const self2 = this;
+      let i2 = 0;
+      let r2;
+      let shouldWriteMore = true;
+      if (!this._part && this._justMatched && data) {
+        while (this._dashes < 2 && start + i2 < end) {
+          if (data[start + i2] === DASH) {
+            ++i2;
+            ++this._dashes;
+          } else {
+            if (this._dashes) {
+              buf = B_ONEDASH;
+            }
+            this._dashes = 0;
+            break;
+          }
+        }
+        if (this._dashes === 2) {
+          if (start + i2 < end && this.listenerCount("trailer") !== 0) {
+            this.emit("trailer", data.slice(start + i2, end));
+          }
+          this.reset();
+          this._finished = true;
+          if (self2._parts === 0) {
+            self2._realFinish = true;
+            self2.emit("finish");
+            self2._realFinish = false;
+          }
+        }
+        if (this._dashes) {
+          return;
+        }
+      }
+      if (this._justMatched) {
+        this._justMatched = false;
+      }
+      if (!this._part) {
+        this._part = new PartStream(this._partOpts);
+        this._part._read = function(n) {
+          self2._unpause();
+        };
+        if (this._isPreamble && this.listenerCount("preamble") !== 0) {
+          this.emit("preamble", this._part);
+        } else if (this._isPreamble !== true && this.listenerCount("part") !== 0) {
+          this.emit("part", this._part);
+        } else {
+          this._ignore();
+        }
+        if (!this._isPreamble) {
+          this._inHeader = true;
+        }
+      }
+      if (data && start < end && !this._ignoreData) {
+        if (this._isPreamble || !this._inHeader) {
+          if (buf) {
+            shouldWriteMore = this._part.push(buf);
+          }
+          shouldWriteMore = this._part.push(data.slice(start, end));
+          if (!shouldWriteMore) {
+            this._pause = true;
+          }
+        } else if (!this._isPreamble && this._inHeader) {
+          if (buf) {
+            this._hparser.push(buf);
+          }
+          r2 = this._hparser.push(data.slice(start, end));
+          if (!this._inHeader && r2 !== void 0 && r2 < end) {
+            this._oninfo(false, data, start + r2, end);
+          }
+        }
+      }
+      if (isMatch) {
+        this._hparser.reset();
+        if (this._isPreamble) {
+          this._isPreamble = false;
+        } else {
+          if (start !== end && !this._inHeader) {
+            ++this._parts;
+            this._part.on("end", function() {
+              if (--self2._parts === 0) {
+                if (self2._finished) {
+                  self2._realFinish = true;
+                  self2.emit("finish");
+                  self2._realFinish = false;
+                } else {
+                  self2._unpause();
+                }
+              }
+            });
+          }
+        }
+        this._part.push(null);
+        this._part = void 0;
+        this._ignoreData = false;
+        this._justMatched = true;
+        this._dashes = 0;
+      }
+    };
+    Dicer.prototype._unpause = function() {
+      if (!this._pause) {
+        return;
+      }
+      this._pause = false;
+      if (this._cb) {
+        const cb = this._cb;
+        this._cb = void 0;
+        cb();
+      }
+    };
+    module2.exports = Dicer;
+  }
+});
+
+// backend/node_modules/@fastify/busboy/lib/utils/decodeText.js
+var require_decodeText = __commonJS({
+  "backend/node_modules/@fastify/busboy/lib/utils/decodeText.js"(exports2, module2) {
+    "use strict";
+    var utf8Decoder = new TextDecoder("utf-8");
+    var textDecoders = /* @__PURE__ */ new Map([
+      ["utf-8", utf8Decoder],
+      ["utf8", utf8Decoder]
+    ]);
+    function getDecoder(charset) {
+      let lc;
+      while (true) {
+        switch (charset) {
+          case "utf-8":
+          case "utf8":
+            return decoders.utf8;
+          case "latin1":
+          case "ascii":
+          // TODO: Make these a separate, strict decoder?
+          case "us-ascii":
+          case "iso-8859-1":
+          case "iso8859-1":
+          case "iso88591":
+          case "iso_8859-1":
+          case "windows-1252":
+          case "iso_8859-1:1987":
+          case "cp1252":
+          case "x-cp1252":
+            return decoders.latin1;
+          case "utf16le":
+          case "utf-16le":
+          case "ucs2":
+          case "ucs-2":
+            return decoders.utf16le;
+          case "base64":
+            return decoders.base64;
+          default:
+            if (lc === void 0) {
+              lc = true;
+              charset = charset.toLowerCase();
+              continue;
+            }
+            return decoders.other.bind(charset);
+        }
+      }
+    }
+    function isAscii(data) {
+      for (var i2 = 0, len = data.length; i2 < len; ++i2) {
+        if (data.charCodeAt(i2) > 127) {
+          return false;
+        }
+      }
+      return true;
+    }
+    var decoders = {
+      utf8: (data, sourceEncoding) => {
+        if (data.length === 0) {
+          return "";
+        }
+        if (typeof data === "string") {
+          if (isAscii(data)) {
+            return data;
+          }
+          data = Buffer.from(data, sourceEncoding);
+        }
+        return data.utf8Slice(0, data.length);
+      },
+      latin1: (data, sourceEncoding) => {
+        if (data.length === 0) {
+          return "";
+        }
+        if (typeof data === "string") {
+          return data;
+        }
+        return data.latin1Slice(0, data.length);
+      },
+      utf16le: (data, sourceEncoding) => {
+        if (data.length === 0) {
+          return "";
+        }
+        if (typeof data === "string") {
+          data = Buffer.from(data, sourceEncoding);
+        }
+        return data.ucs2Slice(0, data.length);
+      },
+      base64: (data, sourceEncoding) => {
+        if (data.length === 0) {
+          return "";
+        }
+        if (typeof data === "string") {
+          data = Buffer.from(data, sourceEncoding);
+        }
+        return data.base64Slice(0, data.length);
+      },
+      other: (data, sourceEncoding) => {
+        if (data.length === 0) {
+          return "";
+        }
+        if (typeof data === "string") {
+          data = Buffer.from(data, sourceEncoding);
+        }
+        if (textDecoders.has(exports2.toString())) {
+          try {
+            return textDecoders.get(exports2).decode(data);
+          } catch {
+          }
+        }
+        return typeof data === "string" ? data : data.toString();
+      }
+    };
+    function decodeText(text, sourceEncoding, destEncoding) {
+      if (text) {
+        return getDecoder(destEncoding)(text, sourceEncoding);
+      }
+      return text;
+    }
+    module2.exports = decodeText;
+  }
+});
+
+// backend/node_modules/@fastify/busboy/lib/utils/parseParams.js
+var require_parseParams = __commonJS({
+  "backend/node_modules/@fastify/busboy/lib/utils/parseParams.js"(exports2, module2) {
+    "use strict";
+    var decodeText = require_decodeText();
+    var RE_ENCODED = /%[a-fA-F0-9][a-fA-F0-9]/g;
+    var EncodedLookup = {
+      "%00": "\0",
+      "%01": "",
+      "%02": "",
+      "%03": "",
+      "%04": "",
+      "%05": "",
+      "%06": "",
+      "%07": "\x07",
+      "%08": "\b",
+      "%09": "	",
+      "%0a": "\n",
+      "%0A": "\n",
+      "%0b": "\v",
+      "%0B": "\v",
+      "%0c": "\f",
+      "%0C": "\f",
+      "%0d": "\r",
+      "%0D": "\r",
+      "%0e": "",
+      "%0E": "",
+      "%0f": "",
+      "%0F": "",
+      "%10": "",
+      "%11": "",
+      "%12": "",
+      "%13": "",
+      "%14": "",
+      "%15": "",
+      "%16": "",
+      "%17": "",
+      "%18": "",
+      "%19": "",
+      "%1a": "",
+      "%1A": "",
+      "%1b": "\x1B",
+      "%1B": "\x1B",
+      "%1c": "",
+      "%1C": "",
+      "%1d": "",
+      "%1D": "",
+      "%1e": "",
+      "%1E": "",
+      "%1f": "",
+      "%1F": "",
+      "%20": " ",
+      "%21": "!",
+      "%22": '"',
+      "%23": "#",
+      "%24": "$",
+      "%25": "%",
+      "%26": "&",
+      "%27": "'",
+      "%28": "(",
+      "%29": ")",
+      "%2a": "*",
+      "%2A": "*",
+      "%2b": "+",
+      "%2B": "+",
+      "%2c": ",",
+      "%2C": ",",
+      "%2d": "-",
+      "%2D": "-",
+      "%2e": ".",
+      "%2E": ".",
+      "%2f": "/",
+      "%2F": "/",
+      "%30": "0",
+      "%31": "1",
+      "%32": "2",
+      "%33": "3",
+      "%34": "4",
+      "%35": "5",
+      "%36": "6",
+      "%37": "7",
+      "%38": "8",
+      "%39": "9",
+      "%3a": ":",
+      "%3A": ":",
+      "%3b": ";",
+      "%3B": ";",
+      "%3c": "<",
+      "%3C": "<",
+      "%3d": "=",
+      "%3D": "=",
+      "%3e": ">",
+      "%3E": ">",
+      "%3f": "?",
+      "%3F": "?",
+      "%40": "@",
+      "%41": "A",
+      "%42": "B",
+      "%43": "C",
+      "%44": "D",
+      "%45": "E",
+      "%46": "F",
+      "%47": "G",
+      "%48": "H",
+      "%49": "I",
+      "%4a": "J",
+      "%4A": "J",
+      "%4b": "K",
+      "%4B": "K",
+      "%4c": "L",
+      "%4C": "L",
+      "%4d": "M",
+      "%4D": "M",
+      "%4e": "N",
+      "%4E": "N",
+      "%4f": "O",
+      "%4F": "O",
+      "%50": "P",
+      "%51": "Q",
+      "%52": "R",
+      "%53": "S",
+      "%54": "T",
+      "%55": "U",
+      "%56": "V",
+      "%57": "W",
+      "%58": "X",
+      "%59": "Y",
+      "%5a": "Z",
+      "%5A": "Z",
+      "%5b": "[",
+      "%5B": "[",
+      "%5c": "\\",
+      "%5C": "\\",
+      "%5d": "]",
+      "%5D": "]",
+      "%5e": "^",
+      "%5E": "^",
+      "%5f": "_",
+      "%5F": "_",
+      "%60": "`",
+      "%61": "a",
+      "%62": "b",
+      "%63": "c",
+      "%64": "d",
+      "%65": "e",
+      "%66": "f",
+      "%67": "g",
+      "%68": "h",
+      "%69": "i",
+      "%6a": "j",
+      "%6A": "j",
+      "%6b": "k",
+      "%6B": "k",
+      "%6c": "l",
+      "%6C": "l",
+      "%6d": "m",
+      "%6D": "m",
+      "%6e": "n",
+      "%6E": "n",
+      "%6f": "o",
+      "%6F": "o",
+      "%70": "p",
+      "%71": "q",
+      "%72": "r",
+      "%73": "s",
+      "%74": "t",
+      "%75": "u",
+      "%76": "v",
+      "%77": "w",
+      "%78": "x",
+      "%79": "y",
+      "%7a": "z",
+      "%7A": "z",
+      "%7b": "{",
+      "%7B": "{",
+      "%7c": "|",
+      "%7C": "|",
+      "%7d": "}",
+      "%7D": "}",
+      "%7e": "~",
+      "%7E": "~",
+      "%7f": "\x7F",
+      "%7F": "\x7F",
+      "%80": "\x80",
+      "%81": "\x81",
+      "%82": "\x82",
+      "%83": "\x83",
+      "%84": "\x84",
+      "%85": "\x85",
+      "%86": "\x86",
+      "%87": "\x87",
+      "%88": "\x88",
+      "%89": "\x89",
+      "%8a": "\x8A",
+      "%8A": "\x8A",
+      "%8b": "\x8B",
+      "%8B": "\x8B",
+      "%8c": "\x8C",
+      "%8C": "\x8C",
+      "%8d": "\x8D",
+      "%8D": "\x8D",
+      "%8e": "\x8E",
+      "%8E": "\x8E",
+      "%8f": "\x8F",
+      "%8F": "\x8F",
+      "%90": "\x90",
+      "%91": "\x91",
+      "%92": "\x92",
+      "%93": "\x93",
+      "%94": "\x94",
+      "%95": "\x95",
+      "%96": "\x96",
+      "%97": "\x97",
+      "%98": "\x98",
+      "%99": "\x99",
+      "%9a": "\x9A",
+      "%9A": "\x9A",
+      "%9b": "\x9B",
+      "%9B": "\x9B",
+      "%9c": "\x9C",
+      "%9C": "\x9C",
+      "%9d": "\x9D",
+      "%9D": "\x9D",
+      "%9e": "\x9E",
+      "%9E": "\x9E",
+      "%9f": "\x9F",
+      "%9F": "\x9F",
+      "%a0": "\xA0",
+      "%A0": "\xA0",
+      "%a1": "\xA1",
+      "%A1": "\xA1",
+      "%a2": "\xA2",
+      "%A2": "\xA2",
+      "%a3": "\xA3",
+      "%A3": "\xA3",
+      "%a4": "\xA4",
+      "%A4": "\xA4",
+      "%a5": "\xA5",
+      "%A5": "\xA5",
+      "%a6": "\xA6",
+      "%A6": "\xA6",
+      "%a7": "\xA7",
+      "%A7": "\xA7",
+      "%a8": "\xA8",
+      "%A8": "\xA8",
+      "%a9": "\xA9",
+      "%A9": "\xA9",
+      "%aa": "\xAA",
+      "%Aa": "\xAA",
+      "%aA": "\xAA",
+      "%AA": "\xAA",
+      "%ab": "\xAB",
+      "%Ab": "\xAB",
+      "%aB": "\xAB",
+      "%AB": "\xAB",
+      "%ac": "\xAC",
+      "%Ac": "\xAC",
+      "%aC": "\xAC",
+      "%AC": "\xAC",
+      "%ad": "\xAD",
+      "%Ad": "\xAD",
+      "%aD": "\xAD",
+      "%AD": "\xAD",
+      "%ae": "\xAE",
+      "%Ae": "\xAE",
+      "%aE": "\xAE",
+      "%AE": "\xAE",
+      "%af": "\xAF",
+      "%Af": "\xAF",
+      "%aF": "\xAF",
+      "%AF": "\xAF",
+      "%b0": "\xB0",
+      "%B0": "\xB0",
+      "%b1": "\xB1",
+      "%B1": "\xB1",
+      "%b2": "\xB2",
+      "%B2": "\xB2",
+      "%b3": "\xB3",
+      "%B3": "\xB3",
+      "%b4": "\xB4",
+      "%B4": "\xB4",
+      "%b5": "\xB5",
+      "%B5": "\xB5",
+      "%b6": "\xB6",
+      "%B6": "\xB6",
+      "%b7": "\xB7",
+      "%B7": "\xB7",
+      "%b8": "\xB8",
+      "%B8": "\xB8",
+      "%b9": "\xB9",
+      "%B9": "\xB9",
+      "%ba": "\xBA",
+      "%Ba": "\xBA",
+      "%bA": "\xBA",
+      "%BA": "\xBA",
+      "%bb": "\xBB",
+      "%Bb": "\xBB",
+      "%bB": "\xBB",
+      "%BB": "\xBB",
+      "%bc": "\xBC",
+      "%Bc": "\xBC",
+      "%bC": "\xBC",
+      "%BC": "\xBC",
+      "%bd": "\xBD",
+      "%Bd": "\xBD",
+      "%bD": "\xBD",
+      "%BD": "\xBD",
+      "%be": "\xBE",
+      "%Be": "\xBE",
+      "%bE": "\xBE",
+      "%BE": "\xBE",
+      "%bf": "\xBF",
+      "%Bf": "\xBF",
+      "%bF": "\xBF",
+      "%BF": "\xBF",
+      "%c0": "\xC0",
+      "%C0": "\xC0",
+      "%c1": "\xC1",
+      "%C1": "\xC1",
+      "%c2": "\xC2",
+      "%C2": "\xC2",
+      "%c3": "\xC3",
+      "%C3": "\xC3",
+      "%c4": "\xC4",
+      "%C4": "\xC4",
+      "%c5": "\xC5",
+      "%C5": "\xC5",
+      "%c6": "\xC6",
+      "%C6": "\xC6",
+      "%c7": "\xC7",
+      "%C7": "\xC7",
+      "%c8": "\xC8",
+      "%C8": "\xC8",
+      "%c9": "\xC9",
+      "%C9": "\xC9",
+      "%ca": "\xCA",
+      "%Ca": "\xCA",
+      "%cA": "\xCA",
+      "%CA": "\xCA",
+      "%cb": "\xCB",
+      "%Cb": "\xCB",
+      "%cB": "\xCB",
+      "%CB": "\xCB",
+      "%cc": "\xCC",
+      "%Cc": "\xCC",
+      "%cC": "\xCC",
+      "%CC": "\xCC",
+      "%cd": "\xCD",
+      "%Cd": "\xCD",
+      "%cD": "\xCD",
+      "%CD": "\xCD",
+      "%ce": "\xCE",
+      "%Ce": "\xCE",
+      "%cE": "\xCE",
+      "%CE": "\xCE",
+      "%cf": "\xCF",
+      "%Cf": "\xCF",
+      "%cF": "\xCF",
+      "%CF": "\xCF",
+      "%d0": "\xD0",
+      "%D0": "\xD0",
+      "%d1": "\xD1",
+      "%D1": "\xD1",
+      "%d2": "\xD2",
+      "%D2": "\xD2",
+      "%d3": "\xD3",
+      "%D3": "\xD3",
+      "%d4": "\xD4",
+      "%D4": "\xD4",
+      "%d5": "\xD5",
+      "%D5": "\xD5",
+      "%d6": "\xD6",
+      "%D6": "\xD6",
+      "%d7": "\xD7",
+      "%D7": "\xD7",
+      "%d8": "\xD8",
+      "%D8": "\xD8",
+      "%d9": "\xD9",
+      "%D9": "\xD9",
+      "%da": "\xDA",
+      "%Da": "\xDA",
+      "%dA": "\xDA",
+      "%DA": "\xDA",
+      "%db": "\xDB",
+      "%Db": "\xDB",
+      "%dB": "\xDB",
+      "%DB": "\xDB",
+      "%dc": "\xDC",
+      "%Dc": "\xDC",
+      "%dC": "\xDC",
+      "%DC": "\xDC",
+      "%dd": "\xDD",
+      "%Dd": "\xDD",
+      "%dD": "\xDD",
+      "%DD": "\xDD",
+      "%de": "\xDE",
+      "%De": "\xDE",
+      "%dE": "\xDE",
+      "%DE": "\xDE",
+      "%df": "\xDF",
+      "%Df": "\xDF",
+      "%dF": "\xDF",
+      "%DF": "\xDF",
+      "%e0": "\xE0",
+      "%E0": "\xE0",
+      "%e1": "\xE1",
+      "%E1": "\xE1",
+      "%e2": "\xE2",
+      "%E2": "\xE2",
+      "%e3": "\xE3",
+      "%E3": "\xE3",
+      "%e4": "\xE4",
+      "%E4": "\xE4",
+      "%e5": "\xE5",
+      "%E5": "\xE5",
+      "%e6": "\xE6",
+      "%E6": "\xE6",
+      "%e7": "\xE7",
+      "%E7": "\xE7",
+      "%e8": "\xE8",
+      "%E8": "\xE8",
+      "%e9": "\xE9",
+      "%E9": "\xE9",
+      "%ea": "\xEA",
+      "%Ea": "\xEA",
+      "%eA": "\xEA",
+      "%EA": "\xEA",
+      "%eb": "\xEB",
+      "%Eb": "\xEB",
+      "%eB": "\xEB",
+      "%EB": "\xEB",
+      "%ec": "\xEC",
+      "%Ec": "\xEC",
+      "%eC": "\xEC",
+      "%EC": "\xEC",
+      "%ed": "\xED",
+      "%Ed": "\xED",
+      "%eD": "\xED",
+      "%ED": "\xED",
+      "%ee": "\xEE",
+      "%Ee": "\xEE",
+      "%eE": "\xEE",
+      "%EE": "\xEE",
+      "%ef": "\xEF",
+      "%Ef": "\xEF",
+      "%eF": "\xEF",
+      "%EF": "\xEF",
+      "%f0": "\xF0",
+      "%F0": "\xF0",
+      "%f1": "\xF1",
+      "%F1": "\xF1",
+      "%f2": "\xF2",
+      "%F2": "\xF2",
+      "%f3": "\xF3",
+      "%F3": "\xF3",
+      "%f4": "\xF4",
+      "%F4": "\xF4",
+      "%f5": "\xF5",
+      "%F5": "\xF5",
+      "%f6": "\xF6",
+      "%F6": "\xF6",
+      "%f7": "\xF7",
+      "%F7": "\xF7",
+      "%f8": "\xF8",
+      "%F8": "\xF8",
+      "%f9": "\xF9",
+      "%F9": "\xF9",
+      "%fa": "\xFA",
+      "%Fa": "\xFA",
+      "%fA": "\xFA",
+      "%FA": "\xFA",
+      "%fb": "\xFB",
+      "%Fb": "\xFB",
+      "%fB": "\xFB",
+      "%FB": "\xFB",
+      "%fc": "\xFC",
+      "%Fc": "\xFC",
+      "%fC": "\xFC",
+      "%FC": "\xFC",
+      "%fd": "\xFD",
+      "%Fd": "\xFD",
+      "%fD": "\xFD",
+      "%FD": "\xFD",
+      "%fe": "\xFE",
+      "%Fe": "\xFE",
+      "%fE": "\xFE",
+      "%FE": "\xFE",
+      "%ff": "\xFF",
+      "%Ff": "\xFF",
+      "%fF": "\xFF",
+      "%FF": "\xFF"
+    };
+    function encodedReplacer(match) {
+      return EncodedLookup[match];
+    }
+    function decodeUtf8Text(text) {
+      for (var i2 = 0, len = text.length; i2 < len; ++i2) {
+        if (text.charCodeAt(i2) > 127) {
+          return decodeText(text, "binary", "utf8");
+        }
+      }
+      return text;
+    }
+    var STATE_KEY = 0;
+    var STATE_VALUE = 1;
+    var STATE_CHARSET = 2;
+    var STATE_LANG = 3;
+    function parseFormDataDisposition(str) {
+      if (!str.startsWith('form-data; name="')) {
+        return;
+      }
+      let valueStart = 17;
+      let valueEnd = str.indexOf('"', valueStart);
+      if (valueEnd === -1 || str.indexOf("\\", valueStart) !== -1) {
+        return;
+      }
+      const res = ["form-data", ["name", decodeUtf8Text(str.slice(valueStart, valueEnd))]];
+      let pos = valueEnd + 1;
+      while (pos < str.length && str[pos] !== ";") {
+        ++pos;
+      }
+      if (pos === str.length) {
+        return res;
+      }
+      ++pos;
+      while (str[pos] === " " || str[pos] === "	") {
+        ++pos;
+      }
+      if (!str.startsWith('filename="', pos)) {
+        return;
+      }
+      valueStart = pos + 10;
+      valueEnd = str.indexOf('"', valueStart);
+      if (valueEnd === -1 || str.indexOf("\\", valueStart) !== -1) {
+        return;
+      }
+      res.push(["filename", decodeUtf8Text(str.slice(valueStart, valueEnd))]);
+      return res;
+    }
+    function parseParams(str) {
+      if (str.indexOf(";") === -1) {
+        return [decodeUtf8Text(str)];
+      }
+      const fastFormData = parseFormDataDisposition(str);
+      if (fastFormData !== void 0) {
+        return fastFormData;
+      }
+      const res = [];
+      let state = STATE_KEY;
+      let charset = "";
+      let inquote = false;
+      let escaping = false;
+      let p = 0;
+      let tmp = "";
+      const len = str.length;
+      for (var i2 = 0; i2 < len; ++i2) {
+        const char = str[i2];
+        if (char === "\\" && inquote) {
+          if (escaping) {
+            escaping = false;
+          } else {
+            escaping = true;
+            continue;
+          }
+        } else if (char === '"') {
+          if (!escaping) {
+            if (inquote) {
+              inquote = false;
+              state = STATE_KEY;
+              while (i2 + 1 < len && str[i2 + 1] !== ";") {
+                ++i2;
+              }
+            } else {
+              inquote = true;
+            }
+            continue;
+          } else {
+            escaping = false;
+          }
+        } else {
+          if (escaping && inquote) {
+            tmp += "\\";
+          }
+          escaping = false;
+          if ((state === STATE_CHARSET || state === STATE_LANG) && char === "'") {
+            if (state === STATE_CHARSET) {
+              state = STATE_LANG;
+              charset = tmp.substring(1);
+            } else {
+              state = STATE_VALUE;
+            }
+            tmp = "";
+            continue;
+          } else if (state === STATE_KEY && (char === "*" || char === "=") && res.length) {
+            state = char === "*" ? STATE_CHARSET : STATE_VALUE;
+            res[p] = [tmp, void 0];
+            tmp = "";
+            continue;
+          } else if (!inquote && char === ";") {
+            state = STATE_KEY;
+            if (charset) {
+              if (tmp.length) {
+                tmp = decodeText(
+                  tmp.replace(RE_ENCODED, encodedReplacer),
+                  "binary",
+                  charset
+                );
+              }
+              charset = "";
+            } else if (tmp.length) {
+              tmp = decodeUtf8Text(tmp);
+            }
+            if (res[p] === void 0) {
+              res[p] = tmp;
+            } else {
+              res[p][1] = tmp;
+            }
+            tmp = "";
+            ++p;
+            continue;
+          } else if (!inquote && (char === " " || char === "	")) {
+            continue;
+          }
+        }
+        tmp += char;
+      }
+      if (charset && tmp.length) {
+        tmp = decodeText(
+          tmp.replace(RE_ENCODED, encodedReplacer),
+          "binary",
+          charset
+        );
+      } else if (tmp) {
+        tmp = decodeUtf8Text(tmp);
+      }
+      if (res[p] === void 0) {
+        if (tmp) {
+          res[p] = tmp;
+        }
+      } else {
+        res[p][1] = tmp;
+      }
+      return res;
+    }
+    module2.exports = parseParams;
+  }
+});
+
+// backend/node_modules/@fastify/busboy/lib/utils/basename.js
+var require_basename = __commonJS({
+  "backend/node_modules/@fastify/busboy/lib/utils/basename.js"(exports2, module2) {
+    "use strict";
+    module2.exports = function basename2(path4) {
+      if (typeof path4 !== "string") {
+        return "";
+      }
+      for (var i2 = path4.length - 1; i2 >= 0; --i2) {
+        switch (path4.charCodeAt(i2)) {
+          case 47:
+          // '/'
+          case 92:
+            path4 = path4.slice(i2 + 1);
+            return path4 === ".." || path4 === "." ? "" : path4;
+        }
+      }
+      return path4 === ".." || path4 === "." ? "" : path4;
+    };
+  }
+});
+
+// backend/node_modules/@fastify/busboy/lib/types/multipart.js
+var require_multipart = __commonJS({
+  "backend/node_modules/@fastify/busboy/lib/types/multipart.js"(exports2, module2) {
+    "use strict";
+    var { Readable } = __require("node:stream");
+    var { inherits: inherits2 } = __require("node:util");
+    var Dicer = require_Dicer();
+    var parseParams = require_parseParams();
+    var decodeText = require_decodeText();
+    var basename2 = require_basename();
+    var getLimit = require_getLimit();
+    var RE_BOUNDARY = /^boundary$/i;
+    var RE_FIELD = /^form-data$/i;
+    var RE_CHARSET = /^charset$/i;
+    var RE_FILENAME = /^filename$/i;
+    var RE_NAME = /^name$/i;
+    Multipart.detect = /^multipart\/form-data/i;
+    function Multipart(boy, cfg) {
+      let i2;
+      let len;
+      const self2 = this;
+      let boundary;
+      const limits = cfg.limits;
+      const isPartAFile = cfg.isPartAFile || ((fieldName, contentType, fileName) => contentType === "application/octet-stream" || fileName !== void 0);
+      const parsedConType = cfg.parsedConType || [];
+      const defCharset = cfg.defCharset || "utf8";
+      const preservePath = cfg.preservePath;
+      const fileOpts = { highWaterMark: cfg.fileHwm };
+      for (i2 = 0, len = parsedConType.length; i2 < len; ++i2) {
+        if (Array.isArray(parsedConType[i2]) && RE_BOUNDARY.test(parsedConType[i2][0])) {
+          boundary = parsedConType[i2][1];
+          break;
+        }
+      }
+      function checkFinished() {
+        if (nends === 0 && finished && !boy._done) {
+          finished = false;
+          self2.end();
+        }
+      }
+      if (typeof boundary !== "string") {
+        throw new Error("Multipart: Boundary not found");
+      }
+      const fieldSizeLimit = getLimit(limits, "fieldSize", 1 * 1024 * 1024);
+      const fileSizeLimit = getLimit(limits, "fileSize", Infinity);
+      const filesLimit = getLimit(limits, "files", Infinity);
+      const fieldsLimit = getLimit(limits, "fields", Infinity);
+      const partsLimit = getLimit(limits, "parts", Infinity);
+      const headerPairsLimit = getLimit(limits, "headerPairs", 2e3);
+      const headerSizeLimit = getLimit(limits, "headerSize", 80 * 1024);
+      let nfiles = 0;
+      let nfields = 0;
+      let nends = 0;
+      let curFile;
+      let curField;
+      let finished = false;
+      this._needDrain = false;
+      this._pause = false;
+      this._cb = void 0;
+      this._nparts = 0;
+      this._boy = boy;
+      const parserCfg = {
+        boundary,
+        maxHeaderPairs: headerPairsLimit,
+        maxHeaderSize: headerSizeLimit,
+        partHwm: fileOpts.highWaterMark,
+        highWaterMark: cfg.highWaterMark
+      };
+      this.parser = new Dicer(parserCfg);
+      this.parser.on("drain", function() {
+        self2._needDrain = false;
+        if (self2._cb && !self2._pause) {
+          const cb = self2._cb;
+          self2._cb = void 0;
+          cb();
+        }
+      }).on("part", function onPart(part) {
+        if (++self2._nparts > partsLimit) {
+          self2.parser.removeListener("part", onPart);
+          self2.parser.on("part", skipPart);
+          boy.hitPartsLimit = true;
+          boy.emit("partsLimit");
+          return skipPart(part);
+        }
+        if (curField) {
+          const field = curField;
+          field.emit("end");
+          field.removeAllListeners("end");
+        }
+        part.on("header", function(header) {
+          let contype;
+          let fieldname;
+          let parsed;
+          let charset;
+          let encoding;
+          let filename;
+          let nsize = 0;
+          if (header["content-type"]) {
+            const contentType = header["content-type"][0];
+            if (contentType.length !== 0 && contentType.indexOf(";") === -1 && contentType.indexOf(" ") === -1 && contentType.indexOf("	") === -1) {
+              contype = contentType.toLowerCase();
+            } else {
+              parsed = parseParams(contentType);
+              if (parsed[0]) {
+                contype = parsed[0].toLowerCase();
+                for (i2 = 0, len = parsed.length; i2 < len; ++i2) {
+                  if (RE_CHARSET.test(parsed[i2][0])) {
+                    charset = parsed[i2][1].toLowerCase();
+                    break;
+                  }
+                }
+              }
+            }
+          }
+          if (contype === void 0) {
+            contype = "text/plain";
+          }
+          if (charset === void 0) {
+            charset = defCharset;
+          }
+          if (header["content-disposition"]) {
+            parsed = parseParams(header["content-disposition"][0]);
+            if (!RE_FIELD.test(parsed[0])) {
+              return skipPart(part);
+            }
+            for (i2 = 0, len = parsed.length; i2 < len; ++i2) {
+              if (RE_NAME.test(parsed[i2][0])) {
+                fieldname = parsed[i2][1];
+                if (hasBareLineBreak(fieldname)) {
+                  return skipPart(part);
+                }
+              } else if (RE_FILENAME.test(parsed[i2][0])) {
+                filename = parsed[i2][1];
+                if (hasBareLineBreak(filename)) {
+                  return skipPart(part);
+                }
+                if (!preservePath) {
+                  filename = basename2(filename);
+                }
+              }
+            }
+          } else {
+            return skipPart(part);
+          }
+          if (header["content-transfer-encoding"]) {
+            encoding = header["content-transfer-encoding"][0].toLowerCase();
+          } else {
+            encoding = "7bit";
+          }
+          let onData, onEnd;
+          if (isPartAFile(fieldname, contype, filename)) {
+            if (nfiles === filesLimit) {
+              if (!boy.hitFilesLimit) {
+                boy.hitFilesLimit = true;
+                boy.emit("filesLimit");
+              }
+              return skipPart(part);
+            }
+            ++nfiles;
+            if (boy.listenerCount("file") === 0) {
+              self2.parser._ignore();
+              return;
+            }
+            ++nends;
+            const file = new FileStream(fileOpts);
+            curFile = file;
+            file.on("end", function() {
+              --nends;
+              self2._pause = false;
+              checkFinished();
+              if (self2._cb && !self2._needDrain) {
+                const cb = self2._cb;
+                self2._cb = void 0;
+                cb();
+              }
+            });
+            file._read = function(n) {
+              if (!self2._pause) {
+                return;
+              }
+              self2._pause = false;
+              if (self2._cb && !self2._needDrain) {
+                const cb = self2._cb;
+                self2._cb = void 0;
+                cb();
+              }
+            };
+            boy.emit("file", fieldname, file, filename, encoding, contype);
+            onData = function(data) {
+              if ((nsize += data.length) > fileSizeLimit) {
+                const extralen = fileSizeLimit - nsize + data.length;
+                if (extralen > 0) {
+                  file.push(data.slice(0, extralen));
+                }
+                file.truncated = true;
+                file.bytesRead = fileSizeLimit;
+                part.removeAllListeners("data");
+                file.emit("limit");
+                return;
+              } else if (!file.push(data)) {
+                self2._pause = true;
+              }
+              file.bytesRead = nsize;
+            };
+            onEnd = function() {
+              curFile = void 0;
+              file.push(null);
+            };
+          } else {
+            if (nfields === fieldsLimit) {
+              if (!boy.hitFieldsLimit) {
+                boy.hitFieldsLimit = true;
+                boy.emit("fieldsLimit");
+              }
+              return skipPart(part);
+            }
+            ++nfields;
+            ++nends;
+            let buffer = "";
+            let truncated = false;
+            curField = part;
+            onData = function(data) {
+              if ((nsize += data.length) > fieldSizeLimit) {
+                const extralen = fieldSizeLimit - (nsize - data.length);
+                buffer += data.toString("binary", 0, extralen);
+                truncated = true;
+                part.removeAllListeners("data");
+              } else {
+                buffer += data.toString("binary");
+              }
+            };
+            onEnd = function() {
+              curField = void 0;
+              if (buffer.length) {
+                buffer = decodeText(buffer, "binary", charset);
+              }
+              boy.emit("field", fieldname, buffer, false, truncated, encoding, contype);
+              --nends;
+              checkFinished();
+            };
+          }
+          part._readableState.sync = false;
+          part.on("data", onData);
+          part.on("end", onEnd);
+        }).on("error", function(err) {
+          if (curFile) {
+            curFile.emit("error", err);
+          }
+        });
+      }).on("error", function(err) {
+        boy.emit("error", err);
+      }).on("finish", function() {
+        finished = true;
+        checkFinished();
+      });
+    }
+    Multipart.prototype.write = function(chunk, cb) {
+      if (!this.parser.writable) {
+        cb();
+        return;
+      }
+      const r2 = this.parser.write(chunk);
+      if (r2 && !this._pause) {
+        cb();
+      } else {
+        this._needDrain = !r2;
+        this._cb = cb;
+      }
+    };
+    Multipart.prototype.end = function() {
+      const self2 = this;
+      if (self2.parser.writable) {
+        self2.parser.end();
+      } else if (!self2._boy._done) {
+        process.nextTick(function() {
+          self2._boy._done = true;
+          self2._boy.emit("finish");
+        });
+      }
+    };
+    function skipPart(part) {
+      part.on("error", () => {
+      });
+      part.resume();
+    }
+    function hasBareLineBreak(value) {
+      return typeof value === "string" && (value.includes("\r") || value.includes("\n"));
+    }
+    function FileStream(opts) {
+      Readable.call(this, opts);
+      this.bytesRead = 0;
+      this.truncated = false;
+    }
+    inherits2(FileStream, Readable);
+    FileStream.prototype._read = function(n) {
+    };
+    module2.exports = Multipart;
+  }
+});
+
+// backend/node_modules/@fastify/busboy/lib/utils/Decoder.js
+var require_Decoder = __commonJS({
+  "backend/node_modules/@fastify/busboy/lib/utils/Decoder.js"(exports2, module2) {
+    "use strict";
+    var RE_PLUS = /\+/g;
+    var HEX = [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+    ];
+    function Decoder() {
+      this.buffer = void 0;
+    }
+    Decoder.prototype.write = function(str) {
+      str = str.replace(RE_PLUS, " ");
+      let res = "";
+      let i2 = 0;
+      let p = 0;
+      const len = str.length;
+      for (; i2 < len; ++i2) {
+        if (this.buffer !== void 0) {
+          if (!HEX[str.charCodeAt(i2)]) {
+            res += "%" + this.buffer;
+            this.buffer = void 0;
+            --i2;
+          } else {
+            this.buffer += str[i2];
+            ++p;
+            if (this.buffer.length === 2) {
+              res += String.fromCharCode(parseInt(this.buffer, 16));
+              this.buffer = void 0;
+            }
+          }
+        } else if (str[i2] === "%") {
+          if (i2 > p) {
+            res += str.substring(p, i2);
+            p = i2;
+          }
+          this.buffer = "";
+          ++p;
+        }
+      }
+      if (p < len && this.buffer === void 0) {
+        res += str.substring(p);
+      }
+      return res;
+    };
+    Decoder.prototype.end = function() {
+      const res = this.buffer === void 0 ? "" : "%" + this.buffer;
+      this.buffer = void 0;
+      return res;
+    };
+    Decoder.prototype.reset = function() {
+      this.buffer = void 0;
+    };
+    module2.exports = Decoder;
+  }
+});
+
+// backend/node_modules/@fastify/busboy/lib/types/urlencoded.js
+var require_urlencoded2 = __commonJS({
+  "backend/node_modules/@fastify/busboy/lib/types/urlencoded.js"(exports2, module2) {
+    "use strict";
+    var Decoder = require_Decoder();
+    var decodeText = require_decodeText();
+    var getLimit = require_getLimit();
+    var RE_CHARSET = /^charset$/i;
+    UrlEncoded.detect = /^application\/x-www-form-urlencoded/i;
+    function UrlEncoded(boy, cfg) {
+      const limits = cfg.limits;
+      const parsedConType = cfg.parsedConType;
+      this.boy = boy;
+      this.fieldSizeLimit = getLimit(limits, "fieldSize", 1 * 1024 * 1024);
+      this.fieldNameSizeLimit = getLimit(limits, "fieldNameSize", 100);
+      this.fieldsLimit = getLimit(limits, "fields", Infinity);
+      let charset;
+      for (var i2 = 0, len = parsedConType.length; i2 < len; ++i2) {
+        if (Array.isArray(parsedConType[i2]) && RE_CHARSET.test(parsedConType[i2][0])) {
+          charset = parsedConType[i2][1].toLowerCase();
+          break;
+        }
+      }
+      if (charset === void 0) {
+        charset = cfg.defCharset || "utf8";
+      }
+      this.decoder = new Decoder();
+      this.charset = charset;
+      this._fields = 0;
+      this._state = "key";
+      this._checkingBytes = true;
+      this._bytesKey = 0;
+      this._bytesVal = 0;
+      this._key = "";
+      this._val = "";
+      this._keyTrunc = false;
+      this._valTrunc = false;
+      this._hitLimit = false;
+    }
+    UrlEncoded.prototype.write = function(data, cb) {
+      if (this._fields === this.fieldsLimit) {
+        if (!this.boy.hitFieldsLimit) {
+          this.boy.hitFieldsLimit = true;
+          this.boy.emit("fieldsLimit");
+        }
+        return cb();
+      }
+      let idxeq;
+      let idxamp;
+      let i2;
+      let p = 0;
+      const len = data.length;
+      while (p < len) {
+        if (this._state === "key") {
+          idxeq = idxamp = void 0;
+          for (i2 = p; i2 < len; ++i2) {
+            if (!this._checkingBytes) {
+              ++p;
+            }
+            if (data[i2] === 61) {
+              idxeq = i2;
+              break;
+            } else if (data[i2] === 38) {
+              idxamp = i2;
+              break;
+            }
+            if (this._checkingBytes && this._bytesKey === this.fieldNameSizeLimit) {
+              this._hitLimit = true;
+              break;
+            } else if (this._checkingBytes) {
+              ++this._bytesKey;
+            }
+          }
+          if (idxeq !== void 0) {
+            if (idxeq > p) {
+              this._key += this.decoder.write(data.toString("binary", p, idxeq));
+            }
+            this._endKey();
+            this._state = "val";
+            this._hitLimit = false;
+            this._checkingBytes = true;
+            this._val = "";
+            this._bytesVal = 0;
+            this._valTrunc = false;
+            this.decoder.reset();
+            p = idxeq + 1;
+          } else if (idxamp !== void 0) {
+            ++this._fields;
+            if (idxamp > p) {
+              this._key += this.decoder.write(data.toString("binary", p, idxamp));
+            }
+            this._endKey();
+            const key = this._key;
+            const keyTrunc = this._keyTrunc;
+            this._hitLimit = false;
+            this._checkingBytes = true;
+            this._key = "";
+            this._bytesKey = 0;
+            this._keyTrunc = false;
+            this.decoder.reset();
+            if (key.length) {
+              this.boy.emit(
+                "field",
+                decodeText(key, "binary", this.charset),
+                "",
+                keyTrunc,
+                false
+              );
+            }
+            p = idxamp + 1;
+            if (this._fields === this.fieldsLimit) {
+              return cb();
+            }
+          } else if (this._hitLimit) {
+            if (i2 > p) {
+              this._key += this.decoder.write(data.toString("binary", p, i2));
+            }
+            p = i2;
+            if ((this._bytesKey = this._key.length) >= this.fieldNameSizeLimit) {
+              this._key = this._key.substring(0, this.fieldNameSizeLimit);
+              this._checkingBytes = false;
+              this._keyTrunc = true;
+            }
+          } else {
+            if (p < len) {
+              this._key += this.decoder.write(data.toString("binary", p));
+            }
+            p = len;
+          }
+        } else {
+          idxamp = void 0;
+          for (i2 = p; i2 < len; ++i2) {
+            if (!this._checkingBytes) {
+              ++p;
+            }
+            if (data[i2] === 38) {
+              idxamp = i2;
+              break;
+            }
+            if (this._checkingBytes && this._bytesVal === this.fieldSizeLimit) {
+              this._hitLimit = true;
+              break;
+            } else if (this._checkingBytes) {
+              ++this._bytesVal;
+            }
+          }
+          if (idxamp !== void 0) {
+            ++this._fields;
+            if (idxamp > p) {
+              this._val += this.decoder.write(data.toString("binary", p, idxamp));
+            }
+            this._endVal();
+            this.boy.emit(
+              "field",
+              decodeText(this._key, "binary", this.charset),
+              decodeText(this._val, "binary", this.charset),
+              this._keyTrunc,
+              this._valTrunc
+            );
+            this._state = "key";
+            this._hitLimit = false;
+            this._checkingBytes = true;
+            this._key = "";
+            this._bytesKey = 0;
+            this._keyTrunc = false;
+            this.decoder.reset();
+            p = idxamp + 1;
+            if (this._fields === this.fieldsLimit) {
+              return cb();
+            }
+          } else if (this._hitLimit) {
+            if (i2 > p) {
+              this._val += this.decoder.write(data.toString("binary", p, i2));
+            }
+            p = i2;
+            if ((this._bytesVal = this._val.length) >= this.fieldSizeLimit) {
+              this._val = this._val.substring(0, this.fieldSizeLimit);
+              this._checkingBytes = false;
+              this._valTrunc = true;
+            }
+          } else {
+            if (p < len) {
+              this._val += this.decoder.write(data.toString("binary", p));
+            }
+            p = len;
+          }
+        }
+      }
+      cb();
+    };
+    UrlEncoded.prototype.end = function() {
+      if (this.boy._done) {
+        return;
+      }
+      if (this._state === "key") {
+        this._endKey();
+        if (this._key.length > 0) {
+          this.boy.emit(
+            "field",
+            decodeText(this._key, "binary", this.charset),
+            "",
+            this._keyTrunc,
+            false
+          );
+        }
+      } else {
+        this._endVal();
+        this.boy.emit(
+          "field",
+          decodeText(this._key, "binary", this.charset),
+          decodeText(this._val, "binary", this.charset),
+          this._keyTrunc,
+          this._valTrunc
+        );
+      }
+      this.boy._done = true;
+      this.boy.emit("finish");
+    };
+    UrlEncoded.prototype._endKey = function() {
+      this._key += this.decoder.end();
+      if (this._key.length > this.fieldNameSizeLimit) {
+        this._key = this._key.substring(0, this.fieldNameSizeLimit);
+        this._keyTrunc = true;
+      }
+    };
+    UrlEncoded.prototype._endVal = function() {
+      this._val += this.decoder.end();
+      if (this._val.length > this.fieldSizeLimit) {
+        this._val = this._val.substring(0, this.fieldSizeLimit);
+        this._valTrunc = true;
+      }
+    };
+    module2.exports = UrlEncoded;
+  }
+});
+
+// backend/node_modules/@fastify/busboy/index.js
+var require_busboy = __commonJS({
+  "backend/node_modules/@fastify/busboy/index.js"(exports2, module2) {
+    "use strict";
+    var WritableStream = __require("node:stream").Writable;
+    var { inherits: inherits2 } = __require("node:util");
+    var Dicer = require_Dicer();
+    var MultipartParser2 = require_multipart();
+    var UrlencodedParser = require_urlencoded2();
+    var parseParams = require_parseParams();
+    function Busboy(opts) {
+      if (!(this instanceof Busboy)) {
+        return new Busboy(opts);
+      }
+      if (typeof opts !== "object") {
+        throw new TypeError("Busboy expected an options-Object.");
+      }
+      if (typeof opts.headers !== "object") {
+        throw new TypeError("Busboy expected an options-Object with headers-attribute.");
+      }
+      if (typeof opts.headers["content-type"] !== "string") {
+        throw new TypeError("Missing Content-Type-header.");
+      }
+      const {
+        headers,
+        ...streamOptions
+      } = opts;
+      this.opts = {
+        autoDestroy: false,
+        ...streamOptions
+      };
+      WritableStream.call(this, this.opts);
+      this._done = false;
+      this._parser = this.getParserByHeaders(headers);
+      this._finished = false;
+    }
+    inherits2(Busboy, WritableStream);
+    Busboy.prototype.emit = function(ev) {
+      if (ev === "finish") {
+        if (!this._done) {
+          this._parser?.end();
+          return;
+        } else if (this._finished) {
+          return;
+        }
+        this._finished = true;
+      }
+      WritableStream.prototype.emit.apply(this, arguments);
+    };
+    Busboy.prototype.getParserByHeaders = function(headers) {
+      const parsed = parseParams(headers["content-type"]);
+      const cfg = {
+        defCharset: this.opts.defCharset,
+        fileHwm: this.opts.fileHwm,
+        headers,
+        highWaterMark: this.opts.highWaterMark,
+        isPartAFile: this.opts.isPartAFile,
+        limits: this.opts.limits,
+        parsedConType: parsed,
+        preservePath: this.opts.preservePath
+      };
+      if (MultipartParser2.detect.test(parsed[0])) {
+        return new MultipartParser2(this, cfg);
+      }
+      if (UrlencodedParser.detect.test(parsed[0])) {
+        return new UrlencodedParser(this, cfg);
+      }
+      throw new Error("Unsupported Content-Type.");
+    };
+    Busboy.prototype._write = function(chunk, encoding, cb) {
+      this._parser.write(chunk, cb);
+    };
+    module2.exports = Busboy;
+    module2.exports.default = Busboy;
+    module2.exports.Busboy = Busboy;
+    module2.exports.Dicer = Dicer;
+  }
+});
+
+// backend/node_modules/firebase-admin/lib/utils/api-request.js
+var require_api_request = __commonJS({
+  "backend/node_modules/firebase-admin/lib/utils/api-request.js"(exports2) {
+    "use strict";
+    Object.defineProperty(exports2, "__esModule", { value: true });
+    exports2.Http2SessionHandler = exports2.ExponentialBackoffPoller = exports2.ApiSettings = exports2.AuthorizedHttp2Client = exports2.AuthorizedHttpClient = exports2.Http2Client = exports2.HttpClient = exports2.RequestClient = exports2.RequestResponseError = void 0;
+    exports2.defaultRetryConfig = defaultRetryConfig;
+    exports2.parseHttpResponse = parseHttpResponse;
+    var error_1 = require_error();
+    var error_2 = require_error2();
+    var validator = require_validator();
+    var http3 = __require("http");
+    var https2 = __require("https");
+    var http22 = __require("http2");
+    var events_1 = __require("events");
+    var credential_internal_1 = require_credential_internal();
+    var index_1 = require_utils6();
+    var DefaultRequestResponse = class {
+      /**
+       * Constructs a new `RequestResponse` from the given `LowLevelResponse`.
+       */
+      constructor(resp) {
+        this.status = resp.status;
+        this.headers = resp.headers;
+        this.text = resp.data;
+        this.config = resp.config;
+        try {
+          if (!resp.data) {
+            throw new error_2.FirebaseAppError({ code: error_2.AppErrorCode.INTERNAL_ERROR, message: "HTTP response missing data." });
+          }
+          this.parsedData = JSON.parse(resp.data);
+        } catch (err) {
+          this.parsedData = void 0;
+          this.parseError = err;
+        }
+      }
+      get data() {
+        if (this.isJson()) {
+          return this.parsedData;
+        }
+        throw new error_2.FirebaseAppError({
+          code: error_2.AppErrorCode.UNABLE_TO_PARSE_RESPONSE,
+          message: "Error while parsing response data",
+          cause: this.parseError,
+          httpResponse: (0, error_1.toHttpResponse)(this)
+        });
+      }
+      isJson() {
+        return typeof this.parsedData !== "undefined";
+      }
+    };
+    var MultipartRequestResponse = class {
+      constructor(resp) {
+        this.status = resp.status;
+        this.headers = resp.headers;
+        this.multipart = resp.multipart;
+        this.config = resp.config;
+      }
+      get text() {
+        throw new error_2.FirebaseAppError({
+          code: error_2.AppErrorCode.UNABLE_TO_PARSE_RESPONSE,
+          message: "Unable to parse multipart payload as text"
+        });
+      }
+      get data() {
+        throw new error_2.FirebaseAppError({
+          code: error_2.AppErrorCode.UNABLE_TO_PARSE_RESPONSE,
+          message: "Unable to parse multipart payload as JSON"
+        });
+      }
+      isJson() {
+        return false;
+      }
+    };
+    var RequestResponseError = class _RequestResponseError extends Error {
+      constructor(response) {
+        super(`Server responded with status ${response.status}.`);
+        this.response = response;
+        Object.setPrototypeOf(this, _RequestResponseError.prototype);
+      }
+    };
+    exports2.RequestResponseError = RequestResponseError;
+    function defaultRetryConfig() {
+      return {
+        maxRetries: 4,
+        statusCodes: [503],
+        ioErrorCodes: ["ECONNRESET", "ETIMEDOUT"],
+        backOffFactor: 0.5,
+        maxDelayInMillis: 60 * 1e3
+      };
+    }
+    function validateRetryConfig(retry) {
+      if (!validator.isNumber(retry.maxRetries) || retry.maxRetries < 0) {
+        throw new error_2.FirebaseAppError({
+          code: error_2.AppErrorCode.INVALID_ARGUMENT,
+          message: "maxRetries must be a non-negative integer"
+        });
+      }
+      if (typeof retry.backOffFactor !== "undefined") {
+        if (!validator.isNumber(retry.backOffFactor) || retry.backOffFactor < 0) {
+          throw new error_2.FirebaseAppError({
+            code: error_2.AppErrorCode.INVALID_ARGUMENT,
+            message: "backOffFactor must be a non-negative number"
+          });
+        }
+      }
+      if (!validator.isNumber(retry.maxDelayInMillis) || retry.maxDelayInMillis < 0) {
+        throw new error_2.FirebaseAppError({
+          code: error_2.AppErrorCode.INVALID_ARGUMENT,
+          message: "maxDelayInMillis must be a non-negative integer"
+        });
+      }
+      if (typeof retry.statusCodes !== "undefined" && !validator.isArray(retry.statusCodes)) {
+        throw new error_2.FirebaseAppError({ code: error_2.AppErrorCode.INVALID_ARGUMENT, message: "statusCodes must be an array" });
+      }
+      if (typeof retry.ioErrorCodes !== "undefined" && !validator.isArray(retry.ioErrorCodes)) {
+        throw new error_2.FirebaseAppError({ code: error_2.AppErrorCode.INVALID_ARGUMENT, message: "ioErrorCodes must be an array" });
+      }
+    }
+    var RequestClient = class {
+      constructor(retry = defaultRetryConfig()) {
+        if (retry) {
+          this.retry = retry;
+          validateRetryConfig(this.retry);
+        }
+      }
+      createRequestResponse(resp) {
+        if (resp.multipart) {
+          return new MultipartRequestResponse(resp);
+        }
+        return new DefaultRequestResponse(resp);
+      }
+      waitForRetry(delayMillis) {
+        if (delayMillis > 0) {
+          return new Promise((resolve2) => {
+            setTimeout(resolve2, delayMillis);
+          });
+        }
+        return Promise.resolve();
+      }
+      /**
+       * Checks if a failed request is eligible for a retry, and if so returns the duration to wait before initiating
+       * the retry.
+       *
+       * @param retryAttempts - Number of retries completed up to now.
+       * @param err - The last encountered error.
+       * @returns A 2-tuple where the 1st element is the duration to wait before another retry, and the
+       *     2nd element is a boolean indicating whether the request is eligible for a retry or not.
+       */
+      getRetryDelayMillis(retryAttempts, err) {
+        if (!this.isRetryEligible(retryAttempts, err)) {
+          return [0, false];
+        }
+        const response = err.response;
+        if (response && response.headers["retry-after"]) {
+          const delayMillis = this.parseRetryAfterIntoMillis(response.headers["retry-after"]);
+          if (delayMillis > 0) {
+            return [delayMillis, true];
+          }
+        }
+        return [this.backOffDelayMillis(retryAttempts), true];
+      }
+      isRetryEligible(retryAttempts, err) {
+        if (!this.retry) {
+          return false;
+        }
+        if (retryAttempts >= this.retry.maxRetries) {
+          return false;
+        }
+        if (err.response) {
+          const statusCodes = this.retry.statusCodes || [];
+          return statusCodes.indexOf(err.response.status) !== -1;
+        }
+        if (err.code) {
+          const retryCodes = this.retry.ioErrorCodes || [];
+          return retryCodes.indexOf(err.code) !== -1;
+        }
+        return false;
+      }
+      /**???
+       * Parses the Retry-After header as a milliseconds value. Return value is negative if the Retry-After header
+       * contains an expired timestamp or otherwise malformed.
+       */
+      parseRetryAfterIntoMillis(retryAfter) {
+        const delaySeconds = parseInt(retryAfter, 10);
+        if (!isNaN(delaySeconds)) {
+          return delaySeconds * 1e3;
+        }
+        const date = new Date(retryAfter);
+        if (!isNaN(date.getTime())) {
+          return date.getTime() - Date.now();
+        }
+        return -1;
+      }
+      backOffDelayMillis(retryAttempts) {
+        if (retryAttempts === 0) {
+          return 0;
+        }
+        if (!this.retry) {
+          throw new error_2.FirebaseAppError({ code: error_2.AppErrorCode.INTERNAL_ERROR, message: "Expected this.retry to exist." });
+        }
+        const backOffFactor = this.retry.backOffFactor || 0;
+        const delayInSeconds = 2 ** retryAttempts * backOffFactor;
+        return Math.min(delayInSeconds * 1e3, this.retry.maxDelayInMillis);
+      }
+    };
+    exports2.RequestClient = RequestClient;
+    var HttpClient = class extends RequestClient {
+      constructor(retry) {
+        super(retry);
+      }
+      /**
+       * Sends an HTTP request to a remote server. If the server responds with a successful response (2xx), the returned
+       * promise resolves with an `RequestResponse`. If the server responds with an error (3xx, 4xx, 5xx), the promise
+       * rejects with an `RequestResponseError`. In case of all other errors, the promise rejects with a `FirebaseAppError`.
+       * If a request fails due to a low-level network error, the client transparently retries the request once before
+       * rejecting the promise.
+       *
+       * If the request data is specified as an object, it will be serialized into a JSON string. The application/json
+       * content-type header will also be automatically set in this case. For all other payload types, the content-type
+       * header should be explicitly set by the caller. To send a JSON leaf value (e.g. "foo", 5), parse it into JSON,
+       * and pass as a string or a Buffer along with the appropriate content-type header.
+       *
+       * @param config - HTTP request to be sent.
+       * @returns A promise that resolves with the response details.
+       */
+      send(config) {
+        return this.sendWithRetry(config);
+      }
+      /**
+       * Sends an HTTP request. In the event of an error, retries the HTTP request according to the
+       * `RetryConfig` set on the `HttpClient`.
+       *
+       * @param config - HTTP request to be sent.
+       * @param retryAttempts - Number of retries performed up to now.
+       * @returns A promise that resolves with the response details.
+       */
+      sendWithRetry(config, retryAttempts = 0) {
+        return AsyncHttpCall.invoke(config).then((resp) => {
+          return this.createRequestResponse(resp);
+        }).catch((err) => {
+          const [delayMillis, canRetry] = this.getRetryDelayMillis(retryAttempts, err);
+          if (canRetry && this.retry && delayMillis <= this.retry.maxDelayInMillis) {
+            return this.waitForRetry(delayMillis).then(() => {
+              return this.sendWithRetry(config, retryAttempts + 1);
+            });
+          }
+          if (err.response) {
+            throw new RequestResponseError(this.createRequestResponse(err.response));
+          }
+          if (err.code === "ETIMEDOUT") {
+            throw new error_2.FirebaseAppError({
+              code: error_2.AppErrorCode.NETWORK_TIMEOUT,
+              message: `Error while making request: ${err.message}.`,
+              cause: err
+            });
+          }
+          throw new error_2.FirebaseAppError({
+            code: error_2.AppErrorCode.NETWORK_ERROR,
+            message: `Error while making request: ${err.message}. Error code: ${err.code}`,
+            cause: err
+          });
+        });
+      }
+    };
+    exports2.HttpClient = HttpClient;
+    var Http2Client = class extends RequestClient {
+      constructor(retry = defaultRetryConfig()) {
+        super(retry);
+      }
+      /**
+       * Sends an HTTP/2 request to a remote server. If the server responds with a successful response (2xx), the returned
+       * promise resolves with an `RequestResponse`. If the server responds with an error (3xx, 4xx, 5xx), the promise
+       * rejects with an `RequestResponseError`. In case of all other errors, the promise rejects with a `FirebaseAppError`.
+       * If a request fails due to a low-level network error, the client transparently retries the request once before
+       * rejecting the promise.
+       *
+       * If the request data is specified as an object, it will be serialized into a JSON string. The application/json
+       * content-type header will also be automatically set in this case. For all other payload types, the content-type
+       * header should be explicitly set by the caller. To send a JSON leaf value (e.g. "foo", 5), parse it into JSON,
+       * and pass as a string or a Buffer along with the appropriate content-type header.
+       *
+       * @param config - HTTP/2 request to be sent.
+       * @returns A promise that resolves with the response details.
+       */
+      send(config) {
+        return this.sendWithRetry(config);
+      }
+      /**
+       * Sends an HTTP/2 request. In the event of an error, retries the HTTP/2 request according to the
+       * `RetryConfig` set on the `Http2Client`.
+       *
+       * @param config - HTTP/2 request to be sent.
+       * @param retryAttempts - Number of retries performed up to now.
+       * @returns A promise that resolves with the response details.
+       */
+      sendWithRetry(config, retryAttempts = 0) {
+        return AsyncHttp2Call.invoke(config).then((resp) => {
+          return this.createRequestResponse(resp);
+        }).catch((err) => {
+          const [delayMillis, canRetry] = this.getRetryDelayMillis(retryAttempts, err);
+          if (canRetry && this.retry && delayMillis <= this.retry.maxDelayInMillis) {
+            return this.waitForRetry(delayMillis).then(() => {
+              return this.sendWithRetry(config, retryAttempts + 1);
+            });
+          }
+          if (err.response) {
+            throw new RequestResponseError(this.createRequestResponse(err.response));
+          }
+          if (err.code === "ETIMEDOUT") {
+            throw new error_2.FirebaseAppError({
+              code: error_2.AppErrorCode.NETWORK_TIMEOUT,
+              message: `Error while making request: ${err.message}.`,
+              cause: err
+            });
+          }
+          throw new error_2.FirebaseAppError({
+            code: error_2.AppErrorCode.NETWORK_ERROR,
+            message: `Error while making request: ${err.message}. Error code: ${err.code}`,
+            cause: err
+          });
+        });
+      }
+    };
+    exports2.Http2Client = Http2Client;
+    function parseHttpResponse(response, config) {
+      const responseText = validator.isBuffer(response) ? response.toString("utf-8") : response;
+      const endOfHeaderPos = responseText.indexOf("\r\n\r\n");
+      const headerLines = responseText.substring(0, endOfHeaderPos).split("\r\n");
+      const statusLine = headerLines[0];
+      const status2 = statusLine.trim().split(/\s/)[1];
+      const headers = {};
+      headerLines.slice(1).forEach((line) => {
+        const colonPos = line.indexOf(":");
+        const name = line.substring(0, colonPos).trim().toLowerCase();
+        const value = line.substring(colonPos + 1).trim();
+        headers[name] = value;
+      });
+      let data = responseText.substring(endOfHeaderPos + 4);
+      if (data.endsWith("\n")) {
+        data = data.slice(0, -1);
+      }
+      if (data.endsWith("\r")) {
+        data = data.slice(0, -1);
+      }
+      const lowLevelResponse = {
+        status: parseInt(status2, 10),
+        headers,
+        data,
+        config,
+        request: null
+      };
+      if (!validator.isNumber(lowLevelResponse.status)) {
+        throw new error_2.FirebaseAppError({ code: error_2.AppErrorCode.INTERNAL_ERROR, message: "Malformed HTTP status line." });
+      }
+      return new DefaultRequestResponse(lowLevelResponse);
+    }
+    var AsyncRequestCall = class {
+      constructor(configImpl) {
+        this.configImpl = configImpl;
+      }
+      /**
+       * Extracts multipart boundary from the HTTP header. The content-type header of a multipart
+       * response has the form 'multipart/subtype; boundary=string'.
+       *
+       * If the content-type header does not exist, or does not start with
+       * 'multipart/', then null will be returned.
+       */
+      getMultipartBoundary(headers) {
+        const contentType = headers["content-type"];
+        if (!contentType || !contentType.startsWith("multipart/")) {
+          return null;
+        }
+        const segments = contentType.split(";");
+        const emptyObject = {};
+        const headerParams = segments.slice(1).map((segment) => segment.trim().split("=")).reduce((curr, params) => {
+          if (params.length === 2) {
+            const keyValuePair = {};
+            keyValuePair[params[0]] = params[1];
+            return Object.assign(curr, keyValuePair);
+          }
+          return curr;
+        }, emptyObject);
+        return headerParams.boundary;
+      }
+      handleMultipartResponse(response, respStream, boundary) {
+        const busboy = require_busboy();
+        const multipartParser = new busboy.Dicer({ boundary });
+        const responseBuffer = [];
+        multipartParser.on("part", (part) => {
+          const tempBuffers = [];
+          part.on("data", (partData) => {
+            tempBuffers.push(partData);
+          });
+          part.on("end", () => {
+            responseBuffer.push(Buffer.concat(tempBuffers));
+          });
+        });
+        multipartParser.on("finish", () => {
+          response.data = void 0;
+          response.multipart = responseBuffer;
+          this.finalizeResponse(response);
+        });
+        respStream.pipe(multipartParser);
+      }
+      handleRegularResponse(response, respStream) {
+        const responseBuffer = [];
+        respStream.on("data", (chunk) => {
+          responseBuffer.push(chunk);
+        });
+        respStream.on("error", (err) => {
+          const req = response.request;
+          if (req && req.destroyed) {
+            return;
+          }
+          this.enhanceAndReject(err, null, req);
+        });
+        respStream.on("end", () => {
+          response.data = Buffer.concat(responseBuffer).toString();
+          this.finalizeResponse(response);
+        });
+      }
+      /**
+       * Finalizes the current request call in-flight by either resolving or rejecting the associated
+       * promise. In the event of an error, adds additional useful information to the returned error.
+       */
+      finalizeResponse(response) {
+        if (response.status >= 200 && response.status < 300) {
+          this.resolve(response);
+        } else {
+          this.rejectWithError("Request failed with status code " + response.status, null, response.request, response);
+        }
+      }
+      /**
+       * Creates a new error from the given message, and enhances it with other information available.
+       * Then the promise associated with this request call is rejected with the resulting error.
+       */
+      rejectWithError(message, code, request, response) {
+        const error = new Error(message);
+        this.enhanceAndReject(error, code, request, response);
+      }
+      enhanceAndReject(error, code, request, response) {
+        this.reject(this.enhanceError(error, code, request, response));
+      }
+      /**
+       * Enhances the given error by adding more information to it. Specifically, the request config,
+       * the underlying request and response will be attached to the error.
+       */
+      enhanceError(error, code, request, response) {
+        error.config = this.configImpl;
+        if (code) {
+          error.code = code;
+        }
+        error.request = request;
+        error.response = response;
+        return error;
+      }
+    };
+    var AsyncHttpCall = class _AsyncHttpCall extends AsyncRequestCall {
+      /**
+       * Sends an HTTP request based on the provided configuration.
+       */
+      static invoke(config) {
+        return new _AsyncHttpCall(config).promise;
+      }
+      constructor(config) {
+        const httpConfigImpl = new HttpRequestConfigImpl(config);
+        super(httpConfigImpl);
+        try {
+          this.httpConfigImpl = httpConfigImpl;
+          this.options = this.httpConfigImpl.buildRequestOptions();
+          if (!validator.isNonNullObject(this.options.headers)) {
+            this.options.headers = {};
+          }
+          this.entity = this.httpConfigImpl.buildEntity(this.options.headers);
+          this.promise = new Promise((resolve2, reject) => {
+            this.resolve = resolve2;
+            this.reject = reject;
+            this.execute();
+          });
+        } catch (err) {
+          this.promise = Promise.reject(this.enhanceError(err, null));
+        }
+      }
+      execute() {
+        const transport = this.options.protocol === "https:" ? https2 : http3;
+        const req = transport.request(this.options, (res) => {
+          this.handleResponse(res, req);
+        });
+        req.on("error", (err) => {
+          if (req.aborted) {
+            return;
+          }
+          this.enhanceAndReject(err, null, req);
+        });
+        const timeout = this.httpConfigImpl.timeout;
+        const timeoutCallback = () => {
+          req.destroy();
+          this.rejectWithError(`timeout of ${timeout}ms exceeded`, "ETIMEDOUT", req);
+        };
+        if (timeout) {
+          req.setTimeout(timeout, timeoutCallback);
+        }
+        req.end(this.entity);
+      }
+      handleResponse(res, req) {
+        if (req.aborted) {
+          return;
+        }
+        if (!res.statusCode) {
+          throw new error_2.FirebaseAppError({
+            code: error_2.AppErrorCode.INTERNAL_ERROR,
+            message: "Expected a statusCode on the response from a ClientRequest"
+          });
+        }
+        const response = {
+          status: res.statusCode,
+          headers: res.headers,
+          request: req,
+          data: void 0,
+          config: this.httpConfigImpl
+        };
+        const boundary = this.getMultipartBoundary(res.headers);
+        const respStream = this.uncompressResponse(res);
+        if (boundary) {
+          this.handleMultipartResponse(response, respStream, boundary);
+        } else {
+          this.handleRegularResponse(response, respStream);
+        }
+      }
+      uncompressResponse(res) {
+        let respStream = res;
+        const encodings = ["gzip", "compress", "deflate"];
+        if (res.headers["content-encoding"] && encodings.indexOf(res.headers["content-encoding"]) !== -1) {
+          const zlib2 = __require("zlib");
+          respStream = respStream.pipe(zlib2.createUnzip());
+          delete res.headers["content-encoding"];
+        }
+        return respStream;
+      }
+    };
+    var AsyncHttp2Call = class _AsyncHttp2Call extends AsyncRequestCall {
+      /**
+       * Sends an HTTP2 request based on the provided configuration.
+       */
+      static invoke(config) {
+        return new _AsyncHttp2Call(config).promise;
+      }
+      constructor(config) {
+        const http2ConfigImpl = new Http2RequestConfigImpl(config);
+        super(http2ConfigImpl);
+        try {
+          this.http2ConfigImpl = http2ConfigImpl;
+          this.options = this.http2ConfigImpl.buildRequestOptions();
+          if (!validator.isNonNullObject(this.options.headers)) {
+            this.options.headers = {};
+          }
+          this.entity = this.http2ConfigImpl.buildEntity(this.options.headers);
+          this.promise = new Promise((resolve2, reject) => {
+            this.resolve = resolve2;
+            this.reject = reject;
+            this.execute();
+          });
+        } catch (err) {
+          this.promise = Promise.reject(this.enhanceError(err, null));
+        }
+      }
+      execute() {
+        const req = this.http2ConfigImpl.http2SessionHandler.session.request({
+          ":method": this.options.method,
+          ":scheme": this.options.protocol,
+          ":path": this.options.path,
+          ...this.options.headers
+        });
+        req.on("response", (headers) => {
+          this.handleHttp2Response(headers, req);
+        });
+        req.on("error", (err) => {
+          if (req.aborted) {
+            return;
+          }
+          this.enhanceAndReject(err, null, req);
+        });
+        const timeout = this.http2ConfigImpl.timeout;
+        const timeoutCallback = () => {
+          req.destroy();
+          this.rejectWithError(`timeout of ${timeout}ms exceeded`, "ETIMEDOUT", req);
+        };
+        if (timeout) {
+          req.setTimeout(timeout, timeoutCallback);
+        }
+        req.end(this.entity);
+      }
+      handleHttp2Response(headers, stream) {
+        if (stream.aborted) {
+          return;
+        }
+        if (!headers[":status"]) {
+          throw new error_2.FirebaseAppError({
+            code: error_2.AppErrorCode.INTERNAL_ERROR,
+            message: "Expected a statusCode on the response from a ClientRequest"
+          });
+        }
+        const response = {
+          status: headers[":status"],
+          headers,
+          request: stream,
+          data: void 0,
+          config: this.http2ConfigImpl
+        };
+        const boundary = this.getMultipartBoundary(headers);
+        const respStream = this.uncompressResponse(headers, stream);
+        if (boundary) {
+          this.handleMultipartResponse(response, respStream, boundary);
+        } else {
+          this.handleRegularResponse(response, respStream);
+        }
+      }
+      uncompressResponse(headers, stream) {
+        let respStream = stream;
+        const encodings = ["gzip", "compress", "deflate"];
+        if (headers["content-encoding"] && encodings.indexOf(headers["content-encoding"]) !== -1) {
+          const zlib2 = __require("zlib");
+          respStream = respStream.pipe(zlib2.createUnzip());
+          delete headers["content-encoding"];
+        }
+        return respStream;
+      }
+    };
+    var BaseRequestConfigImpl = class {
+      constructor(config) {
+        this.config = config;
+        this.config = config;
+      }
+      get method() {
+        return this.config.method;
+      }
+      get url() {
+        return this.config.url;
+      }
+      get headers() {
+        return this.config.headers;
+      }
+      get data() {
+        return this.config.data;
+      }
+      get timeout() {
+        return this.config.timeout;
+      }
+      buildEntity(headers) {
+        let data;
+        if (!this.hasEntity() || !this.isEntityEnclosingRequest()) {
+          return data;
+        }
+        if (validator.isBuffer(this.data)) {
+          data = this.data;
+        } else if (validator.isObject(this.data)) {
+          data = Buffer.from(JSON.stringify(this.data), "utf-8");
+          if (typeof headers["content-type"] === "undefined") {
+            headers["content-type"] = "application/json;charset=utf-8";
+          }
+        } else if (validator.isString(this.data)) {
+          data = Buffer.from(this.data, "utf-8");
+        } else {
+          throw new Error("Request data must be a string, a Buffer or a json serializable object");
+        }
+        headers["Content-Length"] = data.length.toString();
+        return data;
+      }
+      buildUrl() {
+        const fullUrl = this.urlWithProtocol();
+        const parsedUrl = new URL(fullUrl);
+        if (!this.hasEntity() || this.isEntityEnclosingRequest()) {
+          return parsedUrl;
+        }
+        if (!validator.isObject(this.data)) {
+          throw new Error(`${this.method} requests cannot have a body`);
+        }
+        const dataObj = this.data;
+        for (const key in dataObj) {
+          if (Object.prototype.hasOwnProperty.call(dataObj, key)) {
+            parsedUrl.searchParams.append(key, dataObj[key]);
+          }
+        }
+        return parsedUrl;
+      }
+      urlWithProtocol() {
+        const fullUrl = this.url;
+        if (fullUrl.startsWith("http://") || fullUrl.startsWith("https://")) {
+          return fullUrl;
+        }
+        return `https://${fullUrl}`;
+      }
+      hasEntity() {
+        return !!this.data;
+      }
+      isEntityEnclosingRequest() {
+        return this.method !== "GET" && this.method !== "HEAD";
+      }
+    };
+    var HttpRequestConfigImpl = class extends BaseRequestConfigImpl {
+      constructor(httpConfig) {
+        super(httpConfig);
+        this.httpConfig = httpConfig;
+      }
+      get httpAgent() {
+        return this.httpConfig.httpAgent;
+      }
+      buildRequestOptions() {
+        const parsed = this.buildUrl();
+        const protocol = parsed.protocol;
+        let port2 = parsed.port;
+        if (!port2) {
+          const isHttps = protocol === "https:";
+          port2 = isHttps ? "443" : "80";
+        }
+        return {
+          protocol,
+          hostname: parsed.hostname,
+          port: port2,
+          path: `${parsed.pathname}${parsed.search}`,
+          method: this.method,
+          agent: this.httpAgent,
+          headers: Object.assign({}, this.headers)
+        };
+      }
+    };
+    var Http2RequestConfigImpl = class extends BaseRequestConfigImpl {
+      constructor(http2Config) {
+        super(http2Config);
+        this.http2Config = http2Config;
+      }
+      get http2SessionHandler() {
+        return this.http2Config.http2SessionHandler;
+      }
+      buildRequestOptions() {
+        const parsed = this.buildUrl();
+        const protocol = parsed.protocol;
+        return {
+          protocol,
+          path: `${parsed.pathname}${parsed.search}`,
+          method: this.method,
+          headers: Object.assign({}, this.headers)
+        };
+      }
+    };
+    var AuthorizedHttpClient = class extends HttpClient {
+      constructor(app2) {
+        super();
+        this.app = app2;
+      }
+      send(request) {
+        return this.getToken().then((token) => {
+          const requestCopy = Object.assign({}, request);
+          requestCopy.headers = Object.assign({}, request.headers);
+          const authHeader = "Authorization";
+          requestCopy.headers[authHeader] = `Bearer ${token}`;
+          let quotaProjectId;
+          if (this.app.options.credential instanceof credential_internal_1.ApplicationDefaultCredential) {
+            quotaProjectId = this.app.options.credential.getQuotaProjectId();
+          }
+          quotaProjectId = process.env.GOOGLE_CLOUD_QUOTA_PROJECT || quotaProjectId;
+          if (!requestCopy.headers["x-goog-user-project"] && validator.isNonEmptyString(quotaProjectId)) {
+            requestCopy.headers["x-goog-user-project"] = quotaProjectId;
+          }
+          if (!requestCopy.httpAgent && this.app.options.httpAgent) {
+            requestCopy.httpAgent = this.app.options.httpAgent;
+          }
+          if (!requestCopy.headers["X-Goog-Api-Client"]) {
+            requestCopy.headers["X-Goog-Api-Client"] = (0, index_1.getMetricsHeader)();
+          }
+          return super.send(requestCopy);
+        });
+      }
+      getToken() {
+        return this.app.INTERNAL.getToken().then((accessTokenObj) => accessTokenObj.accessToken);
+      }
+    };
+    exports2.AuthorizedHttpClient = AuthorizedHttpClient;
+    var AuthorizedHttp2Client = class extends Http2Client {
+      constructor(app2) {
+        super();
+        this.app = app2;
+      }
+      send(request) {
+        return this.getToken().then((token) => {
+          const requestCopy = Object.assign({}, request);
+          requestCopy.headers = Object.assign({}, request.headers);
+          const authHeader = "Authorization";
+          requestCopy.headers[authHeader] = `Bearer ${token}`;
+          let quotaProjectId;
+          if (this.app.options.credential instanceof credential_internal_1.ApplicationDefaultCredential) {
+            quotaProjectId = this.app.options.credential.getQuotaProjectId();
+          }
+          quotaProjectId = process.env.GOOGLE_CLOUD_QUOTA_PROJECT || quotaProjectId;
+          if (!requestCopy.headers["x-goog-user-project"] && validator.isNonEmptyString(quotaProjectId)) {
+            requestCopy.headers["x-goog-user-project"] = quotaProjectId;
+          }
+          if (!requestCopy.headers["X-Goog-Api-Client"]) {
+            requestCopy.headers["X-Goog-Api-Client"] = (0, index_1.getMetricsHeader)();
+          }
+          return super.send(requestCopy);
+        });
+      }
+      getToken() {
+        return this.app.INTERNAL.getToken().then((accessTokenObj) => accessTokenObj.accessToken);
+      }
+    };
+    exports2.AuthorizedHttp2Client = AuthorizedHttp2Client;
+    var ApiSettings = class {
+      constructor(endpoint, httpMethod = "POST") {
+        this.endpoint = endpoint;
+        this.httpMethod = httpMethod;
+        this.setRequestValidator(null).setResponseValidator(null);
+      }
+      /** @returns The backend API endpoint. */
+      getEndpoint() {
+        return this.endpoint;
+      }
+      /** @returns The request HTTP method. */
+      getHttpMethod() {
+        return this.httpMethod;
+      }
+      /**
+       * @param requestValidator - The request validator.
+       * @returns The current API settings instance.
+       */
+      setRequestValidator(requestValidator) {
+        const nullFunction = () => void 0;
+        this.requestValidator = requestValidator || nullFunction;
+        return this;
+      }
+      /** @returns The request validator. */
+      getRequestValidator() {
+        return this.requestValidator;
+      }
+      /**
+       * @param responseValidator - The response validator.
+       * @returns The current API settings instance.
+       */
+      setResponseValidator(responseValidator) {
+        const nullFunction = () => void 0;
+        this.responseValidator = responseValidator || nullFunction;
+        return this;
+      }
+      /** @returns The response validator. */
+      getResponseValidator() {
+        return this.responseValidator;
+      }
+    };
+    exports2.ApiSettings = ApiSettings;
+    var ExponentialBackoffPoller = class extends events_1.EventEmitter {
+      constructor(initialPollingDelayMillis = 1e3, maxPollingDelayMillis = 1e4, masterTimeoutMillis = 6e4) {
+        super();
+        this.initialPollingDelayMillis = initialPollingDelayMillis;
+        this.maxPollingDelayMillis = maxPollingDelayMillis;
+        this.masterTimeoutMillis = masterTimeoutMillis;
+        this.numTries = 0;
+        this.completed = false;
+      }
+      /**
+       * Poll the provided callback with exponential backoff.
+       *
+       * @param callback - The callback to be called for each poll. If the
+       *     callback resolves to a falsey value, polling will continue. Otherwise, the truthy
+       *     resolution will be used to resolve the promise returned by this method.
+       * @returns A Promise which resolves to the truthy value returned by the provided
+       *     callback when polling is complete.
+       */
+      poll(callback) {
+        if (this.pollCallback) {
+          throw new Error("poll() can only be called once per instance of ExponentialBackoffPoller");
+        }
+        this.pollCallback = callback;
+        this.on("poll", this.repoll);
+        this.masterTimer = setTimeout(() => {
+          if (this.completed) {
+            return;
+          }
+          this.markCompleted();
+          this.reject(new Error("ExponentialBackoffPoller deadline exceeded - Master timeout reached"));
+        }, this.masterTimeoutMillis);
+        return new Promise((resolve2, reject) => {
+          this.resolve = resolve2;
+          this.reject = reject;
+          this.repoll();
+        });
+      }
+      repoll() {
+        this.pollCallback().then((result) => {
+          if (this.completed) {
+            return;
+          }
+          if (!result) {
+            this.repollTimer = setTimeout(() => this.emit("poll"), this.getPollingDelayMillis());
+            this.numTries++;
+            return;
+          }
+          this.markCompleted();
+          this.resolve(result);
+        }).catch((err) => {
+          if (this.completed) {
+            return;
+          }
+          this.markCompleted();
+          this.reject(err);
+        });
+      }
+      getPollingDelayMillis() {
+        const increasedPollingDelay = Math.pow(2, this.numTries) * this.initialPollingDelayMillis;
+        return Math.min(increasedPollingDelay, this.maxPollingDelayMillis);
+      }
+      markCompleted() {
+        this.completed = true;
+        if (this.masterTimer) {
+          clearTimeout(this.masterTimer);
+        }
+        if (this.repollTimer) {
+          clearTimeout(this.repollTimer);
+        }
+      }
+    };
+    exports2.ExponentialBackoffPoller = ExponentialBackoffPoller;
+    var Http2SessionHandler = class {
+      constructor(url) {
+        this.sessionErrors = [];
+        this.createSession(url);
+      }
+      createSession(url) {
+        if (!this.http2Session || this.isCurrentSessionClosed) {
+          this.sessionErrors = [];
+          const opts = {
+            // Set local max concurrent stream limit to respect backend limit
+            peerMaxConcurrentStreams: 100,
+            ALPNProtocols: ["h2"]
+          };
+          this.http2Session = http22.connect(url, opts);
+          this.http2Session.on("goaway", (errorCode, _2, opaqueData) => {
+            const error = new error_2.FirebaseAppError({
+              code: error_2.AppErrorCode.NETWORK_ERROR,
+              message: `Error while making requests: GOAWAY - ${opaqueData?.toString()}, Error code: ${errorCode}`
+            });
+            this.sessionErrors.push(error);
+          });
+          this.http2Session.on("error", (error) => {
+            const codePart = error?.code ? `${error.code} - ` : "";
+            let errorMessage;
+            if ((error instanceof AggregateError || error?.name === "AggregateError") && Array.isArray(error.errors)) {
+              errorMessage = `Session error while making requests: ${codePart}${error.name}: [${error.errors.map((e2) => e2.message).join(", ")}]`;
+            } else {
+              errorMessage = `Session error while making requests: ${codePart}${error?.message || "Unknown error"}`;
+            }
+            const appError = new error_2.FirebaseAppError({
+              code: error_2.AppErrorCode.NETWORK_ERROR,
+              message: errorMessage,
+              cause: error
+            });
+            this.sessionErrors.push(appError);
+          });
+        }
+        return this.http2Session;
+      }
+      getErrors() {
+        return this.sessionErrors;
+      }
+      get session() {
+        return this.http2Session;
+      }
+      get isCurrentSessionClosed() {
+        return !!this.http2Session?.closed;
+      }
+      close() {
+        this.http2Session?.close();
+      }
+    };
+    exports2.Http2SessionHandler = Http2SessionHandler;
+  }
+});
+
+// backend/node_modules/firebase-admin/lib/messaging/messaging-errors-internal.js
+var require_messaging_errors_internal = __commonJS({
+  "backend/node_modules/firebase-admin/lib/messaging/messaging-errors-internal.js"(exports2) {
+    "use strict";
+    Object.defineProperty(exports2, "__esModule", { value: true });
+    exports2.createFirebaseError = createFirebaseError;
+    exports2.getErrorCode = getErrorCode;
+    exports2.getErrorMessage = getErrorMessage;
+    var error_1 = require_error3();
+    var error_2 = require_error();
+    var validator = require_validator();
+    function createFirebaseError(err) {
+      if (err.response.isJson()) {
+        const json = err.response.data;
+        let errorCode = getErrorCode(json);
+        const errorMessage = getErrorMessage(json);
+        if (errorCode === "UNREGISTERED" || errorCode === "NOT_FOUND") {
+          let requestData = err.response.config && err.response.config.data;
+          if (requestData && (typeof requestData === "string" || Buffer.isBuffer(requestData))) {
+            try {
+              const strData = typeof requestData === "string" ? requestData : requestData.toString("utf-8");
+              requestData = JSON.parse(strData);
+            } catch (e2) {
+            }
+          }
+          const messageObj = requestData && requestData.message;
+          if (messageObj && typeof messageObj.fid === "string") {
+            errorCode = "UNREGISTERED_FID";
+          }
+        }
+        return error_1.FirebaseMessagingError.fromServerError(errorCode, errorMessage, err);
+      }
+      let error;
+      switch (err.response.status) {
+        case 400:
+          error = error_1.messagingClientErrorCode.INVALID_ARGUMENT;
+          break;
+        case 401:
+        case 403:
+          error = error_1.messagingClientErrorCode.AUTHENTICATION_ERROR;
+          break;
+        case 500:
+          error = error_1.messagingClientErrorCode.INTERNAL_ERROR;
+          break;
+        case 503:
+          error = error_1.messagingClientErrorCode.SERVER_UNAVAILABLE;
+          break;
+        default:
+          error = error_1.messagingClientErrorCode.UNKNOWN_ERROR;
+      }
+      return new error_1.FirebaseMessagingError({
+        code: error.code,
+        message: `${error.message} Raw server response: "${err.response.text}". Status code: ${err.response.status}.`,
+        httpResponse: (0, error_2.toHttpResponse)(err.response),
+        cause: err
+      });
+    }
+    function getErrorCode(response) {
+      if (validator.isNonNullObject(response) && "error" in response) {
+        const error = response.error;
+        if (validator.isString(error)) {
+          return error;
+        }
+        if (validator.isArray(error.details)) {
+          const fcmErrorType = "type.googleapis.com/google.firebase.fcm.v1.FcmError";
+          for (const element of error.details) {
+            if (element["@type"] === fcmErrorType) {
+              return element.errorCode;
+            }
+          }
+        }
+        if ("status" in error) {
+          return error.status;
+        } else {
+          return error.message;
+        }
+      }
+      return null;
+    }
+    function getErrorMessage(response) {
+      if (validator.isNonNullObject(response) && "error" in response && validator.isNonEmptyString(response.error.message)) {
+        return response.error.message;
+      }
+      return null;
+    }
+  }
+});
+
+// backend/node_modules/firebase-admin/lib/messaging/messaging-api-request-internal.js
+var require_messaging_api_request_internal = __commonJS({
+  "backend/node_modules/firebase-admin/lib/messaging/messaging-api-request-internal.js"(exports2) {
+    "use strict";
+    Object.defineProperty(exports2, "__esModule", { value: true });
+    exports2.FirebaseMessagingRequestHandler = void 0;
+    var api_request_1 = require_api_request();
+    var messaging_errors_internal_1 = require_messaging_errors_internal();
+    var index_1 = require_utils6();
+    var error_1 = require_error3();
+    var error_2 = require_error();
+    var FIREBASE_MESSAGING_TIMEOUT = 15e3;
+    var FIREBASE_MESSAGING_HTTP_METHOD = "POST";
+    var FIREBASE_MESSAGING_HEADERS = {
+      "X-Firebase-Client": `fire-admin-node/${(0, index_1.getSdkVersion)()}`,
+      "access_token_auth": "true"
+    };
+    var FirebaseMessagingRequestHandler = class {
+      /**
+       * @param app - The app used to fetch access tokens to sign API requests.
+       * @constructor
+       */
+      constructor(app2) {
+        this.httpClient = new api_request_1.AuthorizedHttpClient(app2);
+        this.http2Client = new api_request_1.AuthorizedHttp2Client(app2);
+      }
+      /**
+       * Invokes the request handler with the provided request data.
+       *
+       * @param host - The host to which to send the request.
+       * @param path - The path to which to send the request.
+       * @param requestData - The request data.
+       * @returns A promise that resolves with the response.
+       */
+      invokeRequestHandler(host2, path4, requestData) {
+        const request = {
+          method: FIREBASE_MESSAGING_HTTP_METHOD,
+          url: `https://${host2}${path4}`,
+          data: requestData,
+          headers: FIREBASE_MESSAGING_HEADERS,
+          timeout: FIREBASE_MESSAGING_TIMEOUT
+        };
+        return this.httpClient.send(request).then((response) => {
+          if (!response.isJson()) {
+            throw new api_request_1.RequestResponseError(response);
+          }
+          const errorCode = (0, messaging_errors_internal_1.getErrorCode)(response.data);
+          if (errorCode) {
+            throw new api_request_1.RequestResponseError(response);
+          }
+          return response.data;
+        }).catch((err) => {
+          if (err instanceof api_request_1.RequestResponseError) {
+            throw (0, messaging_errors_internal_1.createFirebaseError)(err);
+          }
+          throw err;
+        });
+      }
+      /**
+       * Invokes the HTTP/1.1 request handler with the provided request data.
+       *
+       * @param host - The host to which to send the request.
+       * @param path - The path to which to send the request.
+       * @param requestData - The request data.
+       * @returns A promise that resolves with the {@link SendResponse}.
+       */
+      invokeHttpRequestHandlerForSendResponse(host2, path4, requestData) {
+        const request = {
+          method: FIREBASE_MESSAGING_HTTP_METHOD,
+          url: `https://${host2}${path4}`,
+          data: requestData,
+          headers: FIREBASE_MESSAGING_HEADERS,
+          timeout: FIREBASE_MESSAGING_TIMEOUT
+        };
+        return this.httpClient.send(request).then((response) => {
+          return this.buildSendResponse(response);
+        }).catch((err) => {
+          if (err instanceof api_request_1.RequestResponseError) {
+            return this.buildSendResponseFromError(err);
+          }
+          throw err;
+        });
+      }
+      /**
+       * Invokes the HTTP/2 request handler with the provided request data.
+       *
+       * @param host - The host to which to send the request.
+       * @param path - The path to which to send the request.
+       * @param requestData - The request data.
+       * @returns A promise that resolves with the {@link SendResponse}.
+       */
+      invokeHttp2RequestHandlerForSendResponse(host2, path4, requestData, http2SessionHandler) {
+        const request = {
+          method: FIREBASE_MESSAGING_HTTP_METHOD,
+          url: `https://${host2}${path4}`,
+          data: requestData,
+          headers: FIREBASE_MESSAGING_HEADERS,
+          timeout: FIREBASE_MESSAGING_TIMEOUT,
+          http2SessionHandler
+        };
+        return this.http2Client.send(request).then((response) => {
+          return this.buildSendResponse(response);
+        }).catch((err) => {
+          if (err instanceof api_request_1.RequestResponseError) {
+            return this.buildSendResponseFromError(err);
+          }
+          throw err;
+        });
+      }
+      buildSendResponse(response) {
+        const result = {
+          success: response.status === 200
+        };
+        if (result.success) {
+          result.messageId = response.data.name;
+        } else {
+          result.error = (0, messaging_errors_internal_1.createFirebaseError)(new api_request_1.RequestResponseError(response));
+        }
+        return result;
+      }
+      buildSendResponseFromError(err) {
+        return {
+          success: false,
+          error: (0, messaging_errors_internal_1.createFirebaseError)(err)
+        };
+      }
+      /**
+       * Invokes the HTTP/1.1 request handler for a topic management operation.
+       *
+       * @param host - The host to which to send the request.
+       * @param path - The path to which to send the request.
+       * @param methodName - The name of the calling method (subscribeToTopic or unsubscribeFromTopic).
+       * @param requestData - The request data (or undefined for DELETE).
+       * @returns A promise that resolves with the {@link TopicSubscriptionResponse}.
+       */
+      invokeHttpRequestHandlerForTopicSubscriptionResponse(host2, path4, methodName, requestData) {
+        const request = {
+          method: methodName === "subscribeToTopic" ? "POST" : "DELETE",
+          url: `https://${host2}${path4}`,
+          data: requestData,
+          headers: FIREBASE_MESSAGING_HEADERS,
+          timeout: FIREBASE_MESSAGING_TIMEOUT
+        };
+        return this.httpClient.send(request).then((response) => {
+          return this.buildTopicSubscriptionResponse(response, methodName);
+        }).catch((err) => {
+          if (err instanceof api_request_1.RequestResponseError) {
+            return this.buildTopicSubscriptionResponseFromError(err, methodName);
+          }
+          throw err;
+        });
+      }
+      /**
+       * Invokes the HTTP/2 request handler for a topic management operation.
+       *
+       * @param host - The host to which to send the request.
+       * @param path - The path to which to send the request.
+       * @param methodName - The name of the calling method (subscribeToTopic or unsubscribeFromTopic).
+       * @param requestData - The request data (or undefined for DELETE).
+       * @param http2SessionHandler - The HTTP/2 session handler.
+       * @returns A promise that resolves with the {@link TopicSubscriptionResponse}.
+       */
+      invokeHttp2RequestHandlerForTopicSubscriptionResponse(host2, path4, methodName, requestData, http2SessionHandler) {
+        const request = {
+          method: methodName === "subscribeToTopic" ? "POST" : "DELETE",
+          url: `https://${host2}${path4}`,
+          data: requestData,
+          headers: FIREBASE_MESSAGING_HEADERS,
+          timeout: FIREBASE_MESSAGING_TIMEOUT,
+          http2SessionHandler
+        };
+        return this.http2Client.send(request).then((response) => {
+          return this.buildTopicSubscriptionResponse(response, methodName);
+        }).catch((err) => {
+          if (err instanceof api_request_1.RequestResponseError) {
+            return this.buildTopicSubscriptionResponseFromError(err, methodName);
+          }
+          throw err;
+        });
+      }
+      buildTopicSubscriptionResponse(response, methodName) {
+        if (response.status === 200) {
+          return { success: true };
+        }
+        return this.buildTopicSubscriptionResponseFromError(new api_request_1.RequestResponseError(response), methodName);
+      }
+      buildTopicSubscriptionResponseFromError(err, methodName) {
+        if (err.response.isJson()) {
+          const json = err.response.data;
+          const errorCode2 = (0, messaging_errors_internal_1.getErrorCode)(json);
+          if (methodName === "subscribeToTopic" && (errorCode2 === "ALREADY_EXISTS" || err.response.status === 409)) {
+            return { success: true };
+          }
+          const errorMessage = (0, messaging_errors_internal_1.getErrorMessage)(json);
+          return {
+            success: false,
+            error: error_1.FirebaseMessagingError.fromTopicManagementServerError(errorCode2 || "UNKNOWN_ERROR", errorMessage, err)
+          };
+        }
+        if (methodName === "subscribeToTopic" && err.response.status === 409) {
+          return { success: true };
+        }
+        let errorCode;
+        switch (err.response.status) {
+          case 400:
+            errorCode = error_1.MessagingErrorCode.INVALID_REGISTRATION_TOKEN;
+            break;
+          case 401:
+          case 403:
+            errorCode = error_1.MessagingErrorCode.AUTHENTICATION_ERROR;
+            break;
+          case 404:
+            errorCode = error_1.MessagingErrorCode.REGISTRATION_TOKEN_NOT_REGISTERED;
+            break;
+          case 429:
+            errorCode = error_1.MessagingErrorCode.TOPICS_SUBSCRIPTION_RATE_EXCEEDED;
+            break;
+          case 500:
+            errorCode = error_1.MessagingErrorCode.INTERNAL_ERROR;
+            break;
+          case 503:
+            errorCode = error_1.MessagingErrorCode.SERVER_UNAVAILABLE;
+            break;
+          default:
+            errorCode = error_1.MessagingErrorCode.UNKNOWN_ERROR;
+        }
+        return {
+          success: false,
+          error: new error_1.FirebaseMessagingError({
+            code: errorCode,
+            message: `Server responded with status ${err.response.status}.`,
+            httpResponse: (0, error_2.toHttpResponse)(err.response),
+            cause: err
+          })
+        };
+      }
+    };
+    exports2.FirebaseMessagingRequestHandler = FirebaseMessagingRequestHandler;
+  }
+});
+
+// backend/node_modules/firebase-admin/lib/messaging/messaging.js
+var require_messaging = __commonJS({
+  "backend/node_modules/firebase-admin/lib/messaging/messaging.js"(exports2) {
+    "use strict";
+    Object.defineProperty(exports2, "__esModule", { value: true });
+    exports2.Messaging = void 0;
+    var deep_copy_1 = require_deep_copy();
+    var error_1 = require_error3();
+    var utils = require_utils6();
+    var validator = require_validator();
+    var messaging_internal_1 = require_messaging_internal();
+    var messaging_api_request_internal_1 = require_messaging_api_request_internal();
+    var api_request_1 = require_api_request();
+    var FCM_SEND_HOST = "fcm.googleapis.com";
+    var FCM_TOPIC_MANAGEMENT_HOST = "iid.googleapis.com";
+    var FCM_TOPIC_MANAGEMENT_ADD_PATH = "/iid/v1:batchAdd";
+    var FCM_TOPIC_MANAGEMENT_REMOVE_PATH = "/iid/v1:batchRemove";
+    var FCM_MAX_BATCH_SIZE = 500;
+    function mapRawResponseToTopicManagementResponse(response) {
+      const result = {
+        successCount: 0,
+        failureCount: 0,
+        errors: []
+      };
+      if ("results" in response) {
+        response.results.forEach((tokenManagementResult, index) => {
+          if ("error" in tokenManagementResult) {
+            result.failureCount += 1;
+            const newError = error_1.FirebaseMessagingError.fromTopicManagementServerError(
+              tokenManagementResult.error,
+              /* message */
+              void 0,
+              tokenManagementResult.error
+            );
+            result.errors.push({
+              index,
+              error: newError
+            });
+          } else {
+            result.successCount += 1;
+          }
+        });
+      }
+      return result;
+    }
+    async function runWithConcurrencyLimit(tasks, limit = 100) {
+      const results = new Array(tasks.length);
+      let currentIndex = 0;
+      const worker = async () => {
+        while (currentIndex < tasks.length) {
+          const index = currentIndex++;
+          try {
+            const value = await tasks[index]();
+            results[index] = { status: "fulfilled", value };
+          } catch (reason) {
+            results[index] = { status: "rejected", reason };
+          }
+        }
+      };
+      const workers = [];
+      const workerCount = Math.min(limit, tasks.length);
+      for (let i2 = 0; i2 < workerCount; i2++) {
+        workers.push(worker());
+      }
+      await Promise.all(workers);
+      return results;
+    }
+    var Messaging2 = class {
+      /**
+       * @internal
+       */
+      constructor(app2) {
+        this.useLegacyTransport = false;
+        if (!validator.isNonNullObject(app2) || !("options" in app2)) {
+          throw new error_1.FirebaseMessagingError(error_1.messagingClientErrorCode.INVALID_ARGUMENT, "First argument passed to admin.messaging() must be a valid Firebase app instance.");
+        }
+        this.appInternal = app2;
+        this.messagingRequestHandler = new messaging_api_request_internal_1.FirebaseMessagingRequestHandler(app2);
+      }
+      /**
+       * The {@link firebase-admin.app#App} associated with the current `Messaging` service
+       * instance.
+       *
+       * @example
+       * ```javascript
+       * var app = messaging.app;
+       * ```
+       */
+      get app() {
+        return this.appInternal;
+      }
+      /**
+       * Enables the use of legacy HTTP/1.1 transport for `sendEach()` and `sendEachForMulticast()`.
+       *
+       * @example
+       * ```javascript
+       * const messaging = getMessaging(app);
+       * messaging.enableLegacyTransport();
+       * messaging.sendEach(messages);
+       * ```
+       *
+       * @deprecated This will be removed when the HTTP/2 transport implementation reaches the same
+       * stability as the legacy HTTP/1.1 implementation.
+       */
+      enableLegacyHttpTransport() {
+        this.useLegacyTransport = true;
+      }
+      /**
+       * Sends the given message via FCM.
+       *
+       * @param message - The message payload.
+       * @param dryRun - Whether to send the message in the dry-run
+       *   (validation only) mode.
+       * @returns A promise fulfilled with a unique message ID
+       *   string after the message has been successfully handed off to the FCM
+       *   service for delivery.
+       */
+      send(message, dryRun) {
+        const copy = (0, deep_copy_1.deepCopy)(message);
+        (0, messaging_internal_1.validateMessage)(copy);
+        if (typeof dryRun !== "undefined" && !validator.isBoolean(dryRun)) {
+          throw new error_1.FirebaseMessagingError(error_1.messagingClientErrorCode.INVALID_ARGUMENT, "dryRun must be a boolean");
+        }
+        return this.getUrlPath().then((urlPath) => {
+          const request = { message: copy };
+          if (dryRun) {
+            request.validate_only = true;
+          }
+          return this.messagingRequestHandler.invokeRequestHandler(FCM_SEND_HOST, urlPath, request);
+        }).then((response) => {
+          return response.name;
+        });
+      }
+      /**
+      * Sends each message in the given array via Firebase Cloud Messaging.
+      *
+      * This method makes a single RPC call for each message
+      * in the given array.
+      *
+      * The responses list obtained from the return value corresponds to the order of `messages`.
+      * An error from this method or a `BatchResponse` with all failures indicates a total failure,
+      * meaning that none of the messages in the list could be sent. Partial failures or no
+      * failures are only indicated by a `BatchResponse` return value.
+      *
+      * @param messages - A non-empty array
+      *   containing up to 500 messages.
+      * @param dryRun - Whether to send the messages in the dry-run
+      *   (validation only) mode.
+      * @returns A Promise fulfilled with an object representing the result of the
+      *   send operation.
+      */
+      sendEach(messages, dryRun) {
+        if (validator.isArray(messages) && messages.constructor !== Array) {
+          messages = Array.from(messages);
+        }
+        const copy = (0, deep_copy_1.deepCopy)(messages);
+        if (!validator.isNonEmptyArray(copy)) {
+          throw new error_1.FirebaseMessagingError(error_1.messagingClientErrorCode.INVALID_ARGUMENT, "messages must be a non-empty array");
+        }
+        if (copy.length > FCM_MAX_BATCH_SIZE) {
+          throw new error_1.FirebaseMessagingError(error_1.messagingClientErrorCode.INVALID_ARGUMENT, `messages list must not contain more than ${FCM_MAX_BATCH_SIZE} items`);
+        }
+        if (typeof dryRun !== "undefined" && !validator.isBoolean(dryRun)) {
+          throw new error_1.FirebaseMessagingError(error_1.messagingClientErrorCode.INVALID_ARGUMENT, "dryRun must be a boolean");
+        }
+        const http2SessionHandler = this.useLegacyTransport ? void 0 : new api_request_1.Http2SessionHandler(`https://${FCM_SEND_HOST}`);
+        return this.getUrlPath().then((urlPath) => {
+          const requests = copy.map(async (message) => {
+            (0, messaging_internal_1.validateMessage)(message);
+            const request = { message };
+            if (dryRun) {
+              request.validate_only = true;
+            }
+            if (http2SessionHandler) {
+              return this.messagingRequestHandler.invokeHttp2RequestHandlerForSendResponse(FCM_SEND_HOST, urlPath, request, http2SessionHandler);
+            } else {
+              return this.messagingRequestHandler.invokeHttpRequestHandlerForSendResponse(FCM_SEND_HOST, urlPath, request);
+            }
+          });
+          return Promise.allSettled(requests);
+        }).then((results) => {
+          const sessionErrors = http2SessionHandler ? http2SessionHandler.getErrors() : [];
+          return this.parseSendResponses(results, sessionErrors);
+        }).finally(() => {
+          http2SessionHandler?.close();
+        });
+      }
+      parseSendResponses(results, sessionErrors = []) {
+        const responses = [];
+        results.forEach((result) => {
+          if (result.status === "fulfilled") {
+            responses.push(result.value);
+          } else {
+            const error = sessionErrors.length > 0 ? this.createSessionError(result.reason, sessionErrors) : result.reason;
+            responses.push({ success: false, error });
+          }
+        });
+        const successCount = responses.filter((resp) => resp.success).length;
+        return {
+          responses,
+          successCount,
+          failureCount: responses.length - successCount
+        };
+      }
+      createSessionError(streamReason, sessionErrors) {
+        const allErrors = [streamReason, ...sessionErrors];
+        const cause = new AggregateError(allErrors, "Stream failure and session failures occurred");
+        const streamMessage = streamReason?.message || "Unknown stream error";
+        const sessionMessage = `. Session failures: ${sessionErrors.map((e2) => e2.message).join(", ")}`;
+        return new error_1.FirebaseMessagingError({
+          code: error_1.messagingClientErrorCode.UNKNOWN_ERROR.code,
+          message: `${streamMessage}${sessionMessage}`,
+          cause
+        });
+      }
+      sendEachForMulticast(message, dryRun) {
+        const copy = (0, deep_copy_1.deepCopy)(message);
+        if (!validator.isNonNullObject(copy)) {
+          throw new error_1.FirebaseMessagingError(error_1.messagingClientErrorCode.INVALID_ARGUMENT, "MulticastMessage must be a non-null object");
+        }
+        const { tokens, fids, ...baseMessage } = copy;
+        if (tokens !== void 0 && !validator.isArray(tokens)) {
+          throw new error_1.FirebaseMessagingError(error_1.messagingClientErrorCode.INVALID_ARGUMENT, "tokens must be a valid array");
+        }
+        if (fids !== void 0 && !validator.isArray(fids)) {
+          throw new error_1.FirebaseMessagingError(error_1.messagingClientErrorCode.INVALID_ARGUMENT, "fids must be a valid array");
+        }
+        const tokenList = tokens || [];
+        const fidList = fids || [];
+        if (tokenList.length === 0 && fidList.length === 0) {
+          throw new error_1.FirebaseMessagingError(error_1.messagingClientErrorCode.INVALID_ARGUMENT, "Either tokens or fids must be a non-empty array");
+        }
+        const totalLength = tokenList.length + fidList.length;
+        if (totalLength > FCM_MAX_BATCH_SIZE) {
+          throw new error_1.FirebaseMessagingError(error_1.messagingClientErrorCode.INVALID_ARGUMENT, `The total number of tokens and fids must not exceed ${FCM_MAX_BATCH_SIZE}.`);
+        }
+        const messages = [
+          ...tokenList.map((token) => ({ ...baseMessage, token })),
+          ...fidList.map((fid) => ({ ...baseMessage, fid }))
+        ];
+        return this.sendEach(messages, dryRun);
+      }
+      /**
+       * Subscribes a device to an FCM topic.
+       *
+       * See {@link https://firebase.google.com/docs/cloud-messaging/manage-topics#suscribe_and_unsubscribe_using_the |
+       * Subscribe to a topic}
+       * for code samples and detailed documentation. Optionally, you can provide an
+       * array of tokens to subscribe multiple devices.
+       *
+       * @param registrationTokenOrTokens - A token or array of registration tokens
+       *   for the devices to subscribe to the topic.
+       * @param topic - The topic to which to subscribe.
+       *
+       * @returns A promise fulfilled with the server's response after the device has been
+       *   subscribed to the topic.
+       */
+      subscribeToTopic(registrationTokenOrTokens, topic) {
+        return this.sendTopicManagementRequestV1(registrationTokenOrTokens, topic, "subscribeToTopic");
+      }
+      /**
+       * Subscribes a device or list of devices to an FCM topic using the legacy Instance ID API.
+       * Served as a backup/legacy endpoint.
+       *
+       * @param registrationTokenOrTokens - A token or array of registration tokens
+       *   for the devices to subscribe to the topic.
+       * @param topic - The topic to which to subscribe.
+       *
+       * @returns A promise fulfilled with the server's response after the device has been
+       *   subscribed to the topic.
+       *
+       * @deprecated Use {@link Messaging.subscribeToTopic} instead.
+       */
+      subscribeToTopicLegacy(registrationTokenOrTokens, topic) {
+        return this.sendTopicManagementRequest(registrationTokenOrTokens, topic, "subscribeToTopicLegacy", FCM_TOPIC_MANAGEMENT_ADD_PATH);
+      }
+      /**
+       * Unsubscribes a device from an FCM topic.
+       *
+       * See {@link https://firebase.google.com/docs/cloud-messaging/admin/manage-topic-subscriptions#unsubscribe_from_a_topic |
+       * Unsubscribe from a topic}
+       * for code samples and detailed documentation.  Optionally, you can provide an
+       * array of tokens to unsubscribe multiple devices.
+       *
+       * @param registrationTokenOrTokens - A device registration token or an array of
+       *   device registration tokens to unsubscribe from the topic.
+       * @param topic - The topic from which to unsubscribe.
+       *
+       * @returns A promise fulfilled with the server's response after the device has been
+       *   unsubscribed from the topic.
+       */
+      unsubscribeFromTopic(registrationTokenOrTokens, topic) {
+        return this.sendTopicManagementRequestV1(registrationTokenOrTokens, topic, "unsubscribeFromTopic");
+      }
+      /**
+       * Unsubscribes a device or list of devices from an FCM topic using the legacy Instance ID API.
+       * Served as a backup/legacy endpoint.
+       *
+       * @param registrationTokenOrTokens - A device registration token or an array of
+       *   device registration tokens to unsubscribe from the topic.
+       * @param topic - The topic from which to unsubscribe.
+       *
+       * @returns A promise fulfilled with the server's response after the device has been
+       *   unsubscribed from the topic.
+       *
+       * @deprecated Use {@link Messaging.unsubscribeFromTopic} instead.
+       */
+      unsubscribeFromTopicLegacy(registrationTokenOrTokens, topic) {
+        return this.sendTopicManagementRequest(registrationTokenOrTokens, topic, "unsubscribeFromTopicLegacy", FCM_TOPIC_MANAGEMENT_REMOVE_PATH);
+      }
+      getProjectId() {
+        if (this.projectId) {
+          return Promise.resolve(this.projectId);
+        }
+        return utils.findProjectId(this.app).then((projectId) => {
+          if (!validator.isNonEmptyString(projectId)) {
+            throw new error_1.FirebaseMessagingError(error_1.messagingClientErrorCode.INVALID_ARGUMENT, "Failed to determine project ID for Messaging. Initialize the SDK with service account credentials or set project ID as an app option. Alternatively set the GOOGLE_CLOUD_PROJECT environment variable.");
+          }
+          this.projectId = projectId;
+          return this.projectId;
+        });
+      }
+      getUrlPath() {
+        if (this.urlPath) {
+          return Promise.resolve(this.urlPath);
+        }
+        return this.getProjectId().then((projectId) => {
+          this.urlPath = `/v1/projects/${projectId}/messages:send`;
+          return this.urlPath;
+        });
+      }
+      /**
+       * Helper method which sends and handles topic subscription management requests via FCM v1 API.
+       *
+       * @param registrationTokenOrTokens - The registration token or an array of
+       *     registration tokens to subscribe/unsubscribe.
+       * @param topic - The topic to subscribe/unsubscribe.
+       * @param methodName - The name of the original method called.
+       *
+       * @returns A Promise fulfilled with the parsed server response.
+       */
+      sendTopicManagementRequestV1(registrationTokenOrTokens, topic, methodName) {
+        this.validateRegistrationTokensType(registrationTokenOrTokens, methodName);
+        this.validateTopicType(topic, methodName);
+        const normalizedTopic = this.normalizeTopic(topic);
+        return Promise.resolve().then(() => {
+          this.validateRegistrationTokens(registrationTokenOrTokens, methodName);
+          this.validateTopic(normalizedTopic, methodName);
+          let registrationTokensArray = registrationTokenOrTokens;
+          if (validator.isString(registrationTokenOrTokens)) {
+            registrationTokensArray = [registrationTokenOrTokens];
+          }
+          const topicName = normalizedTopic.replace(/^\/topics\//, "");
+          const http2SessionHandler = this.useLegacyTransport ? void 0 : new api_request_1.Http2SessionHandler(`https://${FCM_SEND_HOST}`);
+          return this.getProjectId().then((projectId) => {
+            const tasks = registrationTokensArray.map((token) => async () => {
+              const encodedToken = encodeURIComponent(token);
+              const encodedTopic = encodeURIComponent(topicName);
+              const basePath = `/v1/projects/${projectId}/registrations/${encodedToken}/topicSubscriptions`;
+              const path4 = methodName === "subscribeToTopic" ? `${basePath}?topic_name=${encodedTopic}` : `${basePath}/${encodedTopic}?allow_missing=true`;
+              const requestData = methodName === "subscribeToTopic" ? {} : void 0;
+              if (http2SessionHandler) {
+                return this.messagingRequestHandler.invokeHttp2RequestHandlerForTopicSubscriptionResponse(FCM_SEND_HOST, path4, methodName, requestData, http2SessionHandler);
+              }
+              return this.messagingRequestHandler.invokeHttpRequestHandlerForTopicSubscriptionResponse(FCM_SEND_HOST, path4, methodName, requestData);
+            });
+            return runWithConcurrencyLimit(tasks, 100);
+          }).then((results) => {
+            const sessionErrors = http2SessionHandler ? http2SessionHandler.getErrors() : [];
+            return this.parseTopicManagementResponses(results, sessionErrors);
+          }).finally(() => {
+            http2SessionHandler?.close();
+          });
+        });
+      }
+      parseTopicManagementResponses(results, sessionErrors = []) {
+        const response = {
+          successCount: 0,
+          failureCount: 0,
+          errors: []
+        };
+        results.forEach((result, index) => {
+          if (result.status === "fulfilled") {
+            const tokenResponse = result.value;
+            if (tokenResponse.success) {
+              response.successCount += 1;
+            } else {
+              response.failureCount += 1;
+              const error = tokenResponse.error || error_1.FirebaseMessagingError.fromTopicManagementServerError("UNKNOWN_ERROR", "Unknown error during topic management.");
+              response.errors.push({
+                index,
+                error
+              });
+            }
+          } else {
+            response.failureCount += 1;
+            let error;
+            if (sessionErrors.length > 0) {
+              error = this.createSessionError(result.reason, sessionErrors);
+            } else if (result.reason instanceof error_1.FirebaseMessagingError) {
+              error = result.reason;
+            } else {
+              error = error_1.FirebaseMessagingError.fromTopicManagementServerError("UNKNOWN_ERROR", result.reason?.message || result.reason?.toString() || "Unknown error during topic management.");
+            }
+            response.errors.push({
+              index,
+              error
+            });
+          }
+        });
+        return response;
+      }
+      /**
+       * Helper method which sends and handles topic subscription management requests.
+       *
+       * @param registrationTokenOrTokens - The registration token or an array of
+       *     registration tokens to unsubscribe from the topic.
+       * @param topic - The topic to which to subscribe.
+       * @param methodName - The name of the original method called.
+       * @param path - The endpoint path to use for the request.
+       *
+       * @returns A Promise fulfilled with the parsed server
+       *   response.
+       */
+      sendTopicManagementRequest(registrationTokenOrTokens, topic, methodName, path4) {
+        this.validateRegistrationTokensType(registrationTokenOrTokens, methodName);
+        this.validateTopicType(topic, methodName);
+        topic = this.normalizeTopic(topic);
+        return Promise.resolve().then(() => {
+          this.validateRegistrationTokens(registrationTokenOrTokens, methodName);
+          this.validateTopic(topic, methodName);
+          let registrationTokensArray = registrationTokenOrTokens;
+          if (validator.isString(registrationTokenOrTokens)) {
+            registrationTokensArray = [registrationTokenOrTokens];
+          }
+          const request = {
+            to: topic,
+            registration_tokens: registrationTokensArray
+          };
+          return this.messagingRequestHandler.invokeRequestHandler(FCM_TOPIC_MANAGEMENT_HOST, path4, request);
+        }).then((response) => {
+          return mapRawResponseToTopicManagementResponse(response);
+        });
+      }
+      /**
+       * Validates the type of the provided registration token(s). If invalid, an error will be thrown.
+       *
+       * @param registrationTokenOrTokens - The registration token(s) to validate.
+       * @param method - The method name to use in error messages.
+       * @param errorInfo - The error info to use if the registration tokens are invalid.
+       */
+      validateRegistrationTokensType(registrationTokenOrTokens, methodName, errorInfo = error_1.messagingClientErrorCode.INVALID_ARGUMENT) {
+        if (!validator.isNonEmptyArray(registrationTokenOrTokens) && !validator.isNonEmptyString(registrationTokenOrTokens)) {
+          throw new error_1.FirebaseMessagingError(errorInfo, `Registration token(s) provided to ${methodName}() must be a non-empty string or a non-empty array.`);
+        }
+      }
+      /**
+       * Validates the provided registration tokens. If invalid, an error will be thrown.
+       *
+       * @param registrationTokenOrTokens - The registration token or an array of
+       *     registration tokens to validate.
+       * @param method - The method name to use in error messages.
+       * @param errorInfo - The error info to use if the registration tokens are invalid.
+       */
+      validateRegistrationTokens(registrationTokenOrTokens, methodName, errorInfo = error_1.messagingClientErrorCode.INVALID_ARGUMENT) {
+        if (validator.isArray(registrationTokenOrTokens)) {
+          if (registrationTokenOrTokens.length > 1e3) {
+            throw new error_1.FirebaseMessagingError(errorInfo, `Too many registration tokens provided in a single request to ${methodName}(). Batch your requests to contain no more than 1,000 registration tokens per request.`);
+          }
+          registrationTokenOrTokens.forEach((registrationToken, index) => {
+            if (!validator.isNonEmptyString(registrationToken)) {
+              throw new error_1.FirebaseMessagingError(errorInfo, `Registration token provided to ${methodName}() at index ${index} must be a non-empty string.`);
+            }
+          });
+        }
+      }
+      /**
+       * Validates the type of the provided topic. If invalid, an error will be thrown.
+       *
+       * @param topic - The topic to validate.
+       * @param method - The method name to use in error messages.
+       * @param errorInfo - The error info to use if the topic is invalid.
+       */
+      validateTopicType(topic, methodName, errorInfo = error_1.messagingClientErrorCode.INVALID_ARGUMENT) {
+        if (!validator.isNonEmptyString(topic)) {
+          throw new error_1.FirebaseMessagingError(errorInfo, `Topic provided to ${methodName}() must be a string which matches the format "/topics/[a-zA-Z0-9-_.~%]+".`);
+        }
+      }
+      /**
+       * Validates the provided topic. If invalid, an error will be thrown.
+       *
+       * @param topic - The topic to validate.
+       * @param method - The method name to use in error messages.
+       * @param errorInfo - The error info to use if the topic is invalid.
+       */
+      validateTopic(topic, methodName, errorInfo = error_1.messagingClientErrorCode.INVALID_ARGUMENT) {
+        if (!validator.isTopic(topic)) {
+          throw new error_1.FirebaseMessagingError(errorInfo, `Topic provided to ${methodName}() must be a string which matches the format "/topics/[a-zA-Z0-9-_.~%]+".`);
+        }
+      }
+      /**
+       * Normalizes the provided topic name by prepending it with '/topics/', if necessary.
+       *
+       * @param topic - The topic name to normalize.
+       *
+       * @returns The normalized topic name.
+       */
+      normalizeTopic(topic) {
+        if (!/^\/topics\//.test(topic)) {
+          topic = `/topics/${topic}`;
+        }
+        return topic;
+      }
+    };
+    exports2.Messaging = Messaging2;
+  }
+});
+
+// backend/node_modules/firebase-admin/lib/messaging/index.js
+var require_messaging2 = __commonJS({
+  "backend/node_modules/firebase-admin/lib/messaging/index.js"(exports2) {
+    "use strict";
+    Object.defineProperty(exports2, "__esModule", { value: true });
+    exports2.MessagingErrorCode = exports2.FirebaseMessagingError = exports2.Messaging = void 0;
+    exports2.getMessaging = getMessaging2;
+    var app_1 = require_app();
+    var messaging_1 = require_messaging();
+    var messaging_2 = require_messaging();
+    Object.defineProperty(exports2, "Messaging", { enumerable: true, get: function() {
+      return messaging_2.Messaging;
+    } });
+    function getMessaging2(app2) {
+      if (typeof app2 === "undefined") {
+        app2 = (0, app_1.getApp)();
+      }
+      const firebaseApp = app2;
+      return firebaseApp.getOrInitService("messaging", (app3) => new messaging_1.Messaging(app3));
+    }
+    var error_1 = require_error3();
+    Object.defineProperty(exports2, "FirebaseMessagingError", { enumerable: true, get: function() {
+      return error_1.FirebaseMessagingError;
+    } });
+    Object.defineProperty(exports2, "MessagingErrorCode", { enumerable: true, get: function() {
+      return error_1.MessagingErrorCode;
+    } });
   }
 });
 
@@ -210556,7 +215163,7 @@ var require_tags = __commonJS({
 });
 
 // backend/node_modules/jpeg-exif/lib/index.js
-var require_lib7 = __commonJS({
+var require_lib6 = __commonJS({
   "backend/node_modules/jpeg-exif/lib/index.js"(exports2) {
     "use strict";
     var _fs = __require("fs");
@@ -211121,7 +215728,7 @@ var require_pdfkit = __commonJS({
     var fontkit = require_main4();
     var events = __require("events");
     var LineBreaker = require_main5();
-    var exif = require_lib7();
+    var exif = require_lib6();
     var PNG = require_png_js();
     var PDFAbstractReference = class {
       toString() {
@@ -217865,7 +222472,7 @@ var require_polynomial = __commonJS({
       }
       return coeff;
     };
-    exports2.mod = function mod(divident, divisor) {
+    exports2.mod = function mod3(divident, divisor) {
       let result = new Uint8Array(divident);
       while (result.length - divisor.length >= 0) {
         const coeff = result[0];
@@ -218683,34 +223290,34 @@ var require_qrcode = __commonJS({
     function setupVersionInfo(matrix, version2) {
       const size = matrix.size;
       const bits = Version.getEncodedBits(version2);
-      let row, col, mod;
+      let row, col, mod3;
       for (let i2 = 0; i2 < 18; i2++) {
         row = Math.floor(i2 / 3);
         col = i2 % 3 + size - 8 - 3;
-        mod = (bits >> i2 & 1) === 1;
-        matrix.set(row, col, mod, true);
-        matrix.set(col, row, mod, true);
+        mod3 = (bits >> i2 & 1) === 1;
+        matrix.set(row, col, mod3, true);
+        matrix.set(col, row, mod3, true);
       }
     }
     function setupFormatInfo(matrix, errorCorrectionLevel, maskPattern) {
       const size = matrix.size;
       const bits = FormatInfo.getEncodedBits(errorCorrectionLevel, maskPattern);
-      let i2, mod;
+      let i2, mod3;
       for (i2 = 0; i2 < 15; i2++) {
-        mod = (bits >> i2 & 1) === 1;
+        mod3 = (bits >> i2 & 1) === 1;
         if (i2 < 6) {
-          matrix.set(i2, 8, mod, true);
+          matrix.set(i2, 8, mod3, true);
         } else if (i2 < 8) {
-          matrix.set(i2 + 1, 8, mod, true);
+          matrix.set(i2 + 1, 8, mod3, true);
         } else {
-          matrix.set(size - 15 + i2, 8, mod, true);
+          matrix.set(size - 15 + i2, 8, mod3, true);
         }
         if (i2 < 8) {
-          matrix.set(8, size - i2 - 1, mod, true);
+          matrix.set(8, size - i2 - 1, mod3, true);
         } else if (i2 < 9) {
-          matrix.set(8, 15 - i2 - 1 + 1, mod, true);
+          matrix.set(8, 15 - i2 - 1 + 1, mod3, true);
         } else {
-          matrix.set(8, 15 - i2 - 1, mod, true);
+          matrix.set(8, 15 - i2 - 1, mod3, true);
         }
       }
       matrix.set(size - 8, 8, 1, true);
@@ -221592,7 +226199,7 @@ var require_server = __commonJS({
 });
 
 // backend/node_modules/qrcode/lib/index.js
-var require_lib8 = __commonJS({
+var require_lib7 = __commonJS({
   "backend/node_modules/qrcode/lib/index.js"(exports2, module2) {
     module2.exports = require_server();
   }
@@ -227705,7 +232312,7 @@ var require_nodejsUtils = __commonJS({
 });
 
 // backend/node_modules/immediate/lib/index.js
-var require_lib9 = __commonJS({
+var require_lib8 = __commonJS({
   "backend/node_modules/immediate/lib/index.js"(exports2, module2) {
     "use strict";
     var Mutation = global.MutationObserver || global.WebKitMutationObserver;
@@ -227779,10 +232386,10 @@ var require_lib9 = __commonJS({
 });
 
 // backend/node_modules/lie/lib/index.js
-var require_lib10 = __commonJS({
+var require_lib9 = __commonJS({
   "backend/node_modules/lie/lib/index.js"(exports2, module2) {
     "use strict";
-    var immediate = require_lib9();
+    var immediate = require_lib8();
     function INTERNAL() {
     }
     var handlers = {};
@@ -228056,7 +232663,7 @@ var require_external = __commonJS({
     if (typeof Promise !== "undefined") {
       ES6Promise = Promise;
     } else {
-      ES6Promise = require_lib10();
+      ES6Promise = require_lib9();
     }
     module2.exports = {
       Promise: ES6Promise
@@ -235261,7 +239868,7 @@ var require_load = __commonJS({
 });
 
 // backend/node_modules/jszip/lib/index.js
-var require_lib11 = __commonJS({
+var require_lib10 = __commonJS({
   "backend/node_modules/jszip/lib/index.js"(exports2, module2) {
     "use strict";
     function JSZip() {
@@ -236680,13 +241287,13 @@ var require_async_iterator = __commonJS({
       return (hint === "string" ? String : Number)(input);
     }
     var finished = require_end_of_stream();
-    var kLastResolve = /* @__PURE__ */ Symbol("lastResolve");
-    var kLastReject = /* @__PURE__ */ Symbol("lastReject");
-    var kError = /* @__PURE__ */ Symbol("error");
-    var kEnded = /* @__PURE__ */ Symbol("ended");
-    var kLastPromise = /* @__PURE__ */ Symbol("lastPromise");
-    var kHandlePromise = /* @__PURE__ */ Symbol("handlePromise");
-    var kStream = /* @__PURE__ */ Symbol("stream");
+    var kLastResolve = Symbol("lastResolve");
+    var kLastReject = Symbol("lastReject");
+    var kError = Symbol("error");
+    var kEnded = Symbol("ended");
+    var kLastPromise = Symbol("lastPromise");
+    var kHandlePromise = Symbol("handlePromise");
+    var kStream = Symbol("stream");
     function createIterResult(value, done) {
       return {
         value,
@@ -238445,7 +243052,7 @@ var require_browser_buffer_encode = __commonJS({
 var require_zip_stream = __commonJS({
   "backend/node_modules/exceljs/lib/utils/zip-stream.js"(exports2, module2) {
     var events = __require("events");
-    var JSZip = require_lib11();
+    var JSZip = require_lib10();
     var StreamBuf = require_stream_buf();
     var { stringToBuffer } = require_browser_buffer_encode();
     var ZipWriter = class extends events.EventEmitter {
@@ -250138,7 +254745,7 @@ var require_theme1 = __commonJS({
 var require_xlsx = __commonJS({
   "backend/node_modules/exceljs/lib/xlsx/xlsx.js"(exports2, module2) {
     var fs5 = __require("fs");
-    var JSZip = require_lib11();
+    var JSZip = require_lib10();
     var { PassThrough: PassThrough3 } = require_readable2();
     var ZipStream = require_zip_stream();
     var StreamBuf = require_stream_buf();
@@ -251602,8 +256209,8 @@ var require_lodash5 = __commonJS({
 var require_FieldFormatter = __commonJS({
   "backend/node_modules/@fast-csv/format/build/src/formatter/FieldFormatter.js"(exports2) {
     "use strict";
-    var __importDefault = exports2 && exports2.__importDefault || function(mod) {
-      return mod && mod.__esModule ? mod : { "default": mod };
+    var __importDefault = exports2 && exports2.__importDefault || function(mod3) {
+      return mod3 && mod3.__esModule ? mod3 : { "default": mod3 };
     };
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.FieldFormatter = void 0;
@@ -251676,8 +256283,8 @@ var require_types2 = __commonJS({
 var require_RowFormatter = __commonJS({
   "backend/node_modules/@fast-csv/format/build/src/formatter/RowFormatter.js"(exports2) {
     "use strict";
-    var __importDefault = exports2 && exports2.__importDefault || function(mod) {
-      return mod && mod.__esModule ? mod : { "default": mod };
+    var __importDefault = exports2 && exports2.__importDefault || function(mod3) {
+      return mod3 && mod3.__esModule ? mod3 : { "default": mod3 };
     };
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.RowFormatter = void 0;
@@ -251934,13 +256541,13 @@ var require_src7 = __commonJS({
     }) : function(o, v) {
       o["default"] = v;
     });
-    var __importStar = exports2 && exports2.__importStar || function(mod) {
-      if (mod && mod.__esModule) return mod;
+    var __importStar = exports2 && exports2.__importStar || function(mod3) {
+      if (mod3 && mod3.__esModule) return mod3;
       var result = {};
-      if (mod != null) {
-        for (var k in mod) if (k !== "default" && Object.prototype.hasOwnProperty.call(mod, k)) __createBinding(result, mod, k);
+      if (mod3 != null) {
+        for (var k in mod3) if (k !== "default" && Object.prototype.hasOwnProperty.call(mod3, k)) __createBinding(result, mod3, k);
       }
-      __setModuleDefault(result, mod);
+      __setModuleDefault(result, mod3);
       return result;
     };
     var __exportStar = exports2 && exports2.__exportStar || function(m2, exports3) {
@@ -251999,8 +256606,8 @@ var require_src7 = __commonJS({
 var require_ParserOptions = __commonJS({
   "backend/node_modules/@fast-csv/parse/build/src/ParserOptions.js"(exports2) {
     "use strict";
-    var __importDefault = exports2 && exports2.__importDefault || function(mod) {
-      return mod && mod.__esModule ? mod : { "default": mod };
+    var __importDefault = exports2 && exports2.__importDefault || function(mod3) {
+      return mod3 && mod3.__esModule ? mod3 : { "default": mod3 };
     };
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.ParserOptions = void 0;
@@ -252062,8 +256669,8 @@ var require_types3 = __commonJS({
 var require_RowTransformerValidator = __commonJS({
   "backend/node_modules/@fast-csv/parse/build/src/transforms/RowTransformerValidator.js"(exports2) {
     "use strict";
-    var __importDefault = exports2 && exports2.__importDefault || function(mod) {
-      return mod && mod.__esModule ? mod : { "default": mod };
+    var __importDefault = exports2 && exports2.__importDefault || function(mod3) {
+      return mod3 && mod3.__esModule ? mod3 : { "default": mod3 };
     };
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.RowTransformerValidator = void 0;
@@ -253367,8 +257974,8 @@ var require_lodash8 = __commonJS({
 var require_HeaderTransformer = __commonJS({
   "backend/node_modules/@fast-csv/parse/build/src/transforms/HeaderTransformer.js"(exports2) {
     "use strict";
-    var __importDefault = exports2 && exports2.__importDefault || function(mod) {
-      return mod && mod.__esModule ? mod : { "default": mod };
+    var __importDefault = exports2 && exports2.__importDefault || function(mod3) {
+      return mod3 && mod3.__esModule ? mod3 : { "default": mod3 };
     };
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.HeaderTransformer = void 0;
@@ -254215,13 +258822,13 @@ var require_src8 = __commonJS({
     }) : function(o, v) {
       o["default"] = v;
     });
-    var __importStar = exports2 && exports2.__importStar || function(mod) {
-      if (mod && mod.__esModule) return mod;
+    var __importStar = exports2 && exports2.__importStar || function(mod3) {
+      if (mod3 && mod3.__esModule) return mod3;
       var result = {};
-      if (mod != null) {
-        for (var k in mod) if (k !== "default" && Object.prototype.hasOwnProperty.call(mod, k)) __createBinding(result, mod, k);
+      if (mod3 != null) {
+        for (var k in mod3) if (k !== "default" && Object.prototype.hasOwnProperty.call(mod3, k)) __createBinding(result, mod3, k);
       }
-      __setModuleDefault(result, mod);
+      __setModuleDefault(result, mod3);
       return result;
     };
     var __exportStar = exports2 && exports2.__exportStar || function(m2, exports3) {
@@ -255634,7 +260241,7 @@ var require_minimatch = __commonJS({
     module2.exports = minimatch;
     var path4 = require_path();
     minimatch.sep = path4.sep;
-    var GLOBSTAR = /* @__PURE__ */ Symbol("globstar **");
+    var GLOBSTAR = Symbol("globstar **");
     minimatch.GLOBSTAR = GLOBSTAR;
     var expand = require_brace_expansion();
     var plTypes = {
@@ -255698,7 +260305,7 @@ var require_minimatch = __commonJS({
         throw new TypeError("pattern is too long");
       }
     };
-    var SUBPARSE = /* @__PURE__ */ Symbol("subparse");
+    var SUBPARSE = Symbol("subparse");
     minimatch.makeRe = (pattern, options) => new Minimatch(pattern, options || {}).makeRe();
     minimatch.match = (list, pattern, options = {}) => {
       const mm = new Minimatch(pattern, options);
@@ -256837,7 +261444,7 @@ var require_async = __commonJS({
       }
       var mapSeries$1 = awaitify(mapSeries, 3);
       var applyEachSeries = applyEach$1(mapSeries$1);
-      const PROMISE_SYMBOL = /* @__PURE__ */ Symbol("promiseCallback");
+      const PROMISE_SYMBOL = Symbol("promiseCallback");
       function promiseCallback() {
         let resolve2, reject2;
         function callback(err, ...args) {
@@ -258774,8 +263381,8 @@ var require_graceful_fs = __commonJS({
     var gracefulQueue;
     var previousSymbol;
     if (typeof Symbol === "function" && typeof Symbol.for === "function") {
-      gracefulQueue = /* @__PURE__ */ Symbol.for("graceful-fs.queue");
-      previousSymbol = /* @__PURE__ */ Symbol.for("graceful-fs.previous");
+      gracefulQueue = Symbol.for("graceful-fs.queue");
+      previousSymbol = Symbol.for("graceful-fs.previous");
     } else {
       gracefulQueue = "___graceful-fs.queue";
       previousSymbol = "___graceful-fs.previous";
@@ -266743,7 +271350,7 @@ var require_archiver_utils = __commonJS({
 });
 
 // backend/node_modules/archiver/lib/error.js
-var require_error3 = __commonJS({
+var require_error4 = __commonJS({
   "backend/node_modules/archiver/lib/error.js"(exports2, module2) {
     var util = __require("util");
     var ERROR_CODES = {
@@ -266784,7 +271391,7 @@ var require_core2 = __commonJS({
     var path4 = __require("path");
     var util = require_archiver_utils();
     var inherits2 = __require("util").inherits;
-    var ArchiverError = require_error3();
+    var ArchiverError = require_error4();
     var Transform = require_readable2().Transform;
     var win32 = process.platform === "win32";
     var Archiver = function(format, options) {
@@ -268363,7 +272970,7 @@ var require_deflate_crc32_stream = __commonJS({
 });
 
 // backend/node_modules/crc32-stream/lib/index.js
-var require_lib12 = __commonJS({
+var require_lib11 = __commonJS({
   "backend/node_modules/crc32-stream/lib/index.js"(exports2, module2) {
     "use strict";
     module2.exports = {
@@ -268378,8 +272985,8 @@ var require_zip_archive_output_stream = __commonJS({
   "backend/node_modules/compress-commons/lib/archivers/zip/zip-archive-output-stream.js"(exports2, module2) {
     var inherits2 = __require("util").inherits;
     var crc32 = require_buffer_crc32();
-    var { CRC32Stream } = require_lib12();
-    var { DeflateCRC32Stream } = require_lib12();
+    var { CRC32Stream } = require_lib11();
+    var { DeflateCRC32Stream } = require_lib11();
     var ArchiveOutputStream = require_archive_output_stream();
     var ZipArchiveEntry = require_zip_archive_entry();
     var GeneralPurposeBit = require_general_purpose_bit();
@@ -269089,7 +273696,7 @@ var require_BufferList4 = __commonJS({
   "backend/node_modules/bl/BufferList.js"(exports2, module2) {
     "use strict";
     var { Buffer: Buffer4 } = __require("buffer");
-    var symbol = /* @__PURE__ */ Symbol.for("BufferList");
+    var symbol = Symbol.for("BufferList");
     function BufferList(buf) {
       if (!(this instanceof BufferList)) {
         return new BufferList(buf);
@@ -272251,7 +276858,7 @@ var require_define_properties = __commonJS({
   "backend/node_modules/define-properties/index.js"(exports2, module2) {
     "use strict";
     var keys = require_object_keys();
-    var hasSymbols = typeof Symbol === "function" && typeof /* @__PURE__ */ Symbol("foo") === "symbol";
+    var hasSymbols = typeof Symbol === "function" && typeof Symbol("foo") === "symbol";
     var toStr = Object.prototype.toString;
     var concat = Array.prototype.concat;
     var defineDataProperty = require_define_data_property();
@@ -273418,7 +278025,7 @@ var require_mod = __commonJS({
   "backend/node_modules/math-intrinsics/mod.js"(exports2, module2) {
     "use strict";
     var $floor = require_floor();
-    module2.exports = function mod(number, modulo) {
+    module2.exports = function mod3(number, modulo) {
       var remain = number % modulo;
       return $floor(remain >= 0 ? remain : remain + modulo);
     };
@@ -273437,9 +278044,9 @@ var require_mod2 = __commonJS({
 var require_modulo = __commonJS({
   "backend/node_modules/es-abstract/2025/modulo.js"(exports2, module2) {
     "use strict";
-    var mod = require_mod2();
+    var mod3 = require_mod2();
     module2.exports = function modulo(x2, y) {
-      return mod(x2, y);
+      return mod3(x2, y);
     };
   }
 });
@@ -288881,16 +293488,16 @@ var require_BigInteger = __commonJS({
           value = divMod1(a, b);
         else value = divMod2(a, b);
         quotient = value[0];
-        var qSign = self2.sign !== n.sign, mod = value[1], mSign = self2.sign;
+        var qSign = self2.sign !== n.sign, mod3 = value[1], mSign = self2.sign;
         if (typeof quotient === "number") {
           if (qSign) quotient = -quotient;
           quotient = new SmallInteger(quotient);
         } else quotient = new BigInteger(quotient, qSign);
-        if (typeof mod === "number") {
-          if (mSign) mod = -mod;
-          mod = new SmallInteger(mod);
-        } else mod = new BigInteger(mod, mSign);
-        return [quotient, mod];
+        if (typeof mod3 === "number") {
+          if (mSign) mod3 = -mod3;
+          mod3 = new SmallInteger(mod3);
+        } else mod3 = new BigInteger(mod3, mSign);
+        return [quotient, mod3];
       }
       BigInteger.prototype.divmod = function(v) {
         var result = divModAny(this, v);
@@ -288964,20 +293571,20 @@ var require_BigInteger = __commonJS({
         }
         return y;
       };
-      BigInteger.prototype.modPow = function(exp, mod) {
+      BigInteger.prototype.modPow = function(exp, mod3) {
         exp = parseValue(exp);
-        mod = parseValue(mod);
-        if (mod.isZero()) throw new Error("Cannot take modPow with modulus 0");
-        var r2 = Integer[1], base = this.mod(mod);
+        mod3 = parseValue(mod3);
+        if (mod3.isZero()) throw new Error("Cannot take modPow with modulus 0");
+        var r2 = Integer[1], base = this.mod(mod3);
         if (exp.isNegative()) {
           exp = exp.multiply(Integer[-1]);
-          base = base.modInv(mod);
+          base = base.modInv(mod3);
         }
         while (exp.isPositive()) {
           if (base.isZero()) return Integer[0];
-          if (exp.isOdd()) r2 = r2.multiply(base).mod(mod);
+          if (exp.isOdd()) r2 = r2.multiply(base).mod(mod3);
           exp = exp.divide(2);
-          base = base.square().mod(mod);
+          base = base.square().mod(mod3);
         }
         return r2;
       };
@@ -293114,8 +297721,28 @@ async function fetchPaymentLinkStatus(g, linkId) {
   return { state: "pending", raw: body };
 }
 
+// backend/node_modules/firebase-admin/lib/esm/app/index.js
+var import_app = __toESM(require_app(), 1);
+var AppErrorCode = import_app.default.AppErrorCode;
+var FirebaseAppError = import_app.default.FirebaseAppError;
+var FirebaseError = import_app.default.FirebaseError;
+var SDK_VERSION = import_app.default.SDK_VERSION;
+var applicationDefault = import_app.default.applicationDefault;
+var cert = import_app.default.cert;
+var deleteApp = import_app.default.deleteApp;
+var getApp = import_app.default.getApp;
+var getApps = import_app.default.getApps;
+var initializeApp = import_app.default.initializeApp;
+var refreshToken = import_app.default.refreshToken;
+
+// backend/node_modules/firebase-admin/lib/esm/messaging/index.js
+var import_messaging = __toESM(require_messaging2(), 1);
+var FirebaseMessagingError = import_messaging.default.FirebaseMessagingError;
+var Messaging = import_messaging.default.Messaging;
+var MessagingErrorCode = import_messaging.default.MessagingErrorCode;
+var getMessaging = import_messaging.default.getMessaging;
+
 // backend/src/fcm.ts
-var import_firebase_admin = __toESM(require_lib6(), 1);
 import fs2 from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -293124,6 +297751,10 @@ var __dirname2 = path.dirname(__filename);
 var initialized = false;
 async function initFirebaseAdmin() {
   if (initialized) return true;
+  if (getApps().length > 0) {
+    initialized = true;
+    return true;
+  }
   try {
     let serviceAccount = null;
     if (process.env.FIREBASE_SERVICE_ACCOUNT_B64) {
@@ -293159,8 +297790,8 @@ async function initFirebaseAdmin() {
       }
     }
     if (serviceAccount && serviceAccount.project_id && serviceAccount.private_key) {
-      import_firebase_admin.default.initializeApp({
-        credential: import_firebase_admin.default.credential.cert(serviceAccount)
+      initializeApp({
+        credential: cert(serviceAccount)
       });
       initialized = true;
       console.log("Firebase Admin SDK initialized successfully for project:", serviceAccount.project_id);
@@ -293182,7 +297813,7 @@ async function sendPushNotification(accountId, title, body, data = {}) {
     );
     if (!rows.length) return 0;
     const tokens = rows.map((r2) => String(r2.device_token));
-    const response = await import_firebase_admin.default.messaging().sendEachForMulticast({
+    const response = await getMessaging().sendEachForMulticast({
       tokens,
       notification: {
         title,
@@ -293280,7 +297911,7 @@ async function notifyCustomer(accountId, title, body, data = {}) {
 
 // backend/src/vehicle-summary.ts
 var import_pdfkit = __toESM(require_pdfkit(), 1);
-var import_qrcode = __toESM(require_lib8(), 1);
+var import_qrcode = __toESM(require_lib7(), 1);
 import { readFile } from "node:fs/promises";
 import { fileURLToPath as fileURLToPath2 } from "node:url";
 var defaultBranding = {
@@ -293340,7 +297971,7 @@ async function loadBranding() {
 
 // backend/src/document-templates.ts
 var import_pdfkit2 = __toESM(require_pdfkit(), 1);
-var import_qrcode2 = __toESM(require_lib8(), 1);
+var import_qrcode2 = __toESM(require_lib7(), 1);
 var TEMPLATE_KEYS = ["rc", "dl"];
 var FIXED_NOTICE = "JMR information document. Not issued by any government authority and not valid as proof of registration, licence, ownership or identity. For official copies use DigiLocker or mParivahan.";
 var FIELD_CATALOGUE = {
@@ -293751,7 +298382,7 @@ var SAMPLE_VEHICLE = {
 };
 
 // backend/src/rc-html-template.ts
-var import_qrcode3 = __toESM(require_lib8(), 1);
+var import_qrcode3 = __toESM(require_lib7(), 1);
 import fs3 from "node:fs";
 import path2 from "node:path";
 import { fileURLToPath as fileURLToPath3 } from "node:url";
@@ -293877,7 +298508,7 @@ async function buildRcFullHtml(v, siteUrl, customLogo) {
 }
 
 // backend/src/dl-html-template.ts
-var import_qrcode4 = __toESM(require_lib8(), 1);
+var import_qrcode4 = __toESM(require_lib7(), 1);
 import fs4 from "node:fs";
 import path3 from "node:path";
 import { fileURLToPath as fileURLToPath4 } from "node:url";
@@ -296865,9 +301496,9 @@ app.post("/api/vehicles/:id/send-alert", requireAccount, requireRole("admin", "s
   res.json({ sent: true, channel, destination, document: doc.name, template: channel === "whatsapp" ? doc.template : null, message });
 }));
 app.get("/api/dashboard/alerts", requireAccount, requireRole("admin", "staff"), asyncRoute(async (req, res) => {
-  const admin2 = req.account.role === "admin";
-  const scope = admin2 ? "TRUE" : "m.sent_by=$1";
-  const values = admin2 ? [] : [req.account.id];
+  const admin = req.account.role === "admin";
+  const scope = admin ? "TRUE" : "m.sent_by=$1";
+  const values = admin ? [] : [req.account.id];
   const counts = (await pool.query(`SELECT
       COUNT(*) FILTER(WHERE m.status='sent')::int AS sent,
       COUNT(*) FILTER(WHERE m.status='failed')::int AS failed,
@@ -296877,7 +301508,7 @@ app.get("/api/dashboard/alerts", requireAccount, requireRole("admin", "staff"), 
     FROM message_logs m WHERE m.created_at>=NOW()-interval '30 days' AND ${scope}`, values)).rows[0];
   const recent = (await pool.query(`SELECT m.id,m.channel,m.destination,m.message,m.status,COALESCE(m.sent_at,m.created_at) AS at,s.full_name AS sent_by_name
     FROM message_logs m LEFT JOIN accounts s ON s.id=m.sent_by WHERE ${scope} ORDER BY m.created_at DESC LIMIT 6`, values)).rows;
-  const topStaff = admin2 ? (await pool.query(`SELECT a.id,a.full_name,
+  const topStaff = admin ? (await pool.query(`SELECT a.id,a.full_name,
       (SELECT COUNT(*) FROM vehicles v WHERE v.assigned_staff_id=a.id AND v.deleted_at IS NULL AND v.created_at>=date_trunc('month',CURRENT_DATE))::int AS vehicles_added,
       ((SELECT COUNT(*) FROM message_logs m WHERE m.sent_by=a.id AND m.status='sent' AND m.created_at>=date_trunc('month',CURRENT_DATE))
         + COALESCE((SELECT whatsapp_sent+sms_sent FROM staff_monthly_performance p WHERE p.staff_id=a.id AND p.month=EXTRACT(MONTH FROM CURRENT_DATE) AND p.year=EXTRACT(YEAR FROM CURRENT_DATE)),0))::int AS alerts_sent,
@@ -296932,6 +301563,45 @@ app.patch("/api/settings/legal", requireAccount, requireRole("admin"), asyncRout
   for (const key of keys) await pool.query(`INSERT INTO settings(key,value,updated_by) VALUES($1,$2::jsonb,$3)
     ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value,updated_by=EXCLUDED.updated_by,updated_at=NOW()`, [key, JSON.stringify(payload[key]), req.account.id]);
   res.json(payload);
+}));
+var SUPPORT_CONTACT_KEYS = ["phone", "whatsapp_number", "whatsapp_group_url", "whatsapp_channel_url", "email", "hours", "address", "share_link"];
+async function loadSupportContacts() {
+  const row = (await pool.query("SELECT value FROM settings WHERE key='support_contacts'")).rows[0];
+  const v = row?.value && typeof row.value === "object" ? row.value : {};
+  return Object.fromEntries(SUPPORT_CONTACT_KEYS.map((k) => [k, typeof v[k] === "string" ? v[k] : ""]));
+}
+app.get("/api/public/support-contacts", asyncRoute(async (_req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  const { branding } = await loadBranding();
+  res.json({ ...await loadSupportContacts(), site_url: branding.site_url || fallbackSiteUrl() });
+}));
+app.get("/api/settings/support-contacts", requireAccount, requireRole("admin"), asyncRoute(async (_req, res) => {
+  res.json(await loadSupportContacts());
+}));
+app.patch("/api/settings/support-contacts", requireAccount, requireRole("admin"), asyncRoute(async (req, res) => {
+  const b = req.body || {}, clean2 = (k, max) => String(b[k] ?? "").trim().slice(0, max);
+  const digits = (k) => clean2(k, 20).replace(/[^\d+]/g, "");
+  const out = {
+    phone: digits("phone"),
+    whatsapp_number: digits("whatsapp_number"),
+    whatsapp_group_url: clean2("whatsapp_group_url", 300),
+    whatsapp_channel_url: clean2("whatsapp_channel_url", 300),
+    email: clean2("email", 120),
+    hours: clean2("hours", 120),
+    address: clean2("address", 300),
+    share_link: clean2("share_link", 300)
+  };
+  for (const k of ["phone", "whatsapp_number"]) {
+    const n = out[k].replace(/\D/g, "");
+    if (out[k] && (n.length < 10 || n.length > 13)) return res.status(400).json({ error: `Enter the ${k === "phone" ? "contact number" : "WhatsApp number"} with 10 digits, or with the country code (for example 919876543210).` });
+  }
+  if (out.whatsapp_group_url && !/^https:\/\/chat\.whatsapp\.com\/[A-Za-z0-9]+/.test(out.whatsapp_group_url)) return res.status(400).json({ error: "The WhatsApp group link should look like https://chat.whatsapp.com/AbCdEf123." });
+  if (out.whatsapp_channel_url && !/^https:\/\/(www\.)?whatsapp\.com\/channel\/[A-Za-z0-9]+/.test(out.whatsapp_channel_url)) return res.status(400).json({ error: "The WhatsApp channel link should look like https://whatsapp.com/channel/AbCdEf123." });
+  if (out.share_link && !/^https:\/\/\S+$/.test(out.share_link)) return res.status(400).json({ error: "The app link should be a full https:// address, for example your Play Store page." });
+  if (out.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(out.email)) return res.status(400).json({ error: "Enter a valid support email address." });
+  await pool.query(`INSERT INTO settings(key,value,updated_by) VALUES('support_contacts',$1::jsonb,$2)
+    ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value,updated_by=EXCLUDED.updated_by,updated_at=NOW()`, [JSON.stringify(out), req.account.id]);
+  res.json(out);
 }));
 var DEFAULT_RENEWAL_FEES = {
   "Insurance": 500,
@@ -299939,6 +304609,27 @@ app.get("/api/customer/vehicles/:id/uploads", requireAccount, requireRole("custo
   if (!owned) return res.status(404).json({ error: "Vehicle not found in your account." });
   res.json({ items: await listUploads(String(req.params.id)), required: RENEWAL_UPLOADS });
 }));
+app.get("/api/customer/cbooks", requireAccount, requireRole("customer"), asyncRoute(async (req, res) => {
+  const { rows } = await pool.query(
+    `SELECT v.id AS vehicle_id, v.vehicle_number, v.maker_model, u.id, u.kind, u.status, u.review_note, u.reviewed_at, u.created_at
+     FROM vehicles v LEFT JOIN vehicle_uploads u ON u.vehicle_id=v.id AND u.kind='rc_book'
+     WHERE v.customer_id=$1 AND v.deleted_at IS NULL ORDER BY v.created_at`,
+    [req.account.id]
+  );
+  res.json({ items: rows.map((r2) => ({
+    vehicle_id: r2.vehicle_id,
+    vehicle_number: r2.vehicle_number,
+    maker_model: r2.maker_model,
+    upload: r2.id ? {
+      id: r2.id,
+      status: r2.status,
+      review_note: r2.review_note,
+      reviewed_at: r2.reviewed_at,
+      created_at: r2.created_at,
+      image_url: `/api/vehicle-uploads/${r2.id}/image?v=${new Date(r2.created_at).getTime()}`
+    } : null
+  })) });
+}));
 app.post("/api/customer/vehicles/:id/uploads", requireAccount, requireRole("customer"), asyncRoute(async (req, res) => {
   const kind = String(req.body?.kind || "");
   if (kind !== "rc_book") return res.status(400).json({ error: "Only C-book (RC book) photo upload is supported." });
@@ -300177,14 +304868,14 @@ app.patch("/api/contact/:id/status", requireAccount, requireRole("admin"), async
   res.json({ contact: rows[0] });
 }));
 app.get("/api/testimonials", asyncRoute(async (req, res) => {
-  const admin2 = req.query.admin === "true";
-  if (admin2) {
+  const admin = req.query.admin === "true";
+  if (admin) {
     const token = sessionToken(req);
     if (!token) return res.status(401).json({ error: "Sign in to continue." });
     const actor = await pool.query("SELECT a.role FROM auth_sessions s JOIN accounts a ON a.id=s.account_id WHERE s.token_hash=$1 AND s.expires_at>NOW() AND a.status='active'", [hash2(token)]);
     if (actor.rows[0]?.role !== "admin") return res.status(actor.rows[0] ? 403 : 401).json({ error: "Administrator access required." });
   }
-  const { rows } = await pool.query(`SELECT id,name,designation,company,rating,message,status,created_at FROM testimonials ${admin2 ? "" : "WHERE status='approved'"} ORDER BY created_at DESC LIMIT 100`);
+  const { rows } = await pool.query(`SELECT id,name,designation,company,rating,message,status,created_at FROM testimonials ${admin ? "" : "WHERE status='approved'"} ORDER BY created_at DESC LIMIT 100`);
   res.json({ items: rows });
 }));
 app.post("/api/testimonials", asyncRoute(async (req, res) => {
@@ -300566,7 +305257,9 @@ firebase-admin/lib/utils/validator.js:
 firebase-admin/lib/utils/index.js:
 firebase-admin/lib/utils/deep-copy.js:
 firebase-admin/lib/app/firebase-app.js:
-firebase-admin/lib/index.js:
+firebase-admin/lib/utils/api-request.js:
+firebase-admin/lib/messaging/messaging-api-request-internal.js:
+firebase-admin/lib/messaging/messaging.js:
   (*! firebase-admin v14.5.1 *)
   (*!
    * @license
@@ -300586,6 +305279,7 @@ firebase-admin/lib/index.js:
    *)
 
 firebase-admin/lib/app/error.js:
+firebase-admin/lib/messaging/error.js:
   (*! firebase-admin v14.5.1 *)
   (*!
    * Copyright 2026 Google LLC
@@ -300624,10 +305318,48 @@ firebase-admin/lib/app/credential-internal.js:
 
 firebase-admin/lib/app/lifecycle.js:
 firebase-admin/lib/app/credential-factory.js:
+firebase-admin/lib/app/index.js:
   (*! firebase-admin v14.5.1 *)
   (*!
    * @license
    * Copyright 2021 Google LLC
+   *
+   * Licensed under the Apache License, Version 2.0 (the "License");
+   * you may not use this file except in compliance with the License.
+   * You may obtain a copy of the License at
+   *
+   *   http://www.apache.org/licenses/LICENSE-2.0
+   *
+   * Unless required by applicable law or agreed to in writing, software
+   * distributed under the License is distributed on an "AS IS" BASIS,
+   * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+   * See the License for the specific language governing permissions and
+   * limitations under the License.
+   *)
+
+firebase-admin/lib/messaging/messaging-internal.js:
+firebase-admin/lib/messaging/index.js:
+  (*! firebase-admin v14.5.1 *)
+  (*!
+   * Copyright 2020 Google LLC
+   *
+   * Licensed under the Apache License, Version 2.0 (the "License");
+   * you may not use this file except in compliance with the License.
+   * You may obtain a copy of the License at
+   *
+   *   http://www.apache.org/licenses/LICENSE-2.0
+   *
+   * Unless required by applicable law or agreed to in writing, software
+   * distributed under the License is distributed on an "AS IS" BASIS,
+   * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+   * See the License for the specific language governing permissions and
+   * limitations under the License.
+   *)
+
+firebase-admin/lib/messaging/messaging-errors-internal.js:
+  (*! firebase-admin v14.5.1 *)
+  (*!
+   * Copyright 2019 Google LLC
    *
    * Licensed under the Apache License, Version 2.0 (the "License");
    * you may not use this file except in compliance with the License.

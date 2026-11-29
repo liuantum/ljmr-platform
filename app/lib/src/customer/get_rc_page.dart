@@ -1,8 +1,9 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:material_ui/material_ui.dart' hide Text;
 import 'package:url_launcher/url_launcher.dart';
 
 import '../core/api.dart';
 import '../core/format.dart';
+import '../core/i18n.dart';
 import '../core/widgets.dart';
 import 'checkout.dart';
 import 'ui.dart';
@@ -125,7 +126,9 @@ class _GetRcScreenState extends State<GetRcScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: redAppBar('Get RC'),
-      body: PageBody(
+      body: RefreshIndicator(
+        onRefresh: _load,
+        child: PageBody(
         maxWidth: 760,
         children: <Widget>[
           if (_error != null) Notice(_error!),
@@ -206,6 +209,7 @@ class _GetRcScreenState extends State<GetRcScreen> {
                       ),
           ),
         ],
+      ),
       ),
     );
   }

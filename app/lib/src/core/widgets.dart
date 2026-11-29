@@ -1,7 +1,8 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:material_ui/material_ui.dart' hide Text;
 
 import 'api.dart';
 import 'format.dart';
+import 'i18n.dart';
 
 /// JMR red. kBrandDark is the deep end of the header gradient.
 const Color kBrand = Color(0xFFD92D20);
@@ -396,7 +397,7 @@ Future<String?> promptText(BuildContext context, String title, {String label = '
 }
 
 InputDecoration inputStyle(String label, {String? helper, Widget? suffix}) =>
-    InputDecoration(labelText: label, helperText: helper, border: const OutlineInputBorder(), isDense: true, suffixIcon: suffix);
+    InputDecoration(labelText: tr(label), helperText: helper == null ? null : tr(helper), border: const OutlineInputBorder(), isDense: true, suffixIcon: suffix);
 
 /// Validity rows with a coloured status for each document date.
 class ValidityList extends StatelessWidget {

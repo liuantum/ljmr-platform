@@ -1,7 +1,8 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:material_ui/material_ui.dart' hide Text;
 
 import '../core/api.dart';
 import '../core/format.dart';
+import '../core/i18n.dart';
 import '../core/widgets.dart';
 
 /// Document dates a customer can enter and renew, in timeline order (label, vehicle field, renewal document name).

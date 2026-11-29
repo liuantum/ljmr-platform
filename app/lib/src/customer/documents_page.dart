@@ -1,8 +1,9 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:material_ui/material_ui.dart' hide Text;
 
 import '../core/api.dart';
 import '../core/downloads.dart';
 import '../core/format.dart';
+import '../core/i18n.dart';
 import '../core/widgets.dart';
 import 'checkout.dart';
 import 'ui.dart';
@@ -11,7 +12,7 @@ import 'ui.dart';
 final Uri kDigiLocker = Uri.parse('https://www.digilocker.gov.in/');
 final Uri kParivahan = Uri.parse('https://parivahan.gov.in/');
 
-/// Documents, per vehicle: JMR templates, payment receipts and links to official copies.
+/// Documents, per vehicle: JMR RC and DL cards and links to official copies. Receipts are under Payments.
 class DocumentsScreen extends StatefulWidget {
   const DocumentsScreen({super.key, this.initialVehicleId});
   final String? initialVehicleId;
@@ -60,18 +61,16 @@ class _DocumentsScreenState extends State<DocumentsScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: redAppBar('Documents'),
-      body: Loader<(List<Json>, List<Json>)>(
+      body: Loader<List<Json>>(
         reloadKey: _reload,
-        load: () async => (await loadMyVehicles(), await ApiClient.instance.items('/api/customer/payments')),
-        builder: (BuildContext context, (List<Json>, List<Json>) data, Future<void> Function() reload) {
-          final List<Json> vehicles = data.$1;
+        load: loadMyVehicles,
+        builder: (BuildContext context, List<Json> vehicles, Future<void> Function() reload) {
           if (vehicles.isEmpty) {
             return ListView(children: const <Widget>[EmptyState('Add a vehicle to see its documents here.', icon: Icons.folder_open)]);
           }
           final Json v = vehicles.firstWhere((Json x) => '${x['id']}' == _selected, orElse: () => vehicles.first);
           final String id = '${v['id']}';
           final bool hasDl = '${v['driving_license'] ?? ''}'.trim().isNotEmpty;
-          final List<Json> receipts = data.$2.where((Json p) => '${p['vehicle_id']}' == id && p['status'] == 'success').toList();
           return PageBody(
             maxWidth: 760,
             children: <Widget>[
@@ -115,52 +114,29 @@ class _DocumentsScreenState extends State<DocumentsScreen> {
                           final num dlFee = (status['dl_fee'] as num?) ?? 25;
                           final bool rcPaid = status['rc_paid'] == true || rcFee <= 0;
                           final bool dlPaid = status['dl_paid'] == true || dlFee <= 0;
-                          return SingleChildScrollView(
-                            scrollDirection: Axis.horizontal,
-                            child: DataTable(
-                              columns: const <DataColumn>[
-                                DataColumn(label: Text('Document', style: TextStyle(fontWeight: FontWeight.w700))),
-                                DataColumn(label: Text('Charge', style: TextStyle(fontWeight: FontWeight.w700))),
-                                DataColumn(label: Text('Status', style: TextStyle(fontWeight: FontWeight.w700))),
-                                DataColumn(label: Text('Action', style: TextStyle(fontWeight: FontWeight.w700))),
-                              ],
-                              rows: <DataRow>[
-                                DataRow(
-                                  onSelectChanged: (_) => _handleDocTap(v, isDl: false, paid: rcPaid, fee: rcFee),
-                                  cells: <DataCell>[
-                                    const DataCell(Text('RC (Registration Certificate)', style: TextStyle(fontWeight: FontWeight.w600))),
-                                    DataCell(Text('₹${rcFee.toStringAsFixed(0)}')),
-                                    DataCell(rcPaid ? Pill(Tone.good('Paid')) : Pill(Tone.warn('₹${rcFee.toStringAsFixed(0)} Due'))),
-                                    DataCell(
-                                      FilledButton.tonalIcon(
-                                        onPressed: () => _handleDocTap(v, isDl: false, paid: rcPaid, fee: rcFee),
-                                        icon: Icon(rcPaid ? Icons.download_outlined : Icons.payments_outlined, size: 18),
-                                        label: Text(rcPaid ? 'Download RC' : 'Pay ₹${rcFee.toStringAsFixed(0)}'),
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                                DataRow(
-                                  onSelectChanged: hasDl ? (_) => _handleDocTap(v, isDl: true, paid: dlPaid, fee: dlFee) : null,
-                                  cells: <DataCell>[
-                                    const DataCell(Text('DL (Driving Licence)', style: TextStyle(fontWeight: FontWeight.w600))),
-                                    DataCell(Text('₹${dlFee.toStringAsFixed(0)}')),
-                                    DataCell(
-                                      !hasDl
-                                          ? Pill(Tone.neutral('No DL'))
-                                          : (dlPaid ? Pill(Tone.good('Paid')) : Pill(Tone.warn('₹${dlFee.toStringAsFixed(0)} Due'))),
-                                    ),
-                                    DataCell(
-                                      FilledButton.tonalIcon(
-                                        onPressed: hasDl ? () => _handleDocTap(v, isDl: true, paid: dlPaid, fee: dlFee) : null,
-                                        icon: Icon(dlPaid ? Icons.download_outlined : Icons.payments_outlined, size: 18),
-                                        label: Text(!hasDl ? 'Unavailable' : (dlPaid ? 'Download DL' : 'Pay ₹${dlFee.toStringAsFixed(0)}')),
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ],
-                            ),
+                          return Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: <Widget>[
+                              _docRow(
+                                icon: Icons.credit_card,
+                                color: const Color(0xFF444CE7),
+                                title: 'RC (Registration Certificate)',
+                                tone: rcPaid ? Tone.good('Paid') : Tone.warn('₹${rcFee.toStringAsFixed(0)} Due'),
+                                button: rcPaid ? 'Download RC' : 'Pay ₹${rcFee.toStringAsFixed(0)}',
+                                paid: rcPaid,
+                                onTap: () => _handleDocTap(v, isDl: false, paid: rcPaid, fee: rcFee),
+                              ),
+                              const Divider(height: 24),
+                              _docRow(
+                                icon: Icons.badge_outlined,
+                                color: const Color(0xFF0E9384),
+                                title: 'DL (Driving Licence)',
+                                tone: !hasDl ? Tone.neutral('No DL') : (dlPaid ? Tone.good('Paid') : Tone.warn('₹${dlFee.toStringAsFixed(0)} Due')),
+                                button: !hasDl ? 'Unavailable' : (dlPaid ? 'Download DL' : 'Pay ₹${dlFee.toStringAsFixed(0)}'),
+                                paid: dlPaid,
+                                onTap: hasDl ? () => _handleDocTap(v, isDl: true, paid: dlPaid, fee: dlFee) : null,
+                              ),
+                            ],
                           );
                         },
                       )
@@ -169,31 +145,44 @@ class _DocumentsScreenState extends State<DocumentsScreen> {
                   ],
                 ),
               ),
-              const SectionTitle('Payment Receipts'),
-              SoftCard(
-                child: receipts.isEmpty
-                    ? const Text('No payment receipts for this vehicle yet.', style: TextStyle(color: kMuted))
-                    : Column(
-                        children: <Widget>[
-                          for (final Json p in receipts)
-                            ListTile(
-                              contentPadding: EdgeInsets.zero,
-                              leading: const Icon(Icons.receipt_long_outlined, color: kBrand),
-                              title: Text('${formatMoney(p['amount'])} · ${paymentLabel(p)}', style: const TextStyle(fontWeight: FontWeight.w600)),
-                              subtitle: Text('${text(p['reference'])} · ${formatDate(p['created_at'])}'),
-                              trailing: IconButton(
-                                tooltip: 'Download receipt',
-                                icon: const Icon(Icons.download_outlined),
-                                onPressed: () => openSecureDownload(context, transactionId: '${p['id']}'),
-                              ),
-                            ),
-                        ],
-                      ),
-              ),
             ],
           );
         },
       ),
+    );
+  }
+
+  /// One downloadable card: icon, name and status, with one full-width Download or Pay button.
+  Widget _docRow({
+    required IconData icon,
+    required Color color,
+    required String title,
+    required Tone tone,
+    required String button,
+    required bool paid,
+    required VoidCallback? onTap,
+  }) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        Row(
+          children: <Widget>[
+            Container(
+              width: 42,
+              height: 42,
+              decoration: BoxDecoration(color: color.withValues(alpha: 0.10), borderRadius: BorderRadius.circular(12)),
+              child: Icon(icon, color: color),
+            ),
+            const SizedBox(width: 12),
+            Expanded(child: Text(title, style: const TextStyle(fontWeight: FontWeight.w700))),
+            Pill(tone),
+          ],
+        ),
+        const SizedBox(height: 10),
+        paid
+            ? FilledButton.icon(onPressed: onTap, icon: const Icon(Icons.download_outlined, size: 18), label: Text(button))
+            : FilledButton.tonalIcon(onPressed: onTap, icon: const Icon(Icons.payments_outlined, size: 18), label: Text(button)),
+      ],
     );
   }
 

@@ -1,4 +1,5 @@
-import admin from 'firebase-admin';
+import { initializeApp, getApps, cert } from 'firebase-admin/app';
+import { getMessaging, type SendResponse } from 'firebase-admin/messaging';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -12,6 +13,10 @@ let initialized = false;
 
 export async function initFirebaseAdmin(): Promise<boolean> {
   if (initialized) return true;
+  if (getApps().length > 0) {
+    initialized = true;
+    return true;
+  }
   try {
     let serviceAccount: any = null;
 
@@ -44,8 +49,8 @@ export async function initFirebaseAdmin(): Promise<boolean> {
       }
     }
     if (serviceAccount && serviceAccount.project_id && serviceAccount.private_key) {
-      admin.initializeApp({
-        credential: admin.credential.cert(serviceAccount),
+      initializeApp({
+        credential: cert(serviceAccount),
       });
       initialized = true;
       console.log('Firebase Admin SDK initialized successfully for project:', serviceAccount.project_id);
@@ -76,7 +81,7 @@ export async function sendPushNotification(
     if (!rows.length) return 0;
 
     const tokens = rows.map((r: any) => String(r.device_token));
-    const response = await admin.messaging().sendEachForMulticast({
+    const response = await getMessaging().sendEachForMulticast({
       tokens,
       notification: {
         title,
@@ -102,7 +107,7 @@ export async function sendPushNotification(
     });
 
     const failedTokens: string[] = [];
-    response.responses.forEach((resp, idx) => {
+    response.responses.forEach((resp: SendResponse, idx: number) => {
       if (!resp.success && resp.error) {
         const code = resp.error.code;
         if (

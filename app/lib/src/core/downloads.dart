@@ -1,7 +1,8 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:material_ui/material_ui.dart' hide Text;
 import 'package:url_launcher/url_launcher.dart';
 
 import 'api.dart';
+import 'i18n.dart';
 import 'widgets.dart';
 
 /// Opens a JMR PDF (kind: summary, card or licence) through a short-lived link from the API.

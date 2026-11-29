@@ -93,7 +93,7 @@ test('the driving licence is the customer\'s own record, copied onto vehicles th
   assert.equal((await api('/api/download-links', 'POST', { kind: 'my_licence' }, customer)).status, 201);
 });
 
-test('PUC and road tax renewals need the C-book (and a front photo for PUC); staff verify them', async () => {
+test('PUC and road tax renewals need the C-book; staff verify them', async () => {
   const id = (await pool.query("SELECT id FROM vehicles WHERE vehicle_number='FDTEST09'")).rows[0].id;
   // Pay by UPI reference: needs JMR's UPI details on file (restored afterwards).
   const saved = (await pool.query("SELECT value FROM settings WHERE key='payment_instructions'")).rows[0]?.value;
@@ -101,25 +101,28 @@ test('PUC and road tax renewals need the C-book (and a front photo for PUC); sta
   const pay = (documents: string[]) => api('/api/customer/payments/manual', 'POST', { vehicle_id: id, documents, utr: 'UTR12345', paid_on: '2026-11-27' }, customer);
   const blocked = await pay(['PUC certificate']);
   assert.equal(blocked.status, 409);
-  assert.deepEqual(blocked.data.missing_uploads.sort(), ['rc_book', 'vehicle_front']);
+  assert.deepEqual(blocked.data.missing_uploads.sort(), ['rc_book']);
   assert.equal((await api(`/api/customer/vehicles/${id}/uploads`, 'POST', { kind: 'rc_book', image: JPEG_1PX }, otherCustomer)).status, 404);
   const up = await api(`/api/customer/vehicles/${id}/uploads`, 'POST', { kind: 'rc_book', image: JPEG_1PX }, customer);
   assert.equal(up.status, 201);
   const taxNow = await pay(['Road tax']);
   assert.equal(taxNow.data.missing_uploads, undefined, 'road tax only needs the C-book');
   const stillPuc = await pay(['PUC certificate']);
-  assert.deepEqual(stillPuc.data.missing_uploads, ['vehicle_front']);
+  assert.equal(stillPuc.data.missing_uploads, undefined, 'PUC only needs the C-book');
   // The admin sees it in the queue and rejects it with a reason; a rejected photo counts as missing again.
   const queue = await api('/api/vehicle-uploads?status=pending', 'GET', undefined, admin);
   const item = queue.data.items.find((x: any) => x.vehicle_number === 'FDTEST09');
   assert.ok(item);
   assert.equal((await api(`/api/vehicle-uploads/${item.id}`, 'PATCH', { status: 'rejected' }, admin)).status, 400, 'a reason is required');
   assert.equal((await api(`/api/vehicle-uploads/${item.id}`, 'PATCH', { status: 'rejected', note: 'Blurred' }, admin)).status, 200);
+  await pool.query("DELETE FROM renewal_requests WHERE vehicle_id=$1", [id]);
+  await pool.query("DELETE FROM transactions WHERE vehicle_id=$1", [id]);
   const again = await pay(['Road tax']);
   assert.deepEqual(again.data.missing_uploads, ['rc_book']);
   const image = await fetch(`${base}/api/vehicle-uploads/${item.id}/image`, { headers: { Cookie: otherCustomer } });
   assert.equal(image.status, 404);
   assert.equal((await api(`/api/vehicle-uploads/${item.id}`, 'PATCH', { status: 'verified' }, customer)).status, 403);
+  await pool.query("DELETE FROM renewal_requests WHERE vehicle_id=$1", [id]);
   await pool.query("DELETE FROM transactions WHERE vehicle_id=$1", [id]);
   if (saved === undefined) await pool.query("DELETE FROM settings WHERE key='payment_instructions'");
   else await pool.query("UPDATE settings SET value=$1::jsonb WHERE key='payment_instructions'", [JSON.stringify(saved)]);

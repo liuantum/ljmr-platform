@@ -1,8 +1,9 @@
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/services.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:material_ui/material_ui.dart' hide Text;
 import 'package:url_launcher/url_launcher.dart';
 
+import '../core/i18n.dart';
 import '../core/widgets.dart';
 
 /// A UPI app the customer can pay with. [schemes] are tried in order (Google Pay uses tez:// on Android, gpay:// on iOS).

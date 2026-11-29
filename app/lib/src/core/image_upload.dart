@@ -2,9 +2,10 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:image_picker/image_picker.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:material_ui/material_ui.dart' hide Text;
 
 import 'api.dart';
+import 'i18n.dart';
 import 'widgets.dart';
 
 /// How big a picture may be after shrinking. The phone resizes and re-compresses it as JPEG before upload,

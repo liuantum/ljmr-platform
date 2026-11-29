@@ -1,8 +1,9 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:material_ui/material_ui.dart' hide Text;
 import 'package:url_launcher/url_launcher.dart';
 
 import '../core/api.dart';
 import '../core/format.dart';
+import '../core/i18n.dart';
 import '../core/image_upload.dart';
 import '../core/widgets.dart';
 import '../management/licence_lookup.dart';
@@ -169,7 +170,9 @@ class _MyLicenceScreenState extends State<MyLicenceScreen> {
       appBar: redAppBar('My driving licence'),
       body: _loading
           ? const Center(child: CircularProgressIndicator())
-          : PageBody(
+          : RefreshIndicator(
+        onRefresh: _load,
+        child: PageBody(
               maxWidth: 680,
               children: <Widget>[
                 if (_error != null) Notice(_error!),
@@ -305,6 +308,7 @@ class _MyLicenceScreenState extends State<MyLicenceScreen> {
                 ),
               ],
             ),
+      ),
     );
   }
 

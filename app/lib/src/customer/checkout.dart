@@ -2,12 +2,13 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
-import 'package:material_ui/material_ui.dart';
+import 'package:material_ui/material_ui.dart' hide Text;
 import 'package:image_picker/image_picker.dart';
 
 import '../core/api.dart';
 import '../core/downloads.dart';
 import '../core/format.dart';
+import '../core/i18n.dart';
 import '../core/widgets.dart';
 import 'ui.dart';
 import 'upi_apps.dart';
@@ -671,47 +672,27 @@ class PaymentsPage extends StatelessWidget {
               padding: const EdgeInsets.all(18),
               margin: const EdgeInsets.only(bottom: 12),
               decoration: BoxDecoration(
-                gradient: const LinearGradient(colors: <Color>[Color(0xFF6941C6), Color(0xFF42307D)]),
+                gradient: const LinearGradient(colors: <Color>[Color(0xFFE5392B), kBrandDark], begin: Alignment.topLeft, end: Alignment.bottomRight),
                 borderRadius: BorderRadius.circular(16),
               ),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: <Widget>[
-                  const Text('Fines due', style: TextStyle(color: Colors.white70)),
+                  const Text('Paid to JMR', style: TextStyle(color: Colors.white70)),
                   Text(
-                    formatMoney(o['challan_amount']),
+                    formatMoney(o['total_paid']),
                     style: const TextStyle(color: Colors.white, fontSize: 28, fontWeight: FontWeight.w800),
                   ),
-                  const SizedBox(height: 8),
-                  Wrap(
-                    spacing: 20,
-                    runSpacing: 4,
-                    children: <Widget>[
-                      Text('Waiting for confirmation: ${formatMoney(o['pending_amount'])}', style: const TextStyle(color: Colors.white)),
-                      Text('Total paid: ${formatMoney(o['total_paid'])}', style: const TextStyle(color: Colors.white)),
-                    ],
-                  ),
+                  if ((num.tryParse('${o['pending_amount']}') ?? 0) > 0) ...<Widget>[
+                    const SizedBox(height: 8),
+                    Text('Waiting for confirmation: ${formatMoney(o['pending_amount'])}', style: const TextStyle(color: Colors.white)),
+                  ],
                   const SizedBox(height: 12),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    children: <Widget>[
-                      FilledButton.icon(
-                        style: FilledButton.styleFrom(backgroundColor: Colors.white, foregroundColor: const Color(0xFF42307D)),
-                        onPressed: () => _pay(context, data.$4),
-                        icon: const Icon(Icons.payments_outlined),
-                        label: const Text('Pay JMR service fee'),
-                      ),
-                      OutlinedButton.icon(
-                        style: OutlinedButton.styleFrom(
-                          foregroundColor: Colors.white,
-                          side: const BorderSide(color: Colors.white70),
-                        ),
-                        onPressed: onOpenChallans,
-                        icon: const Icon(Icons.receipt_long_outlined),
-                        label: const Text('View fines'),
-                      ),
-                    ],
+                  FilledButton.icon(
+                    style: FilledButton.styleFrom(backgroundColor: Colors.white, foregroundColor: kBrandDark),
+                    onPressed: () => _pay(context, data.$4),
+                    icon: const Icon(Icons.payments_outlined),
+                    label: const Text('Pay JMR service fee'),
                   ),
                 ],
               ),

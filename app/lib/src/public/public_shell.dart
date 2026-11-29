@@ -1,10 +1,11 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:material_ui/material_ui.dart' hide Text;
 
 import '../auth/auth_screens.dart';
 import '../core/ads.dart';
 import '../core/api.dart';
 import '../core/downloads.dart';
 import '../core/format.dart';
+import '../core/i18n.dart';
 import '../core/widgets.dart';
 import 'public_downloads_page.dart';
 import 'site_pages.dart';
@@ -462,7 +463,7 @@ class _ContactPageState extends State<ContactPage> {
         maxLines: lines,
         keyboardType: type,
         decoration: inputStyle(label),
-        validator: required ? (String? v) => (v == null || v.trim().length < min) ? 'Please fill this in (at least $min characters).' : null : null,
+        validator: required ? (String? v) => (v == null || v.trim().length < min) ? tr('Please fill this in (at least $min characters).') : null : null,
       ),
     );
   }

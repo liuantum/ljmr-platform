@@ -1,24 +1,27 @@
 import 'dart:async';
 
-import 'package:material_ui/material_ui.dart';
+import 'package:material_ui/material_ui.dart' hide Text;
 
 import '../core/ads.dart';
 import '../core/api.dart';
 import '../core/downloads.dart';
 import '../core/format.dart';
+import '../core/i18n.dart';
 import '../core/reminders.dart';
 import '../core/session.dart';
+import '../core/support_contacts.dart';
 import '../core/widgets.dart';
-import '../public/public_shell.dart' show ContactPage;
 import 'challans_page.dart';
 import 'checkout.dart';
 import 'documents_page.dart';
 import 'get_rc_page.dart';
 import 'licence_page.dart';
 import 'notifications_page.dart';
+import 'premium_dashboard.dart';
 import 'profile_page.dart';
 import 'reminder_banner.dart';
 import 'ui.dart';
+import 'vehicle_uploads.dart';
 import 'vehicles.dart';
 import 'wallet_page.dart';
 
@@ -44,7 +47,7 @@ class _CustomerShellState extends State<CustomerShell> with WidgetsBindingObserv
     ('Home', Icons.home_outlined, Icons.home),
     ('Vehicles', Icons.directions_car_outlined, Icons.directions_car),
     ('Challans', Icons.receipt_long_outlined, Icons.receipt_long),
-    ('Payments', Icons.account_balance_wallet_outlined, Icons.account_balance_wallet),
+    ('Payments', Icons.payments_outlined, Icons.payments),
     ('Profile', Icons.person_outline, Icons.person),
   ];
 
@@ -53,14 +56,24 @@ class _CustomerShellState extends State<CustomerShell> with WidgetsBindingObserv
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _refreshUnread();
+    SupportContacts.instance.refresh();
     // Expiry reminders are scheduled on the phone from the customer's vehicle dates, and kept fresh in the background.
     LocalReminders.instance.sync();
     LocalReminders.instance.startBackgroundRefresh();
+    AppLanguage.code.addListener(_languageChanged);
+    AppLanguage.load();
+  }
+
+  void _languageChanged() {
+    if (mounted) setState(() {});
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    AppLanguage.code.removeListener(_languageChanged);
+    // Sign-in screens and other portals are English.
+    AppLanguage.reset();
     super.dispose();
   }
 
@@ -83,6 +96,7 @@ class _CustomerShellState extends State<CustomerShell> with WidgetsBindingObserv
     } on ApiException {
       // The badge is optional.
     }
+
   }
 
   Future<void> _openNotifications() async {
@@ -184,14 +198,14 @@ class _CustomerShellState extends State<CustomerShell> with WidgetsBindingObserv
               selectedIndex: _index,
               onDestinationSelected: _go,
               destinations: _tabs
-                  .map(((String, IconData, IconData) t) => NavigationDestination(icon: Icon(t.$2), selectedIcon: Icon(t.$3), label: t.$1))
+                  .map(((String, IconData, IconData) t) => NavigationDestination(icon: Icon(t.$2), selectedIcon: Icon(t.$3), label: tr(t.$1)))
                   .toList(),
             ),
     );
   }
 }
 
-/// Home: offers, quick stats, quick actions and upcoming renewals.
+/// Home: document status, services, offers, upcoming renewals, wallet and support.
 class HomePage extends StatelessWidget {
   const HomePage({
     super.key,
@@ -219,16 +233,21 @@ class HomePage extends StatelessWidget {
     }
   }
 
+  void _push(BuildContext context, Widget screen) =>
+      Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => screen)).then((_) => onChanged());
+
   @override
   Widget build(BuildContext context) {
-    return Loader<(Json, List<Json>, List<Json>)>(
+    return Loader<(Json, List<Json>, List<Json>, Json, List<Json>)>(
       reloadKey: reloadKey,
       load: () async => (
         await ApiClient.instance.getMap('/api/customer/overview'),
         await loadMyVehicles(),
         await ApiClient.instance.items('/api/public/promotions').catchError((Object _) => <Json>[]),
+        await ApiClient.instance.getMap('/api/customer/wallet').catchError((Object _) => <String, dynamic>{}),
+        await loadCBooks().catchError((Object _) => <Json>[]),
       ),
-      builder: (BuildContext context, (Json, List<Json>, List<Json>) data, Future<void> Function() reload) {
+      builder: (BuildContext context, (Json, List<Json>, List<Json>, Json, List<Json>) data, Future<void> Function() reload) {
         final Json o = data.$1;
         final List<Json> vehicles = data.$2;
         final List<(Json, String, String, int)> due = <(Json, String, String, int)>[];
@@ -239,85 +258,39 @@ class HomePage extends StatelessWidget {
           }
         }
         due.sort(((Json, String, String, int) a, (Json, String, String, int) b) => a.$4.compareTo(b.$4));
-        final int expiring = (int.tryParse('${o['expiring_soon']}') ?? 0);
-        final int expired = (int.tryParse('${o['expired']}') ?? 0);
+        final int expired = due.where(((Json, String, String, int) d) => d.$4 < 0).length;
+        final int expiringSoon = due.where(((Json, String, String, int) d) => d.$4 >= 0 && d.$4 <= 30).length;
         return PageBody(
           maxWidth: 900,
           children: <Widget>[
-            _AdSlider(promotions: data.$3, onAddVehicle: () => _addVehicle(context), onOpenChallans: onOpenChallans, onOpenVehicles: onOpenVehicles),
+            ComplianceHero(
+              vehicles: vehicles.length,
+              expired: expired,
+              expiringSoon: expiringSoon,
+              openChallans: int.tryParse('${o['open_challans']}') ?? 0,
+              onOpenVehicles: onOpenVehicles,
+              onOpenChallans: onOpenChallans,
+              onAddVehicle: () => _addVehicle(context),
+            ),
+            WalletCard(balance: num.tryParse('${data.$4['balance']}') ?? 0, onOpen: () => _push(context, const WalletScreen())),
+            const SectionTitle('Services'),
+            ServicesGrid(
+              services: <HomeService>[
+                HomeService('Add vehicle', Icons.add_circle_outline, kBrand, () => _addVehicle(context)),
+                HomeService('RC card', Icons.credit_card, const Color(0xFF444CE7), () => _push(context, const GetRcScreen())),
+                HomeService('Licence card', Icons.badge_outlined, const Color(0xFF0E9384), () => _push(context, const MyLicenceScreen())),
+                HomeService('Documents', Icons.folder_copy_outlined, const Color(0xFF7A5AF8), () => _push(context, const DocumentsScreen())),
+                HomeService('Price list', Icons.sell_outlined, const Color(0xFFDC6803), () => _push(context, const PriceListScreen())),
+                HomeService('Invite friends', Icons.share_outlined, const Color(0xFF128C4A), () => SupportContacts.instance.invite(context)),
+              ],
+            ),
+            if (data.$5.isNotEmpty) ...<Widget>[
+              const SectionTitle('C-book'),
+              CBookHomeCard(items: data.$5, onOpen: () => _push(context, const CBookScreen())),
+            ],
             const SizedBox(height: 4),
-            SectionTitle('Quick stats', action: 'View all', onAction: onOpenVehicles),
-            LayoutBuilder(
-              builder: (BuildContext context, BoxConstraints c) {
-                final int columns = c.maxWidth >= 640 ? 4 : 2;
-                final double w = (c.maxWidth - 12 * (columns - 1)) / columns;
-                return Wrap(
-                  spacing: 12,
-                  runSpacing: 12,
-                  children: <Widget>[
-                    _StatTile(
-                      width: w,
-                      color: const Color(0xFF12B76A),
-                      icon: Icons.directions_car,
-                      label: 'Total vehicles',
-                      value: text(o['vehicles']),
-                      onTap: onOpenVehicles,
-                    ),
-                    _StatTile(
-                      width: w,
-                      color: const Color(0xFFF79009),
-                      icon: Icons.event_busy,
-                      label: 'Expiring soon',
-                      value: '$expiring',
-                      note: expired > 0 ? '$expired expired' : null,
-                      onTap: onOpenVehicles,
-                    ),
-                    _StatTile(
-                      width: w,
-                      color: const Color(0xFF2E90FA),
-                      icon: Icons.receipt_long,
-                      label: 'Active challans',
-                      value: text(o['open_challans']),
-                      onTap: onOpenChallans,
-                    ),
-                    _StatTile(
-                      width: w,
-                      color: const Color(0xFF7A5AF8),
-                      icon: Icons.account_balance_wallet,
-                      label: 'Fines due',
-                      value: formatMoney(o['challan_amount']),
-                      onTap: onOpenPayments,
-                    ),
-                  ],
-                );
-              },
-            ),
-            const SectionTitle('Quick actions'),
-            SoftCard(
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.spaceAround,
-                children: <Widget>[
-                  _QuickAction(icon: Icons.add_circle, label: 'Add vehicle', onTap: () => _addVehicle(context)),
-                  _QuickAction(
-                    icon: Icons.credit_card,
-                    label: 'Get RC',
-                    onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const GetRcScreen())),
-                  ),
-                  _QuickAction(
-                    icon: Icons.account_balance_wallet,
-                    label: 'Wallet',
-                    onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const WalletScreen())),
-                  ),
-                  _QuickAction(icon: Icons.fact_check, label: 'Check fines', onTap: onOpenChallans),
-                  _QuickAction(
-                    icon: Icons.folder_copy,
-                    label: 'Documents',
-                    onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const DocumentsScreen())),
-                  ),
-                  _QuickAction(icon: Icons.notifications_active, label: 'Alerts', onTap: onOpenNotifications),
-                ],
-              ),
-            ),
+            // Only the admin's live promotions; nothing shows when there are none (no repeat of Home features).
+            if (data.$3.isNotEmpty) ...<Widget>[_AdSlider(promotions: data.$3), const SizedBox(height: 4)],
             SectionTitle('Upcoming renewals', action: due.isEmpty ? null : 'My vehicles', onAction: onOpenVehicles),
             if (vehicles.isEmpty)
               SoftCard(
@@ -331,7 +304,7 @@ class HomePage extends StatelessWidget {
             else if (due.isEmpty)
               const SoftCard(child: EmptyState('Nothing due in the next 45 days.', icon: Icons.verified_outlined))
             else
-              for (final (Json, String, String, int) d in due.take(6))
+              for (final (Json, String, String, int) d in due.take(4))
                 SoftCard(
                   onTap: () => Navigator.of(context).push(
                     MaterialPageRoute<void>(
@@ -365,6 +338,8 @@ class HomePage extends StatelessWidget {
                     ],
                   ),
                 ),
+            const SizedBox(height: 4),
+            const SupportCard(),
           ],
         );
       },
@@ -372,105 +347,10 @@ class HomePage extends StatelessWidget {
   }
 }
 
-class _StatTile extends StatelessWidget {
-  const _StatTile({required this.width, required this.color, required this.icon, required this.label, required this.value, this.note, this.onTap});
-  final double width;
-  final Color color;
-  final IconData icon;
-  final String label;
-  final String value;
-  final String? note;
-  final VoidCallback? onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    return SizedBox(
-      width: width,
-      child: Material(
-        color: color,
-        borderRadius: BorderRadius.circular(14),
-        child: InkWell(
-          borderRadius: BorderRadius.circular(14),
-          onTap: onTap,
-          child: Padding(
-            padding: const EdgeInsets.all(14),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: <Widget>[
-                Row(
-                  children: <Widget>[
-                    Icon(icon, color: Colors.white, size: 22),
-                    const Spacer(),
-                    if (note != null)
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                        decoration: BoxDecoration(color: Colors.white.withValues(alpha: 0.25), borderRadius: BorderRadius.circular(10)),
-                        child: Text(
-                          note!,
-                          style: const TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.w700),
-                        ),
-                      ),
-                  ],
-                ),
-                const SizedBox(height: 12),
-                Text(
-                  label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(color: Colors.white, fontSize: 13),
-                ),
-                Text(
-                  value,
-                  style: const TextStyle(color: Colors.white, fontSize: 24, fontWeight: FontWeight.w800),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _QuickAction extends StatelessWidget {
-  const _QuickAction({required this.icon, required this.label, required this.onTap});
-  final IconData icon;
-  final String label;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    return InkWell(
-      borderRadius: BorderRadius.circular(12),
-      onTap: onTap,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: <Widget>[
-            Container(
-              width: 48,
-              height: 48,
-              decoration: BoxDecoration(color: kBrand.withValues(alpha: 0.08), shape: BoxShape.circle),
-              child: Icon(icon, color: kBrand),
-            ),
-            const SizedBox(height: 6),
-            Text(label, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-/// Landscape ads slider at the top of Home. Shows the admin's live Promotions; when there are none,
-/// it shows JMR's own service slides. Swipes by itself every 5 seconds and can be swiped by hand.
+/// Offers slider on Home: the admin's live Promotions. Swipes by itself every 5 seconds and can be swiped by hand.
 class _AdSlider extends StatefulWidget {
-  const _AdSlider({required this.promotions, required this.onAddVehicle, required this.onOpenChallans, required this.onOpenVehicles});
+  const _AdSlider({required this.promotions});
   final List<Json> promotions;
-  final VoidCallback onAddVehicle;
-  final VoidCallback onOpenChallans;
-  final VoidCallback onOpenVehicles;
 
   @override
   State<_AdSlider> createState() => _AdSliderState();
@@ -481,7 +361,7 @@ class _AdSliderState extends State<_AdSlider> {
   Timer? _timer;
   int _current = 0;
 
-  int get _count => widget.promotions.isNotEmpty ? widget.promotions.length : 3;
+  int get _count => widget.promotions.length;
 
   @override
   void initState() {
@@ -587,39 +467,9 @@ class _AdSliderState extends State<_AdSlider> {
     );
   }
 
-  List<Widget> _defaults() => <Widget>[
-    _banner(
-      colors: const <Color>[kBrand, kBrandDark],
-      icon: Icons.local_shipping,
-      tag: 'JMR RENEWALS',
-      title: 'Never miss a renewal again',
-      subtitle: 'Insurance, fitness, PUC, tax and permits handled by our team.',
-      action: 'Renew now',
-      onTap: widget.onOpenVehicles,
-    ),
-    _banner(
-      colors: const <Color>[Color(0xFF175CD3), Color(0xFF0B2E6B)],
-      icon: Icons.receipt_long,
-      tag: 'E-CHALLAN',
-      title: 'Check pending traffic fines',
-      subtitle: 'See challans on your vehicles in seconds.',
-      action: 'Check fines',
-      onTap: widget.onOpenChallans,
-    ),
-    _banner(
-      colors: const <Color>[Color(0xFF079455), Color(0xFF054F31)],
-      icon: Icons.directions_car,
-      tag: 'MY GARAGE',
-      title: 'Add all your vehicles',
-      subtitle: 'Get reminders before any document expires.',
-      action: 'Add vehicle',
-      onTap: widget.onAddVehicle,
-    ),
-  ];
-
   @override
   Widget build(BuildContext context) {
-    final List<Widget> slides = widget.promotions.isNotEmpty ? widget.promotions.map(_promotion).toList() : _defaults();
+    final List<Widget> slides = widget.promotions.map(_promotion).toList();
     return Column(
       children: <Widget>[
         ClipRRect(
@@ -654,7 +504,7 @@ class _AdSliderState extends State<_AdSlider> {
   }
 }
 
-/// Profile tab: who you are, and links to vehicles, payments, documents, settings, help and sign-out.
+/// Profile tab: who you are, settings, policies and sign-out. Other features live on Home and the bottom bar.
 class ProfileHub extends StatelessWidget {
   const ProfileHub({
     super.key,
@@ -692,13 +542,42 @@ class ProfileHub extends StatelessWidget {
     onTap: onTap,
   );
 
+  /// English or Telugu for the whole customer app. Applies at once and is remembered on this device.
+  static Future<void> _chooseLanguage(BuildContext context) async {
+    await showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      backgroundColor: Colors.white,
+      builder: (BuildContext sheet) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            const Padding(
+              padding: EdgeInsets.fromLTRB(16, 0, 16, 8),
+              child: Align(alignment: Alignment.centerLeft, child: Text('Language', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800))),
+            ),
+            for (final (String, String) l in <(String, String)>[('en', 'English'), ('te', 'తెలుగు (Telugu)')])
+              ListTile(
+                leading: Icon(AppLanguage.code.value == l.$1 ? Icons.radio_button_checked : Icons.radio_button_off, color: kBrand),
+                title: Text(l.$2, style: const TextStyle(fontWeight: FontWeight.w600)),
+                onTap: () {
+                  AppLanguage.set(l.$1);
+                  Navigator.of(sheet).pop();
+                },
+              ),
+            const SizedBox(height: 8),
+          ],
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
-    return Loader<(Json, Json)>(
+    return Loader<Json>(
       reloadKey: reloadKey,
-      load: () async => (asMap((await ApiClient.instance.getMap('/api/profile'))['profile']), await ApiClient.instance.getMap('/api/customer/overview')),
-      builder: (BuildContext context, (Json, Json) data, Future<void> Function() reload) {
-        final Json p = data.$1, o = data.$2;
+      load: () async => asMap((await ApiClient.instance.getMap('/api/profile'))['profile']),
+      builder: (BuildContext context, Json p, Future<void> Function() reload) {
         final String name = '${p['full_name'] ?? ''}';
         return PageBody(
           maxWidth: 620,
@@ -733,21 +612,6 @@ class ProfileHub extends StatelessWidget {
               padding: EdgeInsets.zero,
               child: Column(
                 children: <Widget>[
-                  _item(Icons.directions_car_outlined, 'My vehicles', trailing: '${o['vehicles'] ?? 0} vehicles', onTap: onOpenVehicles),
-                  _item(
-                    Icons.badge_outlined,
-                    'My driving licence',
-                    trailing: 'Photo, signature, card',
-                    onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const MyLicenceScreen())),
-                  ),
-                  _item(Icons.account_balance_wallet_outlined, 'Dues & payments', trailing: formatMoney(o['total_paid']), onTap: onOpenPayments),
-                  _item(
-                    Icons.folder_outlined,
-                    'Documents',
-                    trailing: 'View & download',
-                    onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const DocumentsScreen())),
-                  ),
-                  _item(Icons.notifications_outlined, 'Notifications', onTap: onOpenNotifications),
                   _item(
                     Icons.settings_outlined,
                     'Settings',
@@ -760,14 +624,19 @@ class ProfileHub extends StatelessWidget {
                       onChanged();
                     },
                   ),
-                  _item(
-                    Icons.help_outline,
-                    'Help & support',
-                    onTap: () => Navigator.of(context).push(
-                      MaterialPageRoute<void>(
-                        builder: (_) => Scaffold(appBar: redAppBar('Help & support'), body: const ContactPage()),
-                      ),
+                  ValueListenableBuilder<String>(
+                    valueListenable: AppLanguage.code,
+                    builder: (BuildContext context, String code, Widget? _) => _item(
+                      Icons.translate,
+                      'Language',
+                      trailing: code == 'te' ? 'తెలుగు' : 'English',
+                      onTap: () => _chooseLanguage(context),
                     ),
+                  ),
+                  _item(
+                    Icons.policy_outlined,
+                    'Terms & policies',
+                    onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const PoliciesScreen())),
                   ),
                 ],
               ),

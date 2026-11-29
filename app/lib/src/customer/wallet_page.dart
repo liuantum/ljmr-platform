@@ -1,10 +1,11 @@
 import 'dart:async';
 
-import 'package:material_ui/material_ui.dart';
+import 'package:material_ui/material_ui.dart' hide Text;
 
 import '../core/api.dart';
 import '../core/downloads.dart';
 import '../core/format.dart';
+import '../core/i18n.dart';
 import '../core/widgets.dart';
 import 'ui.dart';
 
@@ -147,7 +148,9 @@ class _WalletScreenState extends State<WalletScreen> with WidgetsBindingObserver
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: redAppBar('JMR Wallet'),
-      body: PageBody(
+      body: RefreshIndicator(
+        onRefresh: _load,
+        child: PageBody(
         maxWidth: 720,
         children: <Widget>[
           if (_error != null) Notice(_error!),
@@ -266,6 +269,7 @@ class _WalletScreenState extends State<WalletScreen> with WidgetsBindingObserver
                       ),
           ),
         ],
+      ),
       ),
     );
   }

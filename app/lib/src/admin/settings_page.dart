@@ -6,6 +6,7 @@ import 'package:image_picker/image_picker.dart';
 
 import '../core/api.dart';
 import '../core/brand.dart';
+import '../core/support_contacts.dart';
 import '../core/widgets.dart';
 import 'admin_pages.dart' show imageMime;
 import 'automation_settings.dart';
@@ -38,7 +39,7 @@ class SettingsPage extends StatelessWidget {
           Expanded(
             child: TabBarView(
               children: <Widget>[
-                PageBody(maxWidth: 820, children: <Widget>[_AppLogoSettings(), _PaymentSettings(), _LegalSettings()]),
+                PageBody(maxWidth: 820, children: <Widget>[_AppLogoSettings(), _SupportContactSettings(), _PaymentSettings(), _LegalSettings()]),
                 PageBody(maxWidth: 980, children: <Widget>[DocumentTemplatesPanel()]),
                 _MessagingTabs(),
                 PageBody(maxWidth: 820, children: <Widget>[AlertAutomationPanel()]),
@@ -80,6 +81,90 @@ class _SectionState extends State<_Section> {
 }
 
 Widget _gap() => const SizedBox(height: 12);
+
+// ------------------------------------------------------------------ Customer support contacts
+
+/// What customers see under "Need help?" on Home and in Help & support: call, WhatsApp chat,
+/// the JMR WhatsApp group and channel, email, working hours and office address.
+class _SupportContactSettings extends StatelessWidget {
+  const _SupportContactSettings();
+
+  @override
+  Widget build(BuildContext context) => _Section(
+    load: () => ApiClient.instance.getMap('/api/settings/support-contacts'),
+    builder: (_, Json d) => _SupportContactForm(data: d),
+  );
+}
+
+class _SupportContactForm extends StatefulWidget {
+  const _SupportContactForm({required this.data});
+  final Json data;
+
+  @override
+  State<_SupportContactForm> createState() => _SupportContactFormState();
+}
+
+class _SupportContactFormState extends State<_SupportContactForm> {
+  /// Key, label, helper text, keyboard.
+  static const List<(String, String, String, TextInputType)> _fields = <(String, String, String, TextInputType)>[
+    ('phone', 'Contact number', 'Customers tap "Call". Example: 9876543210', TextInputType.phone),
+    ('whatsapp_number', 'WhatsApp number', 'Opens a WhatsApp chat with JMR. Example: 9876543210', TextInputType.phone),
+    ('whatsapp_group_url', 'WhatsApp group link', 'Invite link, e.g. https://chat.whatsapp.com/AbCdEf123', TextInputType.url),
+    ('whatsapp_channel_url', 'WhatsApp channel link (optional)', 'e.g. https://whatsapp.com/channel/AbCdEf123', TextInputType.url),
+    ('email', 'Support email (optional)', 'e.g. support@jmr.in', TextInputType.emailAddress),
+    ('hours', 'Working hours (optional)', 'e.g. Mon–Sat, 9 AM – 7 PM', TextInputType.text),
+    ('address', 'Office address (optional)', 'Shown on the Help & support screen.', TextInputType.streetAddress),
+    ('share_link', 'App link for "Invite friends" (optional)', 'Play Store / App Store page. If empty, the website address is shared.', TextInputType.url),
+  ];
+
+  late final Map<String, TextEditingController> _c = <String, TextEditingController>{
+    for (final (String, String, String, TextInputType) f in _fields) f.$1: TextEditingController(text: '${widget.data[f.$1] ?? ''}'),
+  };
+  bool _busy = false;
+
+  @override
+  void dispose() {
+    for (final TextEditingController c in _c.values) {
+      c.dispose();
+    }
+    super.dispose();
+  }
+
+  Future<void> _save() async {
+    setState(() => _busy = true);
+    final Json body = <String, dynamic>{for (final MapEntry<String, TextEditingController> e in _c.entries) e.key: e.value.text.trim()};
+    final bool ok = await runAction(context, () => ApiClient.instance.patch('/api/settings/support-contacts', body), success: 'Support contacts saved.');
+    if (ok) SupportContacts.instance.set(body);
+    if (mounted) setState(() => _busy = false);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Panel(
+      title: 'Customer support contacts',
+      subtitle: 'Shown in the customer app under "Need help?" on Home and in Help & support, and used by "Invite friends". Leave a field empty to hide it.',
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          for (final (String, String, String, TextInputType) f in _fields) ...<Widget>[
+            TextField(
+              controller: _c[f.$1],
+              keyboardType: f.$4,
+              maxLines: f.$1 == 'address' ? 3 : 1,
+              minLines: 1,
+              decoration: inputStyle(f.$2, helper: f.$3),
+            ),
+            _gap(),
+          ],
+          Align(
+            alignment: Alignment.centerRight,
+            child: FilledButton.icon(onPressed: _busy ? null : _save, icon: const Icon(Icons.save_outlined), label: const Text('Save contacts')),
+          ),
+        ],
+      ),
+    );
+  }
+}
 
 // ------------------------------------------------------------------ App logo
 

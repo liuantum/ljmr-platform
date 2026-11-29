@@ -1,7 +1,8 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:material_ui/material_ui.dart' hide Text;
 
 import '../core/api.dart';
 import '../core/format.dart';
+import '../core/i18n.dart';
 import '../core/image_upload.dart';
 import '../core/widgets.dart';
 import 'ui.dart';
@@ -19,13 +20,6 @@ const Map<String, List<String>> kRenewalUploads = <String, List<String>>{
 
 String uploadLabel(String kind) => kVehicleUploads.firstWhere(((String, String, String) u) => u.$1 == kind, orElse: () => (kind, kind, '')).$2;
 
-Tone uploadTone(String? status) => switch (status) {
-  'verified' => Tone.good('Verified'),
-  'rejected' => Tone.bad('Upload again'),
-  'pending' => Tone.info('Checking'),
-  _ => Tone.neutral('Not uploaded'),
-};
-
 Future<List<Json>> loadVehicleUploads(String vehicleId) => ApiClient.instance.items('/api/customer/vehicles/$vehicleId/uploads');
 
 /// Uploads one photo; returns true when saved.
@@ -39,88 +33,234 @@ Future<bool> uploadVehiclePhoto(BuildContext context, String vehicleId, String k
   );
 }
 
-/// "Vehicle photos" card on the vehicle page: C-book and front photo with their review status.
-class VehicleUploadsCard extends StatefulWidget {
-  const VehicleUploadsCard({super.key, required this.vehicleId});
-  final String vehicleId;
+/// C-book status for every vehicle: (vehicle_id, vehicle_number, maker_model, upload or null).
+Future<List<Json>> loadCBooks() => ApiClient.instance.items('/api/customer/cbooks');
 
-  @override
-  State<VehicleUploadsCard> createState() => _VehicleUploadsCardState();
+/// Status of one vehicle's C-book: verified, pending, rejected, or null when not uploaded.
+String? cbookStatus(Json row) {
+  final Json up = asMap(row['upload']);
+  return up.isEmpty ? null : '${up['status']}';
 }
 
-class _VehicleUploadsCardState extends State<VehicleUploadsCard> {
-  late Future<List<Json>> _items = loadVehicleUploads(widget.vehicleId);
-
-  void _reload() => setState(() => _items = loadVehicleUploads(widget.vehicleId));
+/// C-book card on Home: how many vehicles have a verified C-book, and a button to upload or view.
+class CBookHomeCard extends StatelessWidget {
+  const CBookHomeCard({super.key, required this.items, required this.onOpen});
+  final List<Json> items;
+  final VoidCallback onOpen;
 
   @override
   Widget build(BuildContext context) {
+    final int total = items.length;
+    final int verified = items.where((Json r) => cbookStatus(r) == 'verified').length;
+    final int checking = items.where((Json r) => cbookStatus(r) == 'pending').length;
+    final int needed = total - verified - checking;
+    final String line = verified == total
+        ? 'Verified for ${total == 1 ? 'your vehicle' : 'all $total vehicles'}. Tap to view anytime.'
+        : <String>[
+            if (verified > 0) '$verified verified',
+            if (checking > 0) '$checking being checked',
+            if (needed > 0) '$needed to upload',
+          ].join(' · ');
     return SoftCard(
-      child: FutureBuilder<List<Json>>(
-        future: _items,
-        builder: (BuildContext context, AsyncSnapshot<List<Json>> snap) {
-          final List<Json> items = snap.data ?? <Json>[];
-          return Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
+      onTap: onOpen,
+      padding: const EdgeInsets.all(16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          Row(
             children: <Widget>[
-              const Text('Needed for PUC and road tax renewals.', style: TextStyle(color: kMuted, fontSize: 13)),
-              const SizedBox(height: 8),
-              if (snap.connectionState != ConnectionState.done && !snap.hasData)
-                const Padding(padding: EdgeInsets.all(12), child: Center(child: CircularProgressIndicator()))
-              else
-                for (final (String, String, String) u in kVehicleUploads)
-                  _tile(u, items.where((Json x) => x['kind'] == u.$1).firstOrNull),
+              Container(
+                width: 48,
+                height: 48,
+                decoration: BoxDecoration(
+                  gradient: const LinearGradient(colors: <Color>[Color(0xFF2E90FA), Color(0xFF1849A9)]),
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                child: const Icon(Icons.menu_book_outlined, color: Colors.white),
+              ),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    const Text('C-book (RC book)', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
+                    Text(line, style: const TextStyle(color: kMuted, fontSize: 12.5)),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              FilledButton(
+                style: FilledButton.styleFrom(backgroundColor: const Color(0xFF1570EF), padding: const EdgeInsets.symmetric(horizontal: 16)),
+                onPressed: onOpen,
+                child: Text(needed > 0 ? 'Upload' : 'View'),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          for (final Json r in items.take(3))
+            Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: Row(
+                children: <Widget>[
+                  const Icon(Icons.directions_car_outlined, size: 18, color: kMuted),
+                  const SizedBox(width: 8),
+                  Expanded(child: Text(text(r['vehicle_number']), style: const TextStyle(fontWeight: FontWeight.w600))),
+                  Pill(cbookTone(cbookStatus(r))),
+                ],
+              ),
+            ),
+          if (items.length > 3)
+            Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: Text('+ ${items.length - 3} more', style: const TextStyle(color: kMuted, fontSize: 12)),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+Tone cbookTone(String? status) => switch (status) {
+  'verified' => Tone.good('Verified'),
+  'rejected' => Tone.bad('Upload again'),
+  'pending' => Tone.info('Checking'),
+  _ => Tone.warn('Not uploaded'),
+};
+
+/// C-book screen: upload each vehicle's C-book, see JMR's verification, and open the verified copy.
+class CBookScreen extends StatefulWidget {
+  const CBookScreen({super.key});
+
+  @override
+  State<CBookScreen> createState() => _CBookScreenState();
+}
+
+class _CBookScreenState extends State<CBookScreen> {
+  int _reload = 0;
+
+  Future<void> _upload(Json row) async {
+    if (await uploadVehiclePhoto(context, '${row['vehicle_id']}', 'rc_book') && mounted) setState(() => _reload++);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: redAppBar('C-book (RC book)'),
+      body: Loader<List<Json>>(
+        reloadKey: _reload,
+        load: loadCBooks,
+        builder: (BuildContext context, List<Json> items, Future<void> Function() reload) {
+          if (items.isEmpty) {
+            return ListView(children: const <Widget>[EmptyState('Add a vehicle first. Then upload its C-book here.', icon: Icons.menu_book_outlined)]);
+          }
+          return PageBody(
+            maxWidth: 680,
+            children: <Widget>[
+              const SoftCard(
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    Icon(Icons.verified_user_outlined, color: Color(0xFF1570EF)),
+                    SizedBox(width: 12),
+                    Expanded(
+                      child: Text(
+                        'Upload a clear photo of the RC book page with the vehicle and owner details. '
+                        'Our team verifies it, and it stays here for you to open anytime. '
+                        'PUC and road tax renewals need a verified or uploaded C-book.',
+                        style: TextStyle(fontSize: 13, height: 1.4),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              for (final Json r in items) _CBookTile(row: r, onUpload: () => _upload(r)),
             ],
           );
         },
       ),
     );
   }
+}
 
-  Widget _tile((String, String, String) u, Json? item) {
-    final String? status = item == null ? null : '${item['status']}';
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 6),
+class _CBookTile extends StatelessWidget {
+  const _CBookTile({required this.row, required this.onUpload});
+  final Json row;
+  final VoidCallback onUpload;
+
+  @override
+  Widget build(BuildContext context) {
+    final Json up = asMap(row['upload']);
+    final String? status = cbookStatus(row);
+    final String number = text(row['vehicle_number']);
+    final String model = '${row['maker_model'] ?? ''}'.trim();
+    final String note = '${up['review_note'] ?? ''}'.trim();
+    final String message = switch (status) {
+      'verified' => up['reviewed_at'] != null ? 'Verified by JMR on ${formatDate(up['reviewed_at'])}' : 'Verified by JMR',
+      'pending' => 'Uploaded ${formatDate(up['created_at'])}. Our team is checking it.',
+      'rejected' => note.isNotEmpty ? 'JMR: $note' : 'Please upload a clearer photo.',
+      _ => 'Not uploaded yet.',
+    };
+    return SoftCard(
+      padding: const EdgeInsets.all(14),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
           InkWell(
-            onTap: item == null ? null : () => showApiImage(context, '${item['image_url']}', u.$2),
-            borderRadius: BorderRadius.circular(8),
+            onTap: up.isEmpty ? onUpload : () => showApiImage(context, '${up['image_url']}', 'C-book · $number'),
+            borderRadius: BorderRadius.circular(10),
             child: Container(
-              width: 64,
-              height: 64,
+              width: 76,
+              height: 96,
               clipBehavior: Clip.antiAlias,
-              decoration: BoxDecoration(color: const Color(0xFFF2F4F7), borderRadius: BorderRadius.circular(8)),
-              child: item == null ? const Icon(Icons.add_a_photo_outlined, color: kMuted) : ApiImage('${item['image_url']}', width: 64, height: 64),
+              decoration: BoxDecoration(
+                color: const Color(0xFFF2F4F7),
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: const Color(0xFFEAECF0)),
+              ),
+              child: up.isEmpty ? const Icon(Icons.add_a_photo_outlined, color: kMuted) : ApiImage('${up['image_url']}', width: 76, height: 96),
             ),
           ),
-          const SizedBox(width: 12),
+          const SizedBox(width: 14),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: <Widget>[
                 Row(
                   children: <Widget>[
-                    Expanded(child: Text(u.$2, style: const TextStyle(fontWeight: FontWeight.w700))),
-                    Pill(uploadTone(status)),
+                    Expanded(child: Text(number, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15))),
+                    Pill(cbookTone(status)),
                   ],
                 ),
-                const SizedBox(height: 2),
+                if (model.isNotEmpty) Text(model, style: const TextStyle(color: kMuted, fontSize: 12.5)),
+                const SizedBox(height: 6),
                 Text(
-                  status == 'rejected' && '${item?['review_note'] ?? ''}'.isNotEmpty ? 'JMR: ${item!['review_note']}' : u.$3,
-                  style: TextStyle(fontSize: 12, color: status == 'rejected' ? const Color(0xFFB42318) : kMuted),
-                ),
-                Align(
-                  alignment: Alignment.centerLeft,
-                  child: TextButton.icon(
-                    style: TextButton.styleFrom(padding: EdgeInsets.zero, visualDensity: VisualDensity.compact),
-                    onPressed: () async {
-                      if (await uploadVehiclePhoto(context, widget.vehicleId, u.$1) && mounted) _reload();
-                    },
-                    icon: const Icon(Icons.upload_outlined, size: 18),
-                    label: Text(item == null ? 'Upload JPG' : 'Replace'),
+                  message,
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    color: status == 'rejected' ? const Color(0xFFB42318) : (status == 'verified' ? const Color(0xFF067647) : kMuted),
+                    fontWeight: status == 'verified' ? FontWeight.w600 : FontWeight.w400,
                   ),
+                ),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 4,
+                  children: <Widget>[
+                    if (up.isNotEmpty)
+                      FilledButton.tonalIcon(
+                        onPressed: () => showApiImage(context, '${up['image_url']}', 'C-book · $number'),
+                        icon: const Icon(Icons.visibility_outlined, size: 18),
+                        label: const Text('View'),
+                      ),
+                    if (status == null || status == 'rejected')
+                      FilledButton.icon(
+                        onPressed: onUpload,
+                        icon: const Icon(Icons.upload_outlined, size: 18),
+                        label: Text(up.isEmpty ? 'Upload' : 'Upload again'),
+                      )
+                    else
+                      TextButton(onPressed: onUpload, child: const Text('Replace')),
+                  ],
                 ),
               ],
             ),
