@@ -70,6 +70,7 @@ export interface RcTemplateData {
   cubic_capacity?: number | string;
   horse_power?: number | string;
   emission_norms?: string;
+  financer?: string;
 }
 
 export async function buildRcFullHtml(v: RcTemplateData, siteUrl: string, customLogo?: string): Promise<string> {
@@ -94,7 +95,7 @@ export async function buildRcFullHtml(v: RcTemplateData, siteUrl: string, custom
   const qrPayload = `Registration No:${number}, Registration Date:${regDate}, Engine No:${engineNo}, Chassis No:${chassisNo}, Click URL to verify:https://qr.parivahan.gov.in/vq/view/RC.xhtml`;
   let qrImage = '';
   try {
-    qrImage = await QRCode.toDataURL(qrPayload, { errorCorrectionLevel: 'M', margin: 1, width: 140, color: { dark: '#000000', light: '#ffffff' } });
+    qrImage = await QRCode.toDataURL(qrPayload, { errorCorrectionLevel: 'M', margin: 1, width: 140, color: { dark: '#000000', light: '#00000000' } });
   } catch {
     // fallback to original if QR generation fails
   }
@@ -142,7 +143,8 @@ export async function buildRcFullHtml(v: RcTemplateData, siteUrl: string, custom
     '{{cubic_capacity}}': cubic,
     '{{horse_power}}': hp,
     '{{wheelbase}}': wb,
-    '{{registering_authority}}': latin(v.registering_authority || 'Paderu RTA')
+    '{{registering_authority}}': latin(v.registering_authority || 'Paderu RTA'),
+    '{{financier}}': latin(v.financer || '-').toUpperCase()
   };
 
   let result = template;

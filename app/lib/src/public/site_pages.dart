@@ -10,7 +10,7 @@ import 'site_art.dart';
 import 'site_style.dart';
 
 /// The public website's pages, in menu order.
-enum SitePage { home, services, approach, status, contact }
+enum SitePage { home, services, approach, status, downloads, contact }
 
 extension SitePageLabel on SitePage {
   String get label => switch (this) {
@@ -18,6 +18,7 @@ extension SitePageLabel on SitePage {
     SitePage.services => 'Services',
     SitePage.approach => 'Our approach',
     SitePage.status => 'Vehicle status',
+    SitePage.downloads => 'RC & DL',
     SitePage.contact => 'Contact',
   };
 }

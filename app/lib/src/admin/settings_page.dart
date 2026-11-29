@@ -229,6 +229,8 @@ class _PaymentFormState extends State<_PaymentForm> {
     ('LMV / MC / MG', 'Driving Licence (DL) Renewal (INR)'),
   ];
   late final TextEditingController _fee = TextEditingController(text: '${widget.data['fee'] ?? 50}');
+  late final TextEditingController _rcDownloadFee = TextEditingController(text: '${widget.data['rc_download_fee'] ?? 25}');
+  late final TextEditingController _dlDownloadFee = TextEditingController(text: '${widget.data['dl_download_fee'] ?? 25}');
   late bool _feeOnAdd = widget.data['registration_fee_enabled'] != false;
   late bool _manualEnabled = widget.data['manual_payments_enabled'] != false;
   late final Map<String, TextEditingController> _c = <String, TextEditingController>{
@@ -243,6 +245,8 @@ class _PaymentFormState extends State<_PaymentForm> {
   @override
   void dispose() {
     _fee.dispose();
+    _rcDownloadFee.dispose();
+    _dlDownloadFee.dispose();
     for (final TextEditingController c in _c.values) {
       c.dispose();
     }
@@ -258,6 +262,8 @@ class _PaymentFormState extends State<_PaymentForm> {
       context,
       () => ApiClient.instance.patch('/api/settings/payment-info', <String, dynamic>{
         'fee': num.tryParse(_fee.text.trim()) ?? -1,
+        'rc_download_fee': num.tryParse(_rcDownloadFee.text.trim()) ?? 25,
+        'dl_download_fee': num.tryParse(_dlDownloadFee.text.trim()) ?? 25,
         'registration_fee_enabled': _feeOnAdd,
         'manual_payments_enabled': _manualEnabled,
         'instructions': <String, String>{for (final MapEntry<String, TextEditingController> e in _c.entries) e.key: e.value.text.trim()},
@@ -297,6 +303,26 @@ class _PaymentFormState extends State<_PaymentForm> {
             subtitle: const Text('Customers can pay manually and enter their transaction UTR reference.'),
             value: _manualEnabled,
             onChanged: (bool v) => setState(() => _manualEnabled = v),
+          ),
+          const SizedBox(height: 12),
+          Row(
+            children: <Widget>[
+              Expanded(
+                child: TextField(
+                  controller: _rcDownloadFee,
+                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                  decoration: inputStyle('RC Download Fee (INR)', helper: 'Charged per RC PDF download (default ₹25).'),
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: TextField(
+                  controller: _dlDownloadFee,
+                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                  decoration: inputStyle('DL Download Fee (INR)', helper: 'Charged per DL PDF download (default ₹25).'),
+                ),
+              ),
+            ],
           ),
           const SizedBox(height: 16),
           const Text('Document Renewal Service Amounts', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700)),

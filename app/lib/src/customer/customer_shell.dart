@@ -13,12 +13,14 @@ import '../public/public_shell.dart' show ContactPage;
 import 'challans_page.dart';
 import 'checkout.dart';
 import 'documents_page.dart';
+import 'get_rc_page.dart';
 import 'licence_page.dart';
 import 'notifications_page.dart';
 import 'profile_page.dart';
 import 'reminder_banner.dart';
 import 'ui.dart';
 import 'vehicles.dart';
+import 'wallet_page.dart';
 
 // The staff and admin portals reuse these.
 export 'challans_page.dart' show ChallanList;
@@ -296,6 +298,16 @@ class HomePage extends StatelessWidget {
                 mainAxisAlignment: MainAxisAlignment.spaceAround,
                 children: <Widget>[
                   _QuickAction(icon: Icons.add_circle, label: 'Add vehicle', onTap: () => _addVehicle(context)),
+                  _QuickAction(
+                    icon: Icons.credit_card,
+                    label: 'Get RC',
+                    onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const GetRcScreen())),
+                  ),
+                  _QuickAction(
+                    icon: Icons.account_balance_wallet,
+                    label: 'Wallet',
+                    onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const WalletScreen())),
+                  ),
                   _QuickAction(icon: Icons.fact_check, label: 'Check fines', onTap: onOpenChallans),
                   _QuickAction(
                     icon: Icons.folder_copy,

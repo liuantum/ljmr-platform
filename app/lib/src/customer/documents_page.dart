@@ -24,6 +24,38 @@ class _DocumentsScreenState extends State<DocumentsScreen> {
   late String? _selected = widget.initialVehicleId;
   int _reload = 0;
 
+  Future<void> _handleDocTap(Json v, {required bool isDl, required bool paid, required num fee}) async {
+    final String id = '${v['id']}';
+    final String label = isDl ? 'DL (Driving Licence)' : 'RC (Registration Certificate)';
+    if (!paid) {
+      final bool? payNow = await showDialog<bool>(
+        context: context,
+        builder: (BuildContext dialogContext) => AlertDialog(
+          title: Text('$label Charges'),
+          content: Text(
+            'A separate fee of ₹${fee.toStringAsFixed(0)} applies to download the $label PDF for ${text(v['vehicle_number'])}.',
+          ),
+          actions: <Widget>[
+            TextButton(onPressed: () => Navigator.of(dialogContext).pop(false), child: const Text('Cancel')),
+            FilledButton(onPressed: () => Navigator.of(dialogContext).pop(true), child: Text('Pay ₹${fee.toStringAsFixed(0)}')),
+          ],
+        ),
+      );
+      if (payNow != true || !mounted) return;
+      final bool? ok = await Navigator.of(context).push<bool>(
+        MaterialPageRoute<bool>(
+          builder: (_) => CheckoutScreen(
+            vehicle: v,
+            purpose: isDl ? 'dl_download' : 'rc_download',
+          ),
+        ),
+      );
+      if (mounted) setState(() => _reload++);
+      if (ok != true || !mounted) return;
+    }
+    if (mounted) await openVehicleDocument(context, id, isDl ? 'dl_html' : 'rc_html');
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -38,6 +70,7 @@ class _DocumentsScreenState extends State<DocumentsScreen> {
           }
           final Json v = vehicles.firstWhere((Json x) => '${x['id']}' == _selected, orElse: () => vehicles.first);
           final String id = '${v['id']}';
+          final bool hasDl = '${v['driving_license'] ?? ''}'.trim().isNotEmpty;
           final List<Json> receipts = data.$2.where((Json p) => '${p['vehicle_id']}' == id && p['status'] == 'success').toList();
           return PageBody(
             maxWidth: 760,
@@ -69,28 +102,69 @@ class _DocumentsScreenState extends State<DocumentsScreen> {
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: <Widget>[
                     const Text(
-                      'Official government-format digital RC card generated from your verified vehicle records.',
+                      'Select RC or DL below to pay and download the official digital card PDF (paid separately for RC and DL).',
                       style: TextStyle(color: kMuted, fontSize: 13),
                     ),
-                    const SizedBox(height: 16),
-                    if ('${v['approval_status']}' == 'approved') ...<Widget>[
-                      Wrap(
-                        spacing: 12,
-                        runSpacing: 12,
-                        children: <Widget>[
-                          FilledButton.icon(
-                            style: FilledButton.styleFrom(
-                              backgroundColor: const Color(0xFF1E3A8A),
-                              foregroundColor: Colors.white,
-                              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                    const SizedBox(height: 12),
+                    if ('${v['approval_status']}' == 'approved')
+                      FutureBuilder<Json>(
+                        future: ApiClient.instance.getMap('/api/customer/vehicles/$id/download-status'),
+                        builder: (BuildContext context, AsyncSnapshot<Json> snap) {
+                          final Json status = snap.data ?? <String, dynamic>{};
+                          final num rcFee = (status['rc_fee'] as num?) ?? 25;
+                          final num dlFee = (status['dl_fee'] as num?) ?? 25;
+                          final bool rcPaid = status['rc_paid'] == true || rcFee <= 0;
+                          final bool dlPaid = status['dl_paid'] == true || dlFee <= 0;
+                          return SingleChildScrollView(
+                            scrollDirection: Axis.horizontal,
+                            child: DataTable(
+                              columns: const <DataColumn>[
+                                DataColumn(label: Text('Document', style: TextStyle(fontWeight: FontWeight.w700))),
+                                DataColumn(label: Text('Charge', style: TextStyle(fontWeight: FontWeight.w700))),
+                                DataColumn(label: Text('Status', style: TextStyle(fontWeight: FontWeight.w700))),
+                                DataColumn(label: Text('Action', style: TextStyle(fontWeight: FontWeight.w700))),
+                              ],
+                              rows: <DataRow>[
+                                DataRow(
+                                  onSelectChanged: (_) => _handleDocTap(v, isDl: false, paid: rcPaid, fee: rcFee),
+                                  cells: <DataCell>[
+                                    const DataCell(Text('RC (Registration Certificate)', style: TextStyle(fontWeight: FontWeight.w600))),
+                                    DataCell(Text('₹${rcFee.toStringAsFixed(0)}')),
+                                    DataCell(rcPaid ? Pill(Tone.good('Paid')) : Pill(Tone.warn('₹${rcFee.toStringAsFixed(0)} Due'))),
+                                    DataCell(
+                                      FilledButton.tonalIcon(
+                                        onPressed: () => _handleDocTap(v, isDl: false, paid: rcPaid, fee: rcFee),
+                                        icon: Icon(rcPaid ? Icons.download_outlined : Icons.payments_outlined, size: 18),
+                                        label: Text(rcPaid ? 'Download RC' : 'Pay ₹${rcFee.toStringAsFixed(0)}'),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                                DataRow(
+                                  onSelectChanged: hasDl ? (_) => _handleDocTap(v, isDl: true, paid: dlPaid, fee: dlFee) : null,
+                                  cells: <DataCell>[
+                                    const DataCell(Text('DL (Driving Licence)', style: TextStyle(fontWeight: FontWeight.w600))),
+                                    DataCell(Text('₹${dlFee.toStringAsFixed(0)}')),
+                                    DataCell(
+                                      !hasDl
+                                          ? Pill(Tone.neutral('No DL'))
+                                          : (dlPaid ? Pill(Tone.good('Paid')) : Pill(Tone.warn('₹${dlFee.toStringAsFixed(0)} Due'))),
+                                    ),
+                                    DataCell(
+                                      FilledButton.tonalIcon(
+                                        onPressed: hasDl ? () => _handleDocTap(v, isDl: true, paid: dlPaid, fee: dlFee) : null,
+                                        icon: Icon(dlPaid ? Icons.download_outlined : Icons.payments_outlined, size: 18),
+                                        label: Text(!hasDl ? 'Unavailable' : (dlPaid ? 'Download DL' : 'Pay ₹${dlFee.toStringAsFixed(0)}')),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ],
                             ),
-                            icon: const Icon(Icons.badge_outlined, size: 20),
-                            label: const Text('RC Document (Govt Format)'),
-                            onPressed: () => openVehicleDocument(context, id, 'rc_html'),
-                          ),
-                        ],
-                      ),
-                    ] else
+                          );
+                        },
+                      )
+                    else
                       const Text('Available once our team approves this vehicle.', style: TextStyle(fontWeight: FontWeight.w600)),
                   ],
                 ),

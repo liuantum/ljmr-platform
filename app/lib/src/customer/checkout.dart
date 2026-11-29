@@ -15,12 +15,13 @@ import 'upi_apps.dart';
 /// Order summary and payment method for the JMR service fee, a renewal request, or a new vehicle's registration fee ([purpose] 'registration').
 /// Online payments open the provider's hosted page; the status is always read back from the provider.
 class CheckoutScreen extends StatefulWidget {
-  const CheckoutScreen({super.key, required this.vehicle, this.renewalRequestId, this.document, this.documents, this.purpose});
+  const CheckoutScreen({super.key, required this.vehicle, this.renewalRequestId, this.document, this.documents, this.purpose, this.generatedRcId});
   final Json vehicle;
   final String? renewalRequestId;
   final String? purpose;
   final String? document;
   final List<String>? documents;
+  final String? generatedRcId;
 
   @override
   State<CheckoutScreen> createState() => _CheckoutScreenState();
@@ -28,6 +29,7 @@ class CheckoutScreen extends StatefulWidget {
 
 class _CheckoutScreenState extends State<CheckoutScreen> with WidgetsBindingObserver {
   Json _info = <String, dynamic>{};
+  num _walletBalance = 0;
   bool _online = true;
   bool _busy = true;
   String? _error;
@@ -74,8 +76,16 @@ class _CheckoutScreenState extends State<CheckoutScreen> with WidgetsBindingObse
           if (widget.purpose != null) 'purpose': widget.purpose!,
         },
       );
+      num walletBal = 0;
+      if (widget.purpose == 'rc_download' || widget.purpose == 'dl_download' || widget.purpose == 'registration') {
+        try {
+          final Json w = await ApiClient.instance.getMap('/api/customer/wallet');
+          walletBal = num.tryParse('${w['balance']}') ?? 0;
+        } catch (_) {}
+      }
       setState(() {
         _info = info;
+        _walletBalance = walletBal;
         _online = asMap(info['gateway'])['enabled'] == true;
       });
     } on ApiException catch (error) {
@@ -86,11 +96,30 @@ class _CheckoutScreenState extends State<CheckoutScreen> with WidgetsBindingObse
   }
 
   Map<String, dynamic> get _target => <String, dynamic>{
-    'vehicle_id': '${widget.vehicle['id']}',
+    if (widget.vehicle['id'] != null) 'vehicle_id': '${widget.vehicle['id']}',
+    'generated_rc_id': ?widget.generatedRcId,
     'renewal_request_id': ?widget.renewalRequestId,
     'purpose': ?widget.purpose,
     if (widget.documents != null && widget.documents!.isNotEmpty) 'documents': widget.documents,
   };
+
+  Future<void> _payFromWallet() async {
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      await ApiClient.instance.post('/api/customer/wallet/pay', _target);
+      if (!mounted) return;
+      setState(() => _status = 'success');
+      showMessage(context, 'Paid from JMR Wallet!');
+      Navigator.of(context).pop(true);
+    } on ApiException catch (error) {
+      if (mounted) setState(() => _error = error.message);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
 
   Future<void> _proceed() async {
     if (!_online) {
@@ -101,6 +130,7 @@ class _CheckoutScreenState extends State<CheckoutScreen> with WidgetsBindingObse
             renewalRequestId: widget.renewalRequestId,
             documents: widget.documents,
             purpose: widget.purpose,
+            generatedRcId: widget.generatedRcId,
             info: _info,
           ),
         ),
@@ -175,9 +205,13 @@ class _CheckoutScreenState extends State<CheckoutScreen> with WidgetsBindingObse
     final bool registration = widget.purpose == 'registration';
     final String item = registration
         ? 'Vehicle registration fee'
-        : (widget.documents != null && widget.documents!.isNotEmpty
-            ? '${widget.documents!.join(', ')} renewal'
-            : (widget.document == null ? 'JMR service fee' : '${widget.document} renewal'));
+        : widget.purpose == 'rc_download'
+            ? 'RC PDF download'
+            : widget.purpose == 'dl_download'
+                ? 'DL PDF download'
+                : (widget.documents != null && widget.documents!.isNotEmpty
+                    ? '${widget.documents!.join(', ')} renewal'
+                    : (widget.document == null ? 'JMR service fee' : '${widget.document} renewal'));
     return PopScope(
       canPop: false,
       onPopInvokedWithResult: (bool didPop, Object? _) {
@@ -244,6 +278,32 @@ class _CheckoutScreenState extends State<CheckoutScreen> with WidgetsBindingObse
               ),
             ),
             if (payment == null) ...<Widget>[
+              if ((widget.purpose == 'rc_download' || widget.purpose == 'dl_download' || widget.purpose == 'registration') &&
+                  _walletBalance >= (num.tryParse('${_info['fee']}') ?? 0) &&
+                  (num.tryParse('${_info['fee']}') ?? 0) > 0) ...<Widget>[
+                const SectionTitle('Instant Wallet Payment'),
+                SoftCard(
+                  child: Row(
+                    children: <Widget>[
+                      const Icon(Icons.account_balance_wallet, color: Color(0xFF047857)),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: <Widget>[
+                            const Text('Pay from JMR Wallet', style: TextStyle(fontWeight: FontWeight.w700)),
+                            Text('Available balance: ₹${_walletBalance.toStringAsFixed(2)}', style: const TextStyle(color: kMuted, fontSize: 12)),
+                          ],
+                        ),
+                      ),
+                      FilledButton(
+                        onPressed: _busy ? null : _payFromWallet,
+                        child: Text('Pay ${formatMoney(_info['fee'])}'),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
               const SectionTitle('Payment method'),
               _method(
                 online: true,
@@ -352,12 +412,13 @@ class _PaymentStatus extends StatelessWidget {
 
 /// Pay to JMR's UPI ID or bank account, then send the UTR and a screenshot for review.
 class ManualPaymentScreen extends StatefulWidget {
-  const ManualPaymentScreen({super.key, required this.vehicle, required this.info, this.renewalRequestId, this.documents, this.purpose});
+  const ManualPaymentScreen({super.key, required this.vehicle, required this.info, this.renewalRequestId, this.documents, this.purpose, this.generatedRcId});
   final Json vehicle;
   final Json info;
   final String? renewalRequestId;
   final List<String>? documents;
   final String? purpose;
+  final String? generatedRcId;
 
   @override
   State<ManualPaymentScreen> createState() => _ManualPaymentScreenState();
@@ -415,7 +476,8 @@ class _ManualPaymentScreenState extends State<ManualPaymentScreen> {
     });
     try {
       await ApiClient.instance.post('/api/customer/payments/manual', <String, dynamic>{
-        'vehicle_id': '${widget.vehicle['id']}',
+        if (widget.vehicle['id'] != null) 'vehicle_id': '${widget.vehicle['id']}',
+        'generated_rc_id': ?widget.generatedRcId,
         'renewal_request_id': ?widget.renewalRequestId,
         'purpose': ?widget.purpose,
         if (widget.documents != null && widget.documents!.isNotEmpty) 'documents': widget.documents,
@@ -728,6 +790,8 @@ class PaymentsPage extends StatelessWidget {
 /// What a payment was for: the registration fee, a renewal, or the JMR service fee.
 String paymentLabel(Json p) {
   if (p['purpose'] == 'registration') return 'Registration fee';
+  if (p['purpose'] == 'rc_download') return 'RC download';
+  if (p['purpose'] == 'dl_download') return 'DL download';
   if (p['document'] != null && '${p['document']}'.isNotEmpty) return '${p['document']} renewal';
   return 'Service fee';
 }

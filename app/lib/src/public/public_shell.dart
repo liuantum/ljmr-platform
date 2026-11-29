@@ -6,6 +6,7 @@ import '../core/api.dart';
 import '../core/downloads.dart';
 import '../core/format.dart';
 import '../core/widgets.dart';
+import 'public_downloads_page.dart';
 import 'site_pages.dart';
 import 'site_style.dart';
 
@@ -39,6 +40,7 @@ class _PublicShellState extends State<PublicShell> {
       SitePage.services => SiteServices(goTo: _goTo, onGetStarted: _openRegister),
       SitePage.approach => SiteApproach(goTo: _goTo, onGetStarted: _openRegister),
       SitePage.status => SiteStatus(goTo: _goTo, onGetStarted: _openRegister),
+      SitePage.downloads => const SiteDocumentDownloads(),
       SitePage.contact => SiteContact(goTo: _goTo, onGetStarted: _openRegister),
     };
     final ThemeData theme = Theme.of(context);

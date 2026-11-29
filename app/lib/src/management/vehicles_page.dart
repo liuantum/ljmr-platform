@@ -700,7 +700,7 @@ class _ManagementVehicleDetailState extends State<ManagementVehicleDetail> {
             ),
             Panel(
               title: 'Vehicle photos',
-              subtitle: 'C-book (RC book) and front photo uploaded by the customer. PUC needs both; road tax needs the C-book.',
+              subtitle: 'C-book (RC book) uploaded by the customer. Needed for PUC and road tax renewals.',
               child: VehicleUploadsReview(vehicleId: '${_v['id']}'),
             ),
             Panel(

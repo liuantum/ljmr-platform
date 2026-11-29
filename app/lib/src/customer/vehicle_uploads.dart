@@ -9,12 +9,11 @@ import 'ui.dart';
 /// Photos a customer uploads for a vehicle. JMR staff verify them.
 const List<(String, String, String)> kVehicleUploads = <(String, String, String)>[
   ('rc_book', 'C-book (RC book)', 'A clear photo of the RC book page with the vehicle and owner details.'),
-  ('vehicle_front', 'Vehicle front photo', 'The front of the vehicle with the number plate readable.'),
 ];
 
 /// Photos each renewal needs before payment (same rule as the server).
 const Map<String, List<String>> kRenewalUploads = <String, List<String>>{
-  'PUC certificate': <String>['rc_book', 'vehicle_front'],
+  'PUC certificate': <String>['rc_book'],
   'Road tax': <String>['rc_book'],
 };
 
@@ -64,7 +63,7 @@ class _VehicleUploadsCardState extends State<VehicleUploadsCard> {
           return Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: <Widget>[
-              const Text('Needed for PUC (C-book and front photo) and road tax (C-book) renewals.', style: TextStyle(color: kMuted, fontSize: 13)),
+              const Text('Needed for PUC and road tax renewals.', style: TextStyle(color: kMuted, fontSize: 13)),
               const SizedBox(height: 8),
               if (snap.connectionState != ConnectionState.done && !snap.hasData)
                 const Padding(padding: EdgeInsets.all(12), child: Center(child: CircularProgressIndicator()))

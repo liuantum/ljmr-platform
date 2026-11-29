@@ -37,9 +37,20 @@ class UploadReviewTile extends StatelessWidget {
   final VoidCallback onChanged;
   final String? subtitle;
 
+  static String _digits(String raw) => raw.replaceAll(RegExp(r'\D'), '');
+
+  static String _waNumber(String raw) {
+    final String d = _digits(raw);
+    if (d.length == 10) return '91$d';
+    return d;
+  }
+
   @override
   Widget build(BuildContext context) {
     final String status = '${item['status']}';
+    final String customerName = '${item['customer_name'] ?? ''}'.trim();
+    final String customerPhone = '${item['customer_phone'] ?? ''}'.trim();
+    final String vehicleNo = '${item['vehicle_number'] ?? ''}'.trim();
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 8),
       child: Row(
@@ -69,7 +80,16 @@ class UploadReviewTile extends StatelessWidget {
                     Pill(_uploadTone(status)),
                   ],
                 ),
-                if (subtitle != null) Text(subtitle!, style: const TextStyle(color: kMuted, fontSize: 13)),
+                if (customerName.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 2),
+                    child: Text(
+                      'Customer: $customerName${vehicleNo.isNotEmpty ? ' · $vehicleNo' : ''}${customerPhone.isNotEmpty ? ' · $customerPhone' : ''}',
+                      style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13),
+                    ),
+                  )
+                else if (subtitle != null)
+                  Text(subtitle!, style: const TextStyle(color: kMuted, fontSize: 13)),
                 Text(
                   'Uploaded ${formatDateTime(item['created_at'])} · ${((num.tryParse('${item['size_bytes']}') ?? 0) / 1024).round()} KB'
                   '${item['reviewed_by_name'] != null ? ' · ${humanize(status)} by ${item['reviewed_by_name']}' : ''}',
@@ -78,6 +98,7 @@ class UploadReviewTile extends StatelessWidget {
                 if ('${item['review_note'] ?? ''}'.isNotEmpty) Text('Note: ${item['review_note']}', style: const TextStyle(fontSize: 12)),
                 Wrap(
                   spacing: 8,
+                  runSpacing: 4,
                   children: <Widget>[
                     if (status != 'verified')
                       TextButton.icon(
@@ -95,6 +116,19 @@ class UploadReviewTile extends StatelessWidget {
                         icon: const Icon(Icons.cancel_outlined, size: 18),
                         label: const Text('Reject'),
                       ),
+                    if (_digits(customerPhone).isNotEmpty) ...<Widget>[
+                      TextButton.icon(
+                        onPressed: () => launchUrl(Uri.parse('tel:${_digits(customerPhone)}'), mode: LaunchMode.externalApplication),
+                        icon: const Icon(Icons.call_outlined, size: 18),
+                        label: const Text('Call'),
+                      ),
+                      TextButton.icon(
+                        style: TextButton.styleFrom(foregroundColor: const Color(0xFF15803D)),
+                        onPressed: () => launchUrl(Uri.parse('https://wa.me/${_waNumber(customerPhone)}'), mode: LaunchMode.externalApplication),
+                        icon: const Icon(Icons.chat_outlined, size: 18),
+                        label: const Text('WhatsApp'),
+                      ),
+                    ],
                   ],
                 ),
               ],
@@ -116,7 +150,7 @@ class VehicleUploadsReview extends StatelessWidget {
     return Loader<List<Json>>(
       load: () => ApiClient.instance.items('/api/vehicles/$vehicleId/uploads'),
       builder: (BuildContext context, List<Json> items, Future<void> Function() reload) => items.isEmpty
-          ? const Text('The customer has not uploaded the C-book or a front photo yet.', style: TextStyle(color: kMuted))
+          ? const Text('The customer has not uploaded the C-book yet.', style: TextStyle(color: kMuted))
           : Column(children: <Widget>[for (final Json item in items) UploadReviewTile(item: item, onChanged: reload)]),
     );
   }
@@ -141,7 +175,7 @@ class _PhotoChecksPageState extends State<PhotoChecksPage> {
       load: () => ApiClient.instance.items('/api/vehicle-uploads', query: <String, String>{'status': _status}),
       builder: (BuildContext context, List<Json> items, Future<void> Function() reload) => PageBody(
         children: <Widget>[
-          const PageTitle('Uploads verify', subtitle: 'C-book (RC book) and vehicle front photos customers uploaded. PUC renewals need both; road tax needs the C-book.'),
+          const PageTitle('Uploads verify', subtitle: 'C-book (RC book) photos customers uploaded. Needed for PUC and road tax renewals.'),
           Wrap(
             spacing: 8,
             children: <Widget>[

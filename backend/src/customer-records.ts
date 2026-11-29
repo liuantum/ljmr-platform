@@ -73,9 +73,9 @@ export function checkImage(base64: unknown, kind: ImageKind): { ok: true; data: 
 export type UploadKind = 'rc_book' | 'vehicle_front';
 export const UPLOAD_LABELS: Record<UploadKind, string> = { rc_book: 'C-book (RC book)', vehicle_front: 'Vehicle front photo' };
 
-/** Photos a renewal needs before payment: PUC needs the C-book and a front photo, road tax needs the C-book. */
+/** Photos a renewal needs before payment: PUC and road tax need the C-book. */
 export const RENEWAL_UPLOADS: Record<string, UploadKind[]> = {
-  'PUC certificate': ['rc_book', 'vehicle_front'],
+  'PUC certificate': ['rc_book'],
   'Road tax': ['rc_book'],
 };
 
