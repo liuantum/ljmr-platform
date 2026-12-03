@@ -15,7 +15,7 @@ import { buildDlFullHtml, type DlTemplateData } from './dl-html-template.js';
 import { requestOtp, verifyOtp, normalizeMobile as normalizeMobileOtp } from './otp.js';
 import { parseIsoDate, validDateOfBirth, recoveryMatches, checkImage, normalizeId, missingUploads, RENEWAL_UPLOADS, UPLOAD_LABELS, type UploadKind } from './customer-records.js';
 import { getAlertSettings, collectPendingAlerts, dispatchAlerts, pruneOldMessageLogs, pickTemplateForThreshold, creditStaffAlert, MONITORED_DOCUMENTS, alertBand, displayDate } from './alerts-engine.js';
-import { callPeriOneApi, locateRcRecord, verifyVehicleWithVahan, autoApproveIfReady, runWeeklyReVerification, normalizeDateStr, getPeriOneBaseConfig, mapRcRecord, rcMatchesVehicle } from './perione.js';
+import { callPeriOneApi, ensurePerioneConfigs, locateRcRecord, verifyVehicleWithVahan, autoApproveIfReady, runWeeklyReVerification, normalizeDateStr, getPeriOneBaseConfig, mapRcRecord, rcMatchesVehicle } from './perione.js';
 import { fetchReportData, generateReportCsv, generateReportPdf, generateComplianceXlsx, type ReportType } from './reports.js';
 import { generateReceiptPdf } from './receipt-pdf.js';
 import { BHASHSMS_DEFAULTS, BHASHSMS_TEMPLATE_KEYS, TEMPLATE_NAME, bhashsmsParam, bhashsmsRejected, bhashsmsUrl } from './bhashsms.js';
@@ -162,6 +162,7 @@ app.get('/api/health', asyncRoute(async (_req, res) => {
   res.json({ status: 'ok', database: 'connected' });
 }));
 app.get('/api/settings/integrations', requireAccount, requireRole('admin'), asyncRoute(async (_req,res)=>{
+  await ensurePerioneConfigs();
   const {rows}=await pool.query(`SELECT service_key,display_name,enabled,base_url,endpoint_path,http_method,param_name,param_location,request_params,response_root,field_map,
     challan_enabled,challan_endpoint_path,challan_http_method,challan_param_name,challan_param_location,challan_request_params,challan_response_root,challan_field_map,vahan_environment,vahan_service,
     headers_ciphertext,(headers_ciphertext <> '') AS headers_configured,gateway_provider,gateway_environment,gateway_public_key,gateway_api_version,
@@ -169,6 +170,7 @@ app.get('/api/settings/integrations', requireAccount, requireRole('admin'), asyn
   res.json({items:rows.map(row=>{let secrets:Record<string,string>={},providerHeaders:Record<string,string>={};try{if(row.gateway_secrets_ciphertext)secrets=JSON.parse(decryptIntegrationSecret(row.gateway_secrets_ciphertext));}catch{}try{if(row.headers_ciphertext)providerHeaders=JSON.parse(decryptIntegrationSecret(row.headers_ciphertext));}catch{}const {gateway_secrets_ciphertext,headers_ciphertext,...safe}=row;return {...safe,perione_client_id_configured:Boolean(providerHeaders.client_id||providerHeaders['X-Client-Id']),perione_client_secret_configured:Boolean(providerHeaders.client_secret||providerHeaders['X-Client-Secret']),perione_client_email_configured:Boolean(providerHeaders.email||providerHeaders['X-Client-Email']),razorpay_secret_configured:Boolean(secrets.razorpay_key_secret),cashfree_secret_configured:Boolean(secrets.cashfree_app_secret)};})});
 }));
 app.patch('/api/settings/integrations/:serviceKey', requireAccount, requireRole('admin'), asyncRoute(async(req,res)=>{
+  await ensurePerioneConfigs();
   const body=req.body||{}, key=String(req.params.serviceKey);
   const {rows:existing}=await pool.query('SELECT service_key,headers_ciphertext FROM integration_configs WHERE service_key=$1',[key]);
   if(!existing[0])return res.status(404).json({error:'Integration service not found.'});
@@ -3724,6 +3726,7 @@ async function perioneCredentials() {
 
 /** One view of PeriOne: account details plus each lookup's switch, path, input field and today's usage. */
 app.get('/api/settings/perione', requireAccount, requireRole('admin'), asyncRoute(async (_req, res) => {
+  await ensurePerioneConfigs();
   const { headers, environment } = await perioneCredentials();
   const { rows } = await pool.query('SELECT api_key, enabled, endpoint_path, param_name, daily_limit, calls_today, last_counter_reset, last_call_at FROM perione_api_configs WHERE api_key = ANY($1)', [PERIONE_SERVICES]);
   const today = new Date().toISOString().slice(0, 10);
@@ -3740,6 +3743,7 @@ app.get('/api/settings/perione', requireAccount, requireRole('admin'), asyncRout
 }));
 
 app.patch('/api/settings/perione', requireAccount, requireRole('admin'), asyncRoute(async (req: AuthRequest, res) => {
+  await ensurePerioneConfigs();
   const body = req.body || {};
   const environment = body.environment === 'staging' ? 'staging' : 'production';
   const { headers: saved } = await perioneCredentials();
@@ -3781,7 +3785,8 @@ app.patch('/api/settings/perione', requireAccount, requireRole('admin'), asyncRo
         [n.enabled, n.path, n.field, n.daily_limit, n.key]);
     }
     // The vehicle autofill and fines lookup read this older row; keep it in step with the lookups above.
-    const rc = next.find(n => n.key === 'vehicledetailsbynumber')!, challan = next.find(n => n.key === 'echallan')!;
+    const rc = next.find(n => n.key === 'vehicledetailsbynumber'), challan = next.find(n => n.key === 'echallan');
+    if (!rc || !challan) throw new Error('PeriOne lookup settings are missing from the database.');
     await client.query(`UPDATE integration_configs SET enabled=$1, base_url=$2, endpoint_path=$3, http_method='POST', param_name=$4, param_location='body',
         challan_enabled=$5, challan_endpoint_path=$6, challan_http_method='POST', challan_param_name=$7, challan_param_location='body',
         headers_ciphertext=$8, vahan_environment=$9, vahan_service='vahan', updated_by=$10, updated_at=NOW()

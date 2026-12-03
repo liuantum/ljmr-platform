@@ -17,6 +17,53 @@ import { pool } from './db.js';
 import { decryptIntegrationSecret } from './integration-secrets.js';
 import { notifyCustomer } from './notify.js';
 
+/** Default PeriOne lookup rows and the PeriOne / payment gateway settings rows (same values as migrations 014, 015, 023–025). A database that was created
+ *  without them (for example from a schema-only copy) breaks the PeriOne settings page and lookups, so they
+ *  are recreated when missing. Existing rows and admin changes are never overwritten. */
+const PERIONE_DEFAULT_ROWS_SQL: string[] = [
+  "INSERT INTO integration_configs(service_key,display_name,param_name) VALUES ('vehicle_by_number','PeriOne Vahan','vehiclenumber'), ('payment_gateway','Payment Gateway','') ON CONFLICT(service_key) DO NOTHING",
+  "INSERT INTO perione_api_configs (api_key, display_name, endpoint_path, http_method, param_name, param_location, field_map) VALUES\n  ('vehicledetailsbynumber', 'RC by Vehicle Number', 'vehicledetailsbynumber', 'POST', 'vehicle_number', 'body', '{\"owner_name\": \"rcOwnerName\", \"vehicle_class\": \"rcVhClassDesc\", \"fuel_type\": \"rcFuelDesc\", \"emission_norm\": \"rcNormsDesc\", \"registration_date\": \"rcRegnDt\", \"fitness_valid_until\": \"rcFitUpto\", \"insurance_valid_until\": \"rcInsuranceUpto\", \"tax_valid_until\": \"rcTaxUpto\", \"pucc_valid_until\": \"rcPuccUpto\"}'::jsonb),\n  ('vehicledetailsbychasisnumber', 'RC by Chassis Number', 'vehicledetailsbychasisnumber', 'POST', 'chassis_number', 'body', '{\"owner_name\": \"rcOwnerName\", \"vehicle_number\": \"rcRegnNo\", \"vehicle_class\": \"rcVhClassDesc\", \"fuel_type\": \"rcFuelDesc\", \"registration_date\": \"rcRegnDt\", \"fitness_valid_until\": \"rcFitUpto\", \"insurance_valid_until\": \"rcInsuranceUpto\", \"tax_valid_until\": \"rcTaxUpto\", \"pucc_valid_until\": \"rcPuccUpto\"}'::jsonb),\n  ('vahan_dl', 'Driving Licence Verify', 'vahan/dl', 'POST', 'dl_no', 'body', '{\"dl_number\": \"dl_number\", \"holder_name\": \"name\", \"lmv_mcmg_valid_until\": \"nt_validity_to\", \"transport_valid_until\": \"tr_validity_to\"}'::jsonb),\n  ('echallan', 'e-Challan / Fines', 'vahan/echallan', 'POST', 'vehicle_number', 'body', '{\"challan_number\": \"challan_number\", \"amount\": \"amount\", \"status\": \"status\", \"offence\": \"offence\", \"issued_on\": \"issued_on\", \"due_on\": \"due_on\", \"issuing_authority\": \"issuing_authority\"}'::jsonb),\n  ('getgst', 'GST Details', 'vahan/getgst', 'POST', 'gstin', 'body', '{\"trade_name\": \"tradeNam\", \"legal_name\": \"lgnm\", \"status\": \"sts\"}'::jsonb),\n  ('fastagByVehicle', 'FASTag by Vehicle', 'Fastag/vehno', 'POST', 'vehicleno', 'body', '{\"tag_id\": \"tagId\", \"bank\": \"bankName\", \"status\": \"status\"}'::jsonb),\n  ('fastagByVehicleOrTag', 'FASTag by Vehicle or Tag', 'Fastag/VehORtagid', 'POST', 'search_val', 'body', '{\"tag_id\": \"tagId\", \"balance\": \"balance\", \"status\": \"status\"}'::jsonb),\n  ('tollDetails', 'Toll Transaction Details', 'toll-details', 'POST', 'vehicle_number', 'body', '{\"toll_name\": \"tollName\", \"amount\": \"amount\", \"timestamp\": \"readerTime\"}'::jsonb),\n  ('newRequest', 'General / Other Vahan Lookup', 'new-request', 'POST', 'query', 'body', '{}'::jsonb)\nON CONFLICT (api_key) DO NOTHING;",
+  "UPDATE perione_api_configs SET field_map = '{\"vehicle_number\": \"rcRegnNo\", \"insurance_policy_no\": \"rcInsurancePolicyNo\", \"financer\": \"rcFinancer\", \"hypothecated\": \"rcFinancer\", \"vehicle_status\": \"rcStatus\", \"unladen_weight\": \"rcUnldWt\", \"manufacturer_month_year\": \"rcManuMonthYr\", \"seat_capacity\": \"rcSeatCap\", \"insurance_valid_until\": \"rcInsuranceUpto\", \"insurance_company\": \"rcInsuranceComp\", \"sale_amount\": \"rcSaleAmt\", \"present_address\": \"rcPresentAddress\", \"body_type_desc\": \"rcBodyTypeDesc\", \"tax_valid_until\": \"rcTaxUpto\", \"tax_valid_until_text\": \"rcTaxUpto\", \"purchase_date\": \"rcPurchaseDt\", \"fuel_type\": \"rcFuelDesc\", \"registering_authority\": \"rcRegisteredAt\", \"permanent_address\": \"rcPermanentAddress\", \"pucc_valid_until\": \"rcPuccUpto\", \"maker_desc\": \"rcMakerDesc\", \"registration_date\": \"rcRegnDt\", \"color\": \"rcColor\", \"maker_model\": \"rcMakerModel\", \"vehicle_class\": \"rcVhClassDesc\", \"vehicle_type\": \"rcVhType\", \"fitness_valid_until\": \"rcFitUpto\", \"cylinder_count\": \"rcNoCyl\", \"wheelbase\": \"rcWheelbase\"}'::jsonb WHERE api_key = 'vehicledetailsbynumber' AND NOT (field_map ? 'maker_model')",
+  "UPDATE perione_api_configs SET field_map = '{\"vehicle_number\": \"rcRegnNo\", \"insurance_policy_no\": \"rcInsurancePolicyNo\", \"financer\": \"rcFinancer\", \"hypothecated\": \"rcFinancer\", \"vehicle_status\": \"rcStatus\", \"unladen_weight\": \"rcUnldWt\", \"manufacturer_month_year\": \"rcManuMonthYr\", \"seat_capacity\": \"rcSeatCap\", \"insurance_valid_until\": \"rcInsuranceUpto\", \"insurance_company\": \"rcInsuranceComp\", \"sale_amount\": \"rcSaleAmt\", \"present_address\": \"rcPresentAddress\", \"body_type_desc\": \"rcBodyTypeDesc\", \"tax_valid_until\": \"rcTaxUpto\", \"tax_valid_until_text\": \"rcTaxUpto\", \"purchase_date\": \"rcPurchaseDt\", \"fuel_type\": \"rcFuelDesc\", \"registering_authority\": \"rcRegisteredAt\", \"permanent_address\": \"rcPermanentAddress\", \"pucc_valid_until\": \"rcPuccUpto\", \"maker_desc\": \"rcMakerDesc\", \"registration_date\": \"rcRegnDt\", \"color\": \"rcColor\", \"maker_model\": \"rcMakerModel\", \"vehicle_class\": \"rcVhClassDesc\", \"vehicle_type\": \"rcVhType\", \"fitness_valid_until\": \"rcFitUpto\", \"cylinder_count\": \"rcNoCyl\", \"wheelbase\": \"rcWheelbase\"}'::jsonb WHERE api_key = 'vehicledetailsbychasisnumber' AND NOT (field_map ? 'maker_model')",
+  "UPDATE perione_api_configs SET endpoint_path = 'vahan/vehicleno', display_name = 'Vehicle details by number'\n WHERE api_key = 'vehicledetailsbynumber' AND endpoint_path IN ('vehicledetailsbynumber', '')",
+  "UPDATE perione_api_configs SET endpoint_path = 'vahan/chassisno', display_name = 'Vehicle details by chassis number'\n WHERE api_key = 'vehicledetailsbychasisnumber' AND endpoint_path IN ('vehicledetailsbychasisnumber', '')",
+  "UPDATE perione_api_configs SET endpoint_path = 'vahan/getGST' WHERE api_key = 'getgst' AND endpoint_path IN ('vahan/getgst', '')",
+  "UPDATE perione_api_configs SET endpoint_path = 'vahan/vehno' WHERE api_key = 'fastagByVehicle' AND endpoint_path IN ('Fastag/vehno', '')",
+  "UPDATE perione_api_configs SET endpoint_path = 'vahan/tag' WHERE api_key = 'fastagByVehicleOrTag' AND endpoint_path IN ('Fastag/VehORtagid', '')",
+  "UPDATE perione_api_configs SET endpoint_path = 'vahan/toll' WHERE api_key = 'tollDetails' AND endpoint_path IN ('toll-details', '')",
+  "UPDATE perione_api_configs p SET\n  enabled = p.enabled OR i.enabled,\n  param_name = COALESCE(NULLIF(i.param_name, ''), p.param_name)\nFROM integration_configs i\nWHERE i.service_key = 'vehicle_by_number' AND p.api_key = 'vehicledetailsbynumber'",
+  "UPDATE perione_api_configs p SET\n  enabled = p.enabled OR i.challan_enabled,\n  param_name = COALESCE(NULLIF(i.challan_param_name, ''), p.param_name)\nFROM integration_configs i\nWHERE i.service_key = 'vehicle_by_number' AND p.api_key = 'echallan'",
+  "UPDATE integration_configs SET endpoint_path = 'vahan/vehicleno'\n WHERE service_key = 'vehicle_by_number' AND endpoint_path IN ('/vahan/vehicleno', '')",
+  "UPDATE perione_api_configs SET param_name = 'vehiclenumber'\n WHERE api_key IN ('vehicledetailsbynumber', 'echallan') AND param_name IN ('vehicle_number', '')",
+  "UPDATE integration_configs SET param_name = 'vehiclenumber'\n WHERE service_key = 'vehicle_by_number' AND param_name IN ('vehicle_number', '')",
+  "UPDATE integration_configs SET challan_param_name = 'vehiclenumber'\n WHERE service_key = 'vehicle_by_number' AND challan_param_name IN ('vehicle_number', '')",
+  "UPDATE perione_api_configs SET param_name = 'dlnumber' WHERE api_key = 'vahan_dl' AND param_name IN ('dl_no', '')",
+];
+let perioneRowsReady: Promise<void> | null = null;
+export function ensurePerioneConfigs(): Promise<void> {
+  perioneRowsReady ??= (async () => {
+    const { rows } = await pool.query(`SELECT
+        (SELECT COUNT(*)::int FROM perione_api_configs WHERE api_key IN ('vehicledetailsbynumber','vehicledetailsbychasisnumber','vahan_dl','echallan','getgst','fastagByVehicle','fastagByVehicleOrTag','tollDetails')) AS lookups,
+        (SELECT COUNT(*)::int FROM integration_configs WHERE service_key IN ('vehicle_by_number','payment_gateway')) AS integrations`);
+    if (rows[0]?.lookups === 8 && rows[0]?.integrations === 2) return;
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      for (const sql of PERIONE_DEFAULT_ROWS_SQL) await client.query(sql);
+      await client.query('COMMIT');
+    } catch (error) {
+      await client.query('ROLLBACK');
+      throw error;
+    } finally {
+      client.release();
+    }
+  })().catch(error => {
+    perioneRowsReady = null;
+    throw error;
+  });
+  return perioneRowsReady;
+}
+
 export interface PeriOneApiConfig {
   api_key: string;
   display_name: string;
@@ -292,6 +339,7 @@ export async function callPeriOneApi(
   extraParams: Record<string, unknown> = {},
   options: { allowDisabled?: boolean } = {}
 ): Promise<{ raw: any; mapped: Record<string, any>; status: number }> {
+  await ensurePerioneConfigs();
   const { baseUrl, headers, isConfigured } = await getPeriOneBaseConfig();
   if (!isConfigured) {
     throw new Error('PeriOne integration is not configured with official URL and credentials.');
